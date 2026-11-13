@@ -153,6 +153,10 @@ int main(int argc, char** argv) {
             options.shotAtSeconds = static_cast<float>(std::atof(argv[++i]));
         } else if (arg == "--lang" && i + 1 < argc) {
             options.language = argv[++i];
+        } else if (arg == "--speed" && i + 1 < argc) {
+            options.speed = static_cast<float>(std::atof(argv[++i]));
+        } else if (arg == "--fullscreen") {
+            options.fullscreen = true;
         } else if (arg == "--help" || arg == "-h") {
             std::printf("OrbDuel %s\n", orbduel::versionString());
             std::printf("用法:\n");
@@ -163,8 +167,10 @@ int main(int argc, char** argv) {
             std::printf("  orbduel --list                  只列内容包\n");
             std::printf("  orbduel --headless              不开窗口（只做逻辑）\n");
             std::printf("  orbduel --no-menu               跳过主菜单直接开局\n");
-            std::printf("  orbduel --seconds 5             跑 5 秒后自动退出\n");
-            std::printf("  orbduel --screenshot a.png --shot-at 11   第 11 秒存图后退出\n");
+            std::printf("  orbduel --speed 4               4 倍速开局（对局中可点底部按钮切档）\n");
+            std::printf("  orbduel --fullscreen            启动即全屏（游戏内 F11 也能切）\n");
+            std::printf("  orbduel --seconds 5             游戏时间跑满 5 秒后自动退出\n");
+            std::printf("  orbduel --screenshot a.png --shot-at 11   游戏时间第 11 秒存图后退出\n");
             std::printf("  orbduel --lang zh               角色/技能名显示中文（默认英文）\n");
             return 0;
         }

@@ -58,8 +58,8 @@ public:
 
     bool hitStopActive() const;
 
-    // 每帧读一次，读后清零。
-    void consumeHitStop();
+    // 每帧读一次，读后清零；返回这次要冻结的秒数（0 = 没有 hit-stop）。
+    float consumeHitStop();
 
     float shakeOffsetX() const;
     float shakeOffsetY() const;

@@ -186,7 +186,11 @@ void Fx::addHitStop(float seconds) {
 }
 
 bool Fx::hitStopActive() const { return hitStop_ > 0.0f; }
-void Fx::consumeHitStop() { hitStop_ = 0.0f; }
+float Fx::consumeHitStop() {
+    const float seconds = hitStop_;
+    hitStop_ = 0.0f;
+    return seconds;
+}
 
 float Fx::shakeOffsetX() const {
     if (shake_ <= 0.0f) {

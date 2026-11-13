@@ -26,8 +26,10 @@ struct Options {
     float autotestSeconds = 0.0f; // >0 时无窗口跑物理回归
     float runSeconds = 0.0f;    // >0 时跑够这么多秒自动退出（自测用）
     std::string screenshotPath; // 非空时在 shotAtSeconds 存一张 PNG 然后退出
-    float shotAtSeconds = 2.0f; // 截图时刻（秒）；调试/文档用，不影响游戏逻辑
+    float shotAtSeconds = 2.0f; // 截图时刻（按游戏时间计，秒）；调试/文档用
     std::string language = "en"; // 界面语言：en = 英文名（默认）/ zh = 中文名（需要系统中文字体）
+    float speed = 1.0f;         // 起始倍速（1/2/4/8 档；对局中还可点按钮切）
+    bool fullscreen = false;    // 启动即全屏（--fullscreen；对局中 F11 也能切）
 };
 
 class Game {

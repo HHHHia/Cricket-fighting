@@ -47,6 +47,11 @@ Vec2 readVec2(const json& object, const char* key, Vec2 fallback) {
     if (it == object.end() || !it->is_array() || it->size() != 2) {
         return fallback;
     }
+    // 元素也必须是数字：["a", "b"] 这种长度对、类型错的值，get<float>() 会抛异常并整个进程退出。
+    if (!(*it)[0].is_number() || !(*it)[1].is_number()) {
+        log::warn(std::string("字段 \"") + key + "\" 不是数字数组，已退回默认值");
+        return fallback;
+    }
     return Vec2{(*it)[0].get<float>(), (*it)[1].get<float>()};
 }
 
@@ -62,6 +67,12 @@ Rgba readRgba(const json& object, const char* key, Rgba fallback) {
     auto it = object.find(key);
     if (it == object.end() || !it->is_array() || it->size() != 4) {
         return fallback;
+    }
+    for (const json& channel : *it) {
+        if (!channel.is_number()) {
+            log::warn(std::string("字段 \"") + key + "\" 不是数字数组，已退回默认值");
+            return fallback;
+        }
     }
     Rgba color;
     color.r = static_cast<unsigned char>((*it)[0].get<int>());
@@ -81,17 +92,43 @@ LocalizedText readName(const json& object) {
     return name;
 }
 
-TriggerKind parseTriggerKind(const std::string& text) {
+// 技能的一句话效果说明；没写就保持空串（图鉴页会跳过这一行）
+LocalizedText readDesc(const json& object) {
+    LocalizedText desc;
+    auto it = object.find("desc");
+    if (it != object.end() && it->is_object()) {
+        desc.en = readString(*it, "en", "");
+        desc.zh = readString(*it, "zh", "");
+    }
+    return desc;
+}
+
+// 枚举解析：不认识的写法必须报出来，不能静默回落成另一个枚举。
+// 反例：把 "passive" 拼成 "passiv" 会变成主动 cooldown 技能，还会连带触发
+// 「最多 1 个主动」的误报，定位成本很高。
+void addIssue(std::vector<LoadIssue>& issues, IssueSeverity severity,
+              const std::string& source, const std::string& message);
+
+std::string unknownEnumMessage(const char* field, const std::string& text) {
+    return std::string(field) + " 不认识: \"" + text + "\"";
+}
+
+TriggerKind parseTriggerKind(const std::string& text, std::vector<LoadIssue>& issues,
+                             const std::string& source) {
+    if (text == "cooldown") { return TriggerKind::Cooldown; }
     if (text == "on_hit") { return TriggerKind::OnHit; }
     if (text == "on_hit_by") { return TriggerKind::OnHitBy; }
     if (text == "on_low_hp") { return TriggerKind::OnLowHp; }
     if (text == "on_wall_bounce") { return TriggerKind::OnWallBounce; }
     if (text == "manual") { return TriggerKind::Manual; }
     if (text == "passive") { return TriggerKind::Passive; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("trigger.kind", text));
     return TriggerKind::Cooldown;
 }
 
-ModifierOp parseModifierOp(const std::string& text) {
+ModifierOp parseModifierOp(const std::string& text, std::vector<LoadIssue>& issues,
+                           const std::string& source) {
+    if (text == "add_speed") { return ModifierOp::AddSpeed; }
     if (text == "shield") { return ModifierOp::Shield; }
     if (text == "lifesteal") { return ModifierOp::Lifesteal; }
     if (text == "slow_field") { return ModifierOp::SlowField; }
@@ -100,27 +137,37 @@ ModifierOp parseModifierOp(const std::string& text) {
     if (text == "bounce_boost") { return ModifierOp::BounceBoost; }
     if (text == "heal") { return ModifierOp::Heal; }
     if (text == "pierce") { return ModifierOp::Pierce; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("modifiers[].op", text));
     return ModifierOp::AddSpeed;
 }
 
-Curve parseCurve(const std::string& text) {
+Curve parseCurve(const std::string& text, std::vector<LoadIssue>& issues,
+                 const std::string& source) {
+    if (text == "linear") { return Curve::Linear; }
     if (text == "ease_out") { return Curve::EaseOut; }
     if (text == "ease_in_out") { return Curve::EaseInOut; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("modifiers[].curve", text));
     return Curve::Linear;
 }
 
-VfxType parseVfxType(const std::string& text) {
+VfxType parseVfxType(const std::string& text, std::vector<LoadIssue>& issues,
+                     const std::string& source) {
+    if (text == "burst") { return VfxType::Burst; }
     if (text == "trail") { return VfxType::Trail; }
     if (text == "ring") { return VfxType::Ring; }
     if (text == "flash") { return VfxType::Flash; }
     if (text == "screen_shake") { return VfxType::ScreenShake; }
     if (text == "hit_stop") { return VfxType::HitStop; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("vfx[].type", text));
     return VfxType::Burst;
 }
 
-VfxOn parseVfxOn(const std::string& text) {
+VfxOn parseVfxOn(const std::string& text, std::vector<LoadIssue>& issues,
+                 const std::string& source) {
+    if (text == "cast") { return VfxOn::Cast; }
     if (text == "hit") { return VfxOn::Hit; }
     if (text == "expire") { return VfxOn::Expire; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("vfx[].on", text));
     return VfxOn::Cast;
 }
 
@@ -170,11 +217,13 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         def.format = readInt(root, "format", 1);
         def.id = readString(root, "id", file.stem().string());
         def.name = readName(root);
+        def.desc = readDesc(root);
         def.sourceFile = "skills/" + file.filename().string();
 
         if (root.contains("trigger") && root["trigger"].is_object()) {
             const json& trigger = root["trigger"];
-            def.trigger.kind = parseTriggerKind(readString(trigger, "kind", "cooldown"));
+            def.trigger.kind =
+                parseTriggerKind(readString(trigger, "kind", "cooldown"), issues, def.sourceFile);
             def.trigger.cooldown = readFloat(trigger, "cooldown", 5.0f);
             def.trigger.hpBelow = readFloat(trigger, "hpBelow", 0.3f);
         }
@@ -193,6 +242,7 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.charge.aimLearningCasts = readInt(charge, "aimLearningCasts", 5);
             def.charge.interruptImmuneCasts = readInt(charge, "interruptImmuneCasts", 15);
             def.charge.ramDamageScale = readFloat(charge, "ramDamageScale", 0.12f);
+            def.charge.turnSpeed = readFloat(charge, "turnSpeed", 240.0f);
         }
 
         if (root.contains("gravity") && root["gravity"].is_object()) {
@@ -232,14 +282,16 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         if (root.contains("modifiers") && root["modifiers"].is_array()) {
             for (const json& item : root["modifiers"]) {
                 ModifierDef modifier;
-                modifier.op = parseModifierOp(readString(item, "op", "add_speed"));
+                modifier.op =
+                    parseModifierOp(readString(item, "op", "add_speed"), issues, def.sourceFile);
                 modifier.value = readFloat(item, "value", 0.0f);
                 modifier.duration = readFloat(item, "duration", 0.0f);
                 modifier.radius = readFloat(item, "radius", 0.0f);
                 modifier.factor = readFloat(item, "factor", 1.0f);
                 modifier.minSpeed = readFloat(item, "minSpeed", 0.0f);
                 modifier.push = readFloat(item, "push", 0.0f);
-                modifier.curve = parseCurve(readString(item, "curve", "linear"));
+                modifier.curve =
+                    parseCurve(readString(item, "curve", "linear"), issues, def.sourceFile);
                 def.modifiers.push_back(modifier);
             }
         }
@@ -247,8 +299,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         if (root.contains("vfx") && root["vfx"].is_array()) {
             for (const json& item : root["vfx"]) {
                 VfxDef vfx;
-                vfx.on = parseVfxOn(readString(item, "on", "cast"));
-                vfx.type = parseVfxType(readString(item, "type", "burst"));
+                vfx.on = parseVfxOn(readString(item, "on", "cast"), issues, def.sourceFile);
+                vfx.type = parseVfxType(readString(item, "type", "burst"), issues, def.sourceFile);
                 vfx.color = readRgba(item, "color", Rgba{255, 255, 255, 255});
                 vfx.duration = readFloat(item, "duration", 0.5f);
                 vfx.value = readFloat(item, "value", 0.0f);
@@ -504,6 +556,37 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
     }
 }
 
+// 规则：一个角色最多 1 个主动技能（cooldown / manual），被动不限个数。
+// 主动/被动的判定见 DataModel.hpp 的 isActiveSkill()。
+void validateCharacterSkills(const ContentPack& pack, std::vector<LoadIssue>& issues) {
+    for (const CharacterDef& character : pack.characters) {
+        int activeCount = 0;
+        std::string activeIds;
+        for (const std::string& skillId : character.skills) {
+            const SkillDef* skill = pack.findSkill(skillId);
+            if (skill == nullptr) {
+                // 技能 id 拼错必须拦下来：否则角色静默少一个技能，开局只留一条 warning。
+                addIssue(issues, IssueSeverity::Error, "characters/" + character.id,
+                         "引用了不存在的技能: " + skillId);
+                continue;
+            }
+            if (!isActiveSkill(*skill)) {
+                continue;
+            }
+            activeCount++;
+            if (!activeIds.empty()) {
+                activeIds += ", ";
+            }
+            activeIds += skillId;
+        }
+        if (activeCount > 1) {
+            addIssue(issues, IssueSeverity::Error, "characters/" + character.id,
+                     "最多只能有 1 个主动技能（cooldown/manual），当前 " +
+                         std::to_string(activeCount) + " 个: " + activeIds);
+        }
+    }
+}
+
 } // namespace
 
 ContentLoader::ContentLoader(std::string contentRoot) : root_(std::move(contentRoot)) {}
@@ -514,11 +597,21 @@ bool ContentLoader::loadAll() {
     stamps_.clear();
 
     const fs::path root(root_);
-    loadSkills(root / "skills", pack_, issues_);
-    loadCharacters(root / "characters", pack_, issues_);
-    loadMaps(root / "maps", pack_, issues_);
+    // 兜底：内容错误一律走 issues，不许异常穿到调用方（content 契约不变量 1）。
+    // 字段级还会各自做类型检查，这里只接住漏网的。
+    try {
+        loadSkills(root / "skills", pack_, issues_);
+        loadCharacters(root / "characters", pack_, issues_);
+        loadMaps(root / "maps", pack_, issues_);
+        validateCharacterSkills(pack_, issues_);
+    } catch (const std::exception& error) {
+        addIssue(issues_, IssueSeverity::Error, "content",
+                 std::string("加载时出现未处理的异常: ") + error.what());
+    }
 
-    return !pack_.characters.empty() && !pack_.maps.empty();
+    // 有 error 级问题（比如角色配了 2 个主动技能、技能 id 不存在）就整体拒绝加载，
+    // 让 Game 明确报错退出，而不是带着半坏的内容包继续跑。
+    return !pack_.characters.empty() && !pack_.maps.empty() && !hasFatal();
 }
 
 void ContentLoader::poll() {

@@ -2,10 +2,11 @@
   "format": 1,
   "id": "dash",
   "name": { "en": "Dash", "zh": "冲刺" },
+  "desc": { "en": "Winds up, then dashes at the foe for a heavy ram", "zh": "蓄力后朝敌人冲出，撞上算一次重击" },
   "trigger": { "kind": "cooldown", "cooldown": 6.0 },
   "charge": {
     "duration": 3.0,
-    "durationMin": 0.0,
+    "durationMin": 0.5,
     "durationLearningCasts": 10,
     "releaseSpeed": 500.0,
     "aimLag": 0.3,
@@ -14,7 +15,8 @@
     "aimJitterMinDeg": 0.5,
     "aimLearningCasts": 5,
     "interruptImmuneCasts": 15,
-    "ramDamageScale": 0.12
+    "ramDamageScale": 0.12,
+    "turnSpeed": 240.0
   },
   "modifiers": [],
   "vfx": [

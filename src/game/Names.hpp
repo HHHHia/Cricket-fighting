@@ -24,4 +24,8 @@ inline std::string skillLabel(const SkillDef& def, bool cjk) {
     return displayName(def.name, def.id, cjk);
 }
 
+inline std::string mapLabel(const MapDef& def, bool cjk) {
+    return displayName(def.name, def.id, cjk);
+}
+
 } // namespace orbduel

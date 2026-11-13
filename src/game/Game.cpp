@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 #include "BodyShape.hpp"
 #include "Names.hpp"
+#include "UiText.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/core/Event.hpp"
 #include "orbduel/core/Log.hpp"
@@ -33,9 +35,11 @@ constexpr Rgba kHudBack{18, 20, 30, 220};
 constexpr Rgba kHudBorder{90, 105, 150, 255};
 constexpr Rgba kHudText{235, 240, 255, 255};
 constexpr Rgba kHudDim{150, 160, 190, 255};
+// 技能冷却条：统一金色，和两侧血条的橙/蓝区分开
+constexpr Rgba kSkillFill{255, 210, 110, 255};
 
-// 结算后多久自动回主菜单（秒）
-constexpr float kReturnToMenuSeconds = 5.0f;
+// 结算后多久自动回选角页（秒）
+constexpr float kReturnToSelectSeconds = 5.0f;
 
 // 朝向平滑：每秒最多转这么多弧度，撞墙反弹时才不会 180° 瞬闪
 constexpr float kFacingTurnRate = 20.0f;
@@ -61,6 +65,43 @@ std::string hpText(const Fighter& fighter) {
     return std::to_string(hp) + "/" + std::to_string(maxHp);
 }
 
+// 主动技能的冷却：0 = 刚放完，1 = 冷却好。蓄力/万向天引进行中冷却本来就是 0，
+// 所以那时条是满的，真正出手或爆炸之后才清零重填。
+struct SkillBarInfo {
+    bool hasActive = false;
+    float ratio = 0.0f;
+};
+
+SkillBarInfo skillBarInfo(const Match& match, int index) {
+    SkillBarInfo info;
+    for (const SkillState& state : match.skills(index).states()) {
+        if (state.def == nullptr || !isActiveSkill(*state.def)) {
+            continue;
+        }
+        info.hasActive = true;
+        const float cooldown = state.def->trigger.cooldown;
+        if (cooldown > 0.0f) {
+            info.ratio = clampf(1.0f - state.cooldownLeft / cooldown, 0.0f, 1.0f);
+        }
+        return info;
+    }
+    return info;
+}
+
+// 没有主动技能（木人桩）只画空条，不画填充
+void drawSkillBar(Renderer& renderer, Rect area, const SkillBarInfo& info, bool mirror) {
+    renderer.drawRect(area, kHudBack);
+    if (info.hasActive && info.ratio > 0.0f) {
+        Rect fill = area;
+        fill.w = area.w * clampf(info.ratio, 0.0f, 1.0f);
+        if (mirror) {
+            fill.x = area.x + area.w - fill.w;
+        }
+        renderer.drawRect(fill, kSkillFill);
+    }
+    renderer.drawRectLines(area, 1.0f, kHudBorder);
+}
+
 // 技能名飘字：施放瞬间弹在球上方，上浮 + 淡出
 struct CastText {
     int bodyId = -1;   // 跟着球走，否则冲刺一冲出去字就留在原地了
@@ -70,6 +111,39 @@ struct CastText {
 };
 
 constexpr float kCastTextSeconds = 0.9f;
+
+// ---- 倍速 ----
+// 菜单点一下按钮按这个表循环：1x → 2x → 4x → 8x → 1x。
+constexpr float kSpeedSteps[] = {1.0f, 2.0f, 4.0f, 8.0f};
+constexpr float kMaxSpeed = 8.0f;
+// 8x 时 60fps 每帧要补 16 步（8 × 60 / 120）。步长固定 1/120 不变，只放宽每帧预算，
+// 所以同一 seed 在 1x 与 8x 下物理序列完全一致，只是每帧跑得更多。
+constexpr int kMaxStepsPerFrame = 16;
+
+constexpr Rgba kSpeedIdle{34, 39, 56, 220};
+constexpr Rgba kSpeedHot{56, 66, 96, 235};
+
+// 底部中央的倍速按钮。放页面下方，别挡住球和 HUD。
+Rect speedButtonRect(float width, float height) {
+    constexpr float w = 150.0f;
+    constexpr float h = 40.0f;
+    return Rect{(width - w) * 0.5f, height - 18.0f - h, w, h};
+}
+
+bool insideRect(Rect rect, Vec2 point) {
+    return point.x >= rect.x && point.x <= rect.right() &&
+           point.y >= rect.y && point.y <= rect.bottom();
+}
+
+// 按钮点击后进入下一档；已经到 8x 就绕回 1x。
+float nextSpeed(float speed) {
+    for (float step : kSpeedSteps) {
+        if (step > speed + 0.01f) {
+            return step;
+        }
+    }
+    return kSpeedSteps[0];
+}
 
 } // namespace
 
@@ -124,7 +198,7 @@ int Game::run(const Options& options) {
 
     Renderer renderer;
     if (!renderer.init(static_cast<int>(map->size.x), static_cast<int>(map->size.y),
-                       "OrbDuel", options.headless)) {
+                       "OrbDuel", options.headless, options.fullscreen)) {
         log::error(std::string("SDL 初始化失败: ") + SDL_GetError());
         return 2;
     }
@@ -143,9 +217,11 @@ int Game::run(const Options& options) {
             break;
         }
     }
-    const bool chineseLabels = options.language.rfind("zh", 0) == 0 && renderer.hasFallbackFont();
-    if (options.language.rfind("zh", 0) == 0 && !chineseLabels) {
-        log::warn("--lang zh 但没找到中文字体，名字仍用英文");
+    // 语言：中文字体决定能不能显示中文；运行时可由主菜单右上角按钮切换
+    const bool cjkFontAvailable = renderer.hasFallbackFont();
+    bool chinese = options.language.rfind("zh", 0) == 0 && cjkFontAvailable;
+    if (options.language.rfind("zh", 0) == 0 && !chinese) {
+        log::warn("--lang zh 但没找到中文字体，界面仍用英文");
     }
 
     AssetCache assets(renderer.backend());
@@ -162,9 +238,11 @@ int Game::run(const Options& options) {
 
     // 技能名飘字：Match 只发事件，文字内容在这里查（技能名在 SkillDef 里）
     std::vector<CastText> castTexts;
+    // hit-stop 还剩多少真实秒：>0 的帧冻结物理（见主循环）。
+    float hitStopLeft = 0.0f;
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
     std::array<float, 2> bodyAngle{0.0f, 0.0f};
-    events.subscribe(EventType::SkillCast, [&match, &castTexts, chineseLabels](const Event& event) {
+    events.subscribe(EventType::SkillCast, [&match, &castTexts, &chinese](const Event& event) {
         const int slot = static_cast<int>(event.value);
         for (int i = 0; i < 2; ++i) {
             if (match.fighter(i).bodyId != event.a) {
@@ -176,7 +254,7 @@ int Game::run(const Options& options) {
             }
             castTexts.push_back(CastText{event.a, event.pos,
                                          skillLabel(*states[static_cast<std::size_t>(slot)].def,
-                                                    chineseLabels),
+                                                    chinese),
                                          0.0f});
             return;
         }
@@ -186,6 +264,7 @@ int Game::run(const Options& options) {
         match.setup(*left, *right, *map, pack, rng);
         match.start();
         fx.clear();
+        hitStopLeft = 0.0f;
         for (int i = 0; i < 2; ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
             bodyAngle[static_cast<std::size_t>(i)] = body != nullptr ? angleOf(body->vel) : 0.0f;
@@ -199,12 +278,16 @@ int Game::run(const Options& options) {
     assets.get(rightTexture);
 
     Menu menu;
-    menu.open(pack, left->id, right->id);
-    // headless 没有任何输入来源，停在菜单等于什么都不做，所以直接开局。
-    bool inMenu = options.startInMenu && !options.headless;
+    menu.open(pack, left->id, right->id, cjkFontAvailable);
+    // 五态：主菜单 / 选角页 / 图鉴页 / 地图页 / 对局。headless 没有任何输入来源，停在菜单等于什么都不做，所以直接开局。
+    enum class Screen { MainMenu, Select, Roster, Maps, Match };
+    Screen screen = Screen::Match;
+    if (options.startInMenu && !options.headless) {
+        screen = Screen::MainMenu;
+    }
 
-    // 菜单点了「开始游戏」：换角色 → 换贴图 → 重新开局。
-    auto startFromMenu = [&]() -> bool {
+    // 选角页点了 FIGHT：换角色 → 换贴图 → 重新开局。
+    auto startChosenMatch = [&]() -> bool {
         const CharacterDef* chosenLeft = pack.findCharacter(menu.leftId());
         const CharacterDef* chosenRight = pack.findCharacter(menu.rightId());
         if (chosenLeft == nullptr || chosenRight == nullptr) {
@@ -212,6 +295,7 @@ int Game::run(const Options& options) {
         }
         left = chosenLeft;
         right = chosenRight;
+        log::info("match: " + left->id + " vs " + right->id);
         leftTexture = loader.root() + "/" + left->sourceDir + "/" + left->skin.texture;
         rightTexture = loader.root() + "/" + right->sourceDir + "/" + right->skin.texture;
         assets.get(leftTexture);
@@ -220,7 +304,9 @@ int Game::run(const Options& options) {
         return true;
     };
 
-    Clock clock(1.0f / 120.0f, 8);
+    float speed = clampf(options.speed, 1.0f, kMaxSpeed);
+    Clock clock(1.0f / 120.0f, kMaxStepsPerFrame);
+    log::info("speed = " + speedButtonText(speed, false));
     std::uint32_t lastTicks = SDL_GetTicks();
     float fpsTimer = 0.0f;
     float fpsValue = 0.0f;
@@ -237,35 +323,99 @@ int Game::run(const Options& options) {
         }
         totalSeconds += frameSeconds;
 
-        if (options.runSeconds > 0.0f && totalSeconds >= options.runSeconds) {
+        // 游戏时间：菜单 / 选角页按真实秒（都不推进模拟），对局里按物理时间，结算后继续按真实秒。
+        // --seconds / --shot-at 都按这个时间算，所以 8x 下「对局第 12 秒」是真实的第 1.5 秒。
+        float gameSeconds = totalSeconds;
+        if (screen == Screen::Match) {
+            gameSeconds = match.elapsed() + finishedSeconds;
+        }
+
+        if (options.runSeconds > 0.0f && gameSeconds >= options.runSeconds) {
             renderer.requestClose();
             break;
         }
 
         renderer.pumpEvents();
 
-        // ESC 不再退出进程：对局里 ESC 回菜单，菜单里 ESC 只关确认框。
-        if (!inMenu && renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
-            inMenu = true;
-            menu.open(pack, left->id, right->id);
+        // F11：全屏切换（菜单和对局里都能用）
+        if (renderer.wasKeyPressed(SDL_SCANCODE_F11)) {
+            renderer.setFullscreen(!renderer.isFullscreen());
         }
 
-        if (inMenu) {
-            menu.update(renderer);
+        // ESC 不退出进程：对局里放弃并回选角页；选角页 / 图鉴页 / 地图页里回主菜单；主菜单里只关退出确认框（Menu 自己处理）。
+        // 页面切换只在 Game 做一次，避免同一帧里 Menu 把这次 ESC 又当成一次 BACK。
+        if (renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
+            if (screen == Screen::Match) {
+                menu.open(pack, left->id, right->id, cjkFontAvailable);
+                screen = Screen::Select;
+            } else if (screen == Screen::Select || screen == Screen::Roster ||
+                       screen == Screen::Maps) {
+                screen = Screen::MainMenu;
+            }
+        }
+
+        // 截图必须在 SDL_RenderPresent 之前读 backbuffer（SDL_render.h 明确要求），
+        // 所以放在 endFrame 之前；放到循环末尾读的是下一帧，全屏时还会错位。
+        const bool shotNow =
+            !options.screenshotPath.empty() && gameSeconds >= options.shotAtSeconds;
+        auto captureIfDue = [&]() {
+            if (!shotNow) {
+                return;
+            }
+            if (renderer.saveScreenshot(options.screenshotPath)) {
+                log::info("screenshot saved: " + options.screenshotPath);
+            } else {
+                log::warn("screenshot failed: " + options.screenshotPath);
+            }
+        };
+
+        if (screen != Screen::Match) {
+            // 本帧用哪一页，以进来时为准；请求改了 screen 从下一帧生效
+            Menu::Page page = Menu::Page::Main;
+            if (screen == Screen::Select) {
+                page = Menu::Page::Select;
+            } else if (screen == Screen::Roster) {
+                page = Menu::Page::Roster;
+            } else if (screen == Screen::Maps) {
+                page = Menu::Page::Maps;
+            }
+            menu.update(renderer, page);
             if (menu.wantsQuit()) {
                 renderer.requestClose();
                 break;
             }
             if (menu.wantsStart()) {
                 menu.clearRequests();
-                if (startFromMenu()) {
+                screen = Screen::Select;
+            }
+            if (menu.wantsRoster()) {
+                menu.clearRequests();
+                screen = Screen::Roster;
+            }
+            if (menu.wantsMaps()) {
+                menu.clearRequests();
+                screen = Screen::Maps;
+            }
+            if (menu.wantsBack()) {
+                menu.clearRequests();
+                screen = Screen::MainMenu;
+            }
+            if (menu.wantsBegin()) {
+                menu.clearRequests();
+                if (startChosenMatch()) {
                     finishedSeconds = 0.0f;
-                    inMenu = false;
+                    screen = Screen::Match;
                 }
+            }
+            if (menu.wantsLanguageToggle()) {
+                chinese = !chinese;
+                menu.clearRequests();
+                log::info(chinese ? "language -> zh" : "language -> en");
             }
 
             renderer.beginFrame(menu.background());
-            menu.draw(renderer, assets, loader.root(), chineseLabels);
+            menu.draw(renderer, assets, loader.root(), chinese, page);
+            captureIfDue();
             renderer.endFrame();
         } else {
             if (renderer.wasKeyPressed(SDL_SCANCODE_R)) {
@@ -273,48 +423,66 @@ int Game::run(const Options& options) {
                 finishedSeconds = 0.0f;
             }
 
-            clock.tick(frameSeconds);
-
-            if (fx.hitStopActive()) {
-                fx.consumeHitStop();
-                clock.tick(-frameSeconds * 0.85);
+            // 倍速按钮：只在对局进行中能点（结算后物理已停，点了没意义）
+            const Rect speedButton = speedButtonRect(static_cast<float>(renderer.width()),
+                                                     static_cast<float>(renderer.height()));
+            if (match.phase() == MatchPhase::Fighting && renderer.wasMouseClicked() &&
+                insideRect(speedButton, renderer.mousePosition())) {
+                speed = nextSpeed(speed);
+                log::info("speed -> " + speedButtonText(speed, false));
             }
 
-            const float stepDt = clock.fixedDt();
-            const int steps = clock.consumeSteps();
-            for (int step = 0; step < steps; ++step) {
-                match.update(stepDt);
-                world.step(stepDt);
+            // 倍速只改「每帧喂给时钟的模拟时间」，不改固定步长，物理序列因此保持可复现
+            const float simSeconds = frameSeconds * speed;
 
-                const std::vector<int> crushed = arena.update(stepDt);
-                for (int obstacleId : crushed) {
-                    Event event;
-                    event.type = EventType::ObstacleCrushed;
-                    event.a = obstacleId;
-                    event.pos = arena.bounds().center();
-                    events.publish(event);
-                }
+            // hit-stop：冻结一小段真实时间。不能用负的 clock.tick —— Clock 会直接丢掉
+            // 非正数，那样这行就是空操作。冻结期间不喂时钟、不跑物理，也不丢时间。
+            if (fx.hitStopActive()) {
+                hitStopLeft = std::max(hitStopLeft, fx.consumeHitStop());
+            }
+            const bool frozen = hitStopLeft > 0.0f;
+            if (frozen) {
+                hitStopLeft = std::max(0.0f, hitStopLeft - frameSeconds);
+            } else {
+                clock.tick(static_cast<double>(simSeconds));
 
-                events.dispatch();
-                fx.update(stepDt);
+                const float stepDt = clock.fixedDt();
+                const int steps = clock.consumeSteps();
+                for (int step = 0; step < steps; ++step) {
+                    match.update(stepDt);
+                    world.step(stepDt);
 
-                if (step % 6 == 0) {
-                    for (int i = 0; i < 2; ++i) {
-                        const Body* body = world.body(match.fighter(i).bodyId);
-                        if (body == nullptr || !body->active) {
-                            continue;
+                    const std::vector<int> crushed = arena.update(stepDt);
+                    for (int obstacleId : crushed) {
+                        Event event;
+                        event.type = EventType::ObstacleCrushed;
+                        event.a = obstacleId;
+                        event.pos = arena.bounds().center();
+                        events.publish(event);
+                    }
+
+                    events.dispatch();
+                    fx.update(stepDt);
+
+                    if (step % 6 == 0) {
+                        for (int i = 0; i < 2; ++i) {
+                            const Body* body = world.body(match.fighter(i).bodyId);
+                            if (body == nullptr || !body->active) {
+                                continue;
+                            }
+                            if (lengthOf(body->vel) < 260.0f) {
+                                continue;
+                            }
+                            const Rgba trailColor =
+                                i == 0 ? Rgba{255, 150, 80, 70} : Rgba{110, 180, 255, 70};
+                            fx.spawnTrail(body->pos, body->radius * 0.55f, trailColor);
                         }
-                        if (lengthOf(body->vel) < 260.0f) {
-                            continue;
-                        }
-                        const Rgba trailColor = i == 0 ? Rgba{255, 150, 80, 70} : Rgba{110, 180, 255, 70};
-                        fx.spawnTrail(body->pos, body->radius * 0.55f, trailColor);
                     }
                 }
-            }
 
-            for (CastText& cast : castTexts) {
-                cast.age += frameSeconds;
+                for (CastText& cast : castTexts) {
+                    cast.age += simSeconds;
+                }
             }
             castTexts.erase(std::remove_if(castTexts.begin(), castTexts.end(),
                                            [](const CastText& cast) {
@@ -344,23 +512,47 @@ int Game::run(const Options& options) {
                 }
             }
 
-            // 朝向：蓄力时尖角精确对着虚线（不平滑，否则和线错开）；其余时间朝速度方向。
+            // 朝向：蓄力时朝瞄准方向慢慢转（剩余时间不够就提速），其余时间朝速度方向。
             for (int i = 0; i < 2; ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 if (body == nullptr) {
                     continue;
                 }
                 const std::size_t slot = static_cast<std::size_t>(i);
-                bool charging = false;
+                const SkillState* charge = nullptr;
                 for (const SkillState& state : match.skills(i).states()) {
-                    if (!state.charging) {
-                        continue;
+                    if (state.charging) {
+                        charge = &state;
+                        break;
                     }
-                    bodyAngle[slot] = angleOf(state.aimDir);
-                    charging = true;
-                    break;
                 }
-                if (charging || lengthOf(body->vel) < kFacingSpeedThreshold) {
+                if (charge != nullptr) {
+                    float delta = angleOf(charge->aimDir) - bodyAngle[slot];
+                    while (delta > kPi) {
+                        delta -= 2.0f * kPi;
+                    }
+                    while (delta < -kPi) {
+                        delta += 2.0f * kPi;
+                    }
+                    float step = degToRad(charge->def->charge.turnSpeed) * frameSeconds;
+                    // 追及：按剩余蓄力时间算，留 20% 余量；越接近释放转得越快，避免最后一帧硬闪
+                    if (charge->chargeLeft > 0.0f) {
+                        const float catchStep =
+                            std::fabs(delta) * frameSeconds / (charge->chargeLeft * 0.8f);
+                        if (catchStep > step) {
+                            step = catchStep;
+                        }
+                    }
+                    if (step > std::fabs(delta)) {
+                        step = std::fabs(delta);
+                    }
+                    if (delta < 0.0f) {
+                        step = -step;
+                    }
+                    bodyAngle[slot] += step;
+                    continue;
+                }
+                if (lengthOf(body->vel) < kFacingSpeedThreshold) {
                     continue;
                 }
                 float delta = angleOf(body->vel) - bodyAngle[slot];
@@ -374,21 +566,23 @@ int Game::run(const Options& options) {
                                           kFacingTurnRate * frameSeconds);
             }
 
-            // 蓄力虚线：从尖角出发，指向延迟后的锁定点，抖动让落点没法完全预判
+            // 蓄力虚线：沿身体当前朝向从尖角画出去，身体慢慢转，线跟着扫过去
             for (int i = 0; i < 2; ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 const CharacterDef* self = match.fighter(i).def;
                 if (body == nullptr || self == nullptr) {
                     continue;
                 }
+                const std::size_t slot = static_cast<std::size_t>(i);
                 const float tip = skinTipDistance(self->skin, body->radius);
+                const Vec2 aim = fromAngle(bodyAngle[slot]);
                 for (const SkillState& state : match.skills(i).states()) {
                     if (!state.charging) {
                         continue;
                     }
                     for (float d = 0.0f; d < 460.0f; d += 22.0f) {
-                        renderer.drawLine(body->pos + state.aimDir * (tip + d),
-                                          body->pos + state.aimDir * (tip + d + 12.0f), 2.0f,
+                        renderer.drawLine(body->pos + aim * (tip + d),
+                                          body->pos + aim * (tip + d + 12.0f), 2.0f,
                                           Rgba{255, 215, 120, 170});
                     }
                 }
@@ -452,7 +646,7 @@ int Game::run(const Options& options) {
                 const Rgba color{255, 235, 150, static_cast<unsigned char>((1.0f - k) * 255.0f)};
                 const Body* body = world.body(cast.bodyId);
                 const Vec2 anchor = body != nullptr ? body->pos : cast.pos;
-                const int castSize = chineseLabels ? 14 : 8;
+                const int castSize = chinese ? 14 : 8;
                 const int width = renderer.measureText(cast.text, castSize);
                 renderer.drawText(cast.text,
                                   Vec2{anchor.x - static_cast<float>(width) * 0.5f,
@@ -464,6 +658,7 @@ int Game::run(const Options& options) {
             const float barWidth = 340.0f;
             const float barHeight = 16.0f;
             const float margin = 20.0f;
+            const float skillBarHeight = 4.0f;
 
             Rect leftBar{margin, margin, barWidth, barHeight};
             Rect rightBar{map->size.x - margin - barWidth, margin, barWidth, barHeight};
@@ -473,11 +668,18 @@ int Game::run(const Options& options) {
             drawHpBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
                       Rgba{90, 160, 255, 255}, true);
 
-            const int nameSize = chineseLabels ? 14 : 8;
-            renderer.drawText(characterLabel(*left, chineseLabels),
-                              Vec2{leftBar.x, leftBar.y + barHeight + 6.0f}, nameSize, kHudText);
-            renderer.drawText(characterLabel(*right, chineseLabels),
-                              Vec2{rightBar.x, rightBar.y + barHeight + 6.0f}, nameSize, kHudText);
+            // 技能冷却条：紧贴血条下方，满格 = 下一发好了
+            const float skillBarY = leftBar.bottom() + 3.0f;
+            Rect leftSkill{leftBar.x, skillBarY, barWidth, skillBarHeight};
+            Rect rightSkill{rightBar.x, skillBarY, barWidth, skillBarHeight};
+            drawSkillBar(renderer, leftSkill, skillBarInfo(match, 0), false);
+            drawSkillBar(renderer, rightSkill, skillBarInfo(match, 1), true);
+
+            const int nameSize = chinese ? 14 : 8;
+            renderer.drawText(characterLabel(*left, chinese),
+                              Vec2{leftBar.x, leftSkill.bottom() + 6.0f}, nameSize, kHudText);
+            renderer.drawText(characterLabel(*right, chinese),
+                              Vec2{rightBar.x, rightSkill.bottom() + 6.0f}, nameSize, kHudText);
 
             renderer.drawText(hpText(match.fighter(0)), Vec2{leftBar.x + 6.0f, leftBar.y + 3.0f}, 8, kHudText);
             renderer.drawText(hpText(match.fighter(1)),
@@ -486,27 +688,54 @@ int Game::run(const Options& options) {
             renderer.drawText("T " + std::to_string(static_cast<int>(match.elapsed())),
                               Vec2{map->size.x * 0.5f - 18.0f, margin}, 8, kHudDim);
 
+            // 倍速按钮：只在对局进行中显示，结算遮罩一盖就收起来
+            if (match.phase() == MatchPhase::Fighting) {
+                const bool hot = insideRect(speedButton, renderer.mousePosition());
+                renderer.drawRect(speedButton, hot ? kSpeedHot : kSpeedIdle);
+                renderer.drawRectLines(speedButton, 1.0f, kHudBorder);
+                const std::string label = speedButtonText(speed, chinese);
+                const int labelSize = chinese ? 14 : 16;
+                const int labelWidth = renderer.measureText(label, labelSize);
+                renderer.drawText(label,
+                                  Vec2{speedButton.center().x - static_cast<float>(labelWidth) * 0.5f,
+                                       speedButton.center().y - static_cast<float>(labelSize) * 0.6f},
+                                  labelSize, kHudText);
+            }
+
             if (match.zone().warningActive()) {
                 const Rgba warn{255, 70, 70, 255};
                 renderer.drawRectLines(bounds, 3.0f, warn);
-                renderer.drawText("ZONE CLOSING",
-                                  Vec2{map->size.x * 0.5f - 110.0f, margin + 22.0f}, 8, warn);
+                const std::string zoneLabel = ui(UiKey::ZoneClosing, chinese);
+                const int zoneSize = chinese ? 14 : 8;
+                const int zoneWidth = renderer.measureText(zoneLabel, zoneSize);
+                renderer.drawText(zoneLabel,
+                                  Vec2{map->size.x * 0.5f - static_cast<float>(zoneWidth) * 0.5f,
+                                       margin + 22.0f},
+                                  zoneSize, warn);
             }
 
             if (match.phase() == MatchPhase::Finished) {
-                finishedSeconds += frameSeconds;
-                if (finishedSeconds >= kReturnToMenuSeconds) {
-                    inMenu = true;
-                    menu.open(pack, left->id, right->id);
+                finishedSeconds += frameSeconds;   // 结算画面按真实秒，不跟倍速
+                if (finishedSeconds >= kReturnToSelectSeconds) {
+                    if (options.runSeconds > 0.0f) {
+                        renderer.requestClose();   // 自动化模式：一局打完就退，不空等到 --seconds
+                    } else {
+                        menu.open(pack, left->id, right->id, cjkFontAvailable);
+                        screen = Screen::Select;
+                    }
                 } else {
                     renderer.drawRect(Rect{0.0f, 0.0f, map->size.x, map->size.y}, Rgba{8, 9, 14, 190});
 
                     const MatchResult& result = match.result();
-                    std::string headline = "DRAW";
+                    std::string headline = ui(UiKey::Draw, chinese);
                     if (result.winnerId >= 0) {
-                        headline = (result.winnerId == match.fighter(0).bodyId)
-                                       ? characterLabel(*left, chineseLabels) + " WINS"
-                                       : characterLabel(*right, chineseLabels) + " WINS";
+                        std::string winnerName;
+                        if (result.winnerId == match.fighter(0).bodyId) {
+                            winnerName = characterLabel(*left, chinese);
+                        } else {
+                            winnerName = characterLabel(*right, chinese);
+                        }
+                        headline = winnerName + " " + ui(UiKey::Wins, chinese);
                     }
 
                     const int headlineWidth = renderer.measureText(headline, 16);
@@ -515,28 +744,24 @@ int Game::run(const Options& options) {
                                            map->size.y * 0.42f},
                                       16, kHudText);
 
-                    const int remaining = static_cast<int>(kReturnToMenuSeconds - finishedSeconds);
-                    const std::string hint = "RETURNING IN " + std::to_string(remaining) +
-                                             "   R = REMATCH";
-                    const int hintWidth = renderer.measureText(hint, 8);
+                    const int remaining = static_cast<int>(kReturnToSelectSeconds - finishedSeconds);
+                    const std::string hint = returningText(remaining, chinese);
+                    const int hintSize = chinese ? 14 : 8;
+                    const int hintWidth = renderer.measureText(hint, hintSize);
                     renderer.drawText(hint,
                                       Vec2{(map->size.x - static_cast<float>(hintWidth)) * 0.5f,
                                            map->size.y * 0.42f + 40.0f},
-                                      8, kHudDim);
+                                      hintSize, kHudDim);
                 }
             } else {
                 finishedSeconds = 0.0f;
             }
 
+            captureIfDue();
             renderer.endFrame();
         }
 
-        if (!options.screenshotPath.empty() && totalSeconds >= options.shotAtSeconds) {
-            if (renderer.saveScreenshot(options.screenshotPath)) {
-                log::info("screenshot saved: " + options.screenshotPath);
-            } else {
-                log::warn("screenshot failed: " + options.screenshotPath);
-            }
+        if (shotNow) {
             break;
         }
 

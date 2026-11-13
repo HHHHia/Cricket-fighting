@@ -2,6 +2,7 @@
   "format": 1,
   "id": "gravity-well",
   "name": { "en": "Gravity Well", "zh": "吸引" },
+  "desc": { "en": "Drags the foe in; range and damage grow over time", "zh": "把敌人往自己身上拉，越打吸力越强" },
   "trigger": { "kind": "passive" },
   "gravity": {
     "range": 280.0,

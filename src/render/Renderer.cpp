@@ -11,7 +11,7 @@ Renderer::Renderer() = default;
 
 Renderer::~Renderer() { shutdown(); }
 
-bool Renderer::init(int width, int height, const char* title, bool hidden) {
+bool Renderer::init(int width, int height, const char* title, bool hidden, bool fullscreen) {
     if (initialized_) {
         return true;
     }
@@ -23,6 +23,12 @@ bool Renderer::init(int width, int height, const char* title, bool hidden) {
     Uint32 flags = SDL_WINDOW_SHOWN;
     if (hidden) {
         flags = SDL_WINDOW_HIDDEN;
+    } else {
+        flags |= SDL_WINDOW_RESIZABLE;
+        if (fullscreen) {
+            // 无边框全屏：切回来不会黑屏闪屏，也不需要改绘制代码
+            flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        }
     }
 
     window_ = SDL_CreateWindow(title,
@@ -46,12 +52,48 @@ bool Renderer::init(int width, int height, const char* title, bool hidden) {
     }
 
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    // 逻辑分辨率固定为地图尺寸：窗口随便改大小 / 全屏，绘制坐标都按这一套算。
+    // viewport 自己算（不用 SDL_RenderSetLogicalSize）：D3D 全屏下 SDL 的自动居中会算错。
     width_ = width;
     height_ = height;
+    fullscreen_ = fullscreen && !hidden;
+    updateViewport();
     lastTickMs_ = SDL_GetTicks();
     initialized_ = true;
     return true;
 }
+
+void Renderer::updateViewport() {
+    int windowWidth = 0;
+    int windowHeight = 0;
+    SDL_GetWindowSize(window_, &windowWidth, &windowHeight);
+    if (windowWidth <= 0 || windowHeight <= 0 || width_ <= 0 || height_ <= 0) {
+        return;
+    }
+    const float scaleX = static_cast<float>(windowWidth) / static_cast<float>(width_);
+    const float scaleY = static_cast<float>(windowHeight) / static_cast<float>(height_);
+    const float scale = scaleX < scaleY ? scaleX : scaleY;
+
+    viewport_.w = static_cast<int>(std::lround(static_cast<float>(width_) * scale));
+    viewport_.h = static_cast<int>(std::lround(static_cast<float>(height_) * scale));
+    viewport_.x = (windowWidth - viewport_.w) / 2;
+    viewport_.y = (windowHeight - viewport_.h) / 2;
+    viewportScale_ = scale;
+
+    SDL_RenderSetViewport(renderer_, &viewport_);
+    SDL_RenderSetScale(renderer_, scale, scale);
+}
+
+void Renderer::setFullscreen(bool on) {
+    if (window_ == nullptr || on == fullscreen_) {
+        return;
+    }
+    SDL_SetWindowFullscreen(window_, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    fullscreen_ = on;
+    updateViewport();
+}
+
+bool Renderer::isFullscreen() const { return fullscreen_; }
 
 void Renderer::shutdown() {
     for (auto& entry : fonts_) {
@@ -98,13 +140,25 @@ bool Renderer::pumpEvents() {
         } else if (event.type == SDL_KEYDOWN) {
             pressedKeys_.push_back(event.key.keysym.scancode);
         } else if (event.type == SDL_MOUSEMOTION) {
-            mousePosition_ = Vec2{static_cast<float>(event.motion.x), static_cast<float>(event.motion.y)};
+            mousePosition_ = toLogical(event.motion.x, event.motion.y);
         } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-            mousePosition_ = Vec2{static_cast<float>(event.button.x), static_cast<float>(event.button.y)};
+            mousePosition_ = toLogical(event.button.x, event.button.y);
             mouseClicked_ = true;
+        } else if (event.type == SDL_WINDOWEVENT &&
+                   (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                    event.window.event == SDL_WINDOWEVENT_RESIZED)) {
+            updateViewport();
         }
     }
     return !closed_;
+}
+
+Vec2 Renderer::toLogical(int windowX, int windowY) const {
+    if (viewportScale_ <= 0.0f) {
+        return Vec2{static_cast<float>(windowX), static_cast<float>(windowY)};
+    }
+    return Vec2{(static_cast<float>(windowX) - static_cast<float>(viewport_.x)) / viewportScale_,
+                (static_cast<float>(windowY) - static_cast<float>(viewport_.y)) / viewportScale_};
 }
 
 bool Renderer::wasKeyPressed(SDL_Scancode code) const {
@@ -123,6 +177,12 @@ Vec2 Renderer::mousePosition() const { return mousePosition_; }
 bool Renderer::wasMouseClicked() const { return mouseClicked_; }
 
 void Renderer::beginFrame(Rgba clearColor) {
+    // SDL_RenderClear 会忽略 viewport、清整个窗口（SDL_render.h），所以 letterbox 区域
+    // 拿到的是 clearColor 而不是纯黑——先清一次黑没有任何作用，只会被下面这次覆盖。
+    // 想要纯黑边只能在 updateViewport 之后自己画边框矩形。
+    // 每帧按当前窗口尺寸重算居中 viewport：拖动窗口 / 切全屏都能立刻跟上
+    updateViewport();
+
     const SDL_Color color = toSdl(clearColor);
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
     SDL_RenderClear(renderer_);
@@ -348,6 +408,9 @@ TTF_Font* Renderer::fontFor(int fontSize, bool fallback) const {
     if (font == nullptr) {
         return nullptr;
     }
+    // 像素字体按 8px 网格设计：MONO 把笔画对齐到整像素，边缘才不会一段灰一段白。
+    // 中文 TTF 同样受益（12→14px 的笔画更实），代价是极小字号会偏硬。
+    TTF_SetFontHinting(font, TTF_HINTING_MONO);
     cache[size] = font;
     return font;
 }
@@ -380,14 +443,22 @@ void Renderer::drawText(const std::string& text, Vec2 position, int fontSize, Rg
     }
 
     const SDL_Color c = toSdl(color);
-    SDL_Surface* surface = TTF_RenderUTF8_Blended(font, text.c_str(), c);
+    // 像素字体本来就没有灰阶：走 Solid 关掉抗锯齿，8/16/24 才是真硬边。
+    // 中文字体走 Blended，笔画细，AA 反而更好读。
+    SDL_Surface* surface = nullptr;
+    if (fallback) {
+        surface = TTF_RenderUTF8_Blended(font, text.c_str(), c);
+    } else {
+        surface = TTF_RenderUTF8_Solid(font, text.c_str(), c);
+    }
     if (surface == nullptr) {
         return;
     }
 
     SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer_, surface);
     if (texture != nullptr) {
-        SDL_FRect dst{position.x, position.y,
+        // 落点取整：浮点坐标下每个字的边缘会被重采样一次，字距看上去一跳一跳
+        SDL_FRect dst{std::floor(position.x), std::floor(position.y),
                       static_cast<float>(surface->w), static_cast<float>(surface->h)};
         SDL_RenderCopyF(renderer_, texture, nullptr, &dst);
         SDL_DestroyTexture(texture);
@@ -416,11 +487,20 @@ int Renderer::measureText(const std::string& text, int fontSize) const {
 SDL_Renderer* Renderer::backend() const { return renderer_; }
 
 bool Renderer::saveScreenshot(const std::string& path) {
-    if (renderer_ == nullptr || width_ <= 0 || height_ <= 0) {
+    if (renderer_ == nullptr) {
         return false;
     }
 
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width_, height_, 32,
+    // 读的是输出 backbuffer 的实际像素尺寸：窗口被缩放或全屏时这个值大于逻辑分辨率，
+    // 按逻辑尺寸分配会写越界（全屏下曾直接崩 0xC0000005）。
+    int outputWidth = width_;
+    int outputHeight = height_;
+    if (SDL_GetRendererOutputSize(renderer_, &outputWidth, &outputHeight) != 0 ||
+        outputWidth <= 0 || outputHeight <= 0) {
+        return false;
+    }
+
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, outputWidth, outputHeight, 32,
                                                           SDL_PIXELFORMAT_ARGB8888);
     if (surface == nullptr) {
         return false;

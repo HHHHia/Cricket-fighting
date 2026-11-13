@@ -2,6 +2,7 @@
   "format": 1,
   "id": "shield",
   "name": { "en": "Shield", "zh": "护盾" },
+  "desc": { "en": "Raises a shield when hit to soak damage", "zh": "挨打时张开护盾，挡掉一部分伤害" },
   "trigger": { "kind": "on_hit_by", "cooldown": 5.0 },
   "modifiers": [
     { "op": "shield", "value": 30.0, "duration": 4.0 }

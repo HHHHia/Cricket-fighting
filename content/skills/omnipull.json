@@ -2,6 +2,7 @@
   "format": 1,
   "id": "omnipull",
   "name": { "en": "Omnipull", "zh": "万向天引" },
+  "desc": { "en": "Pulls everything in, then explodes; immune meanwhile", "zh": "吸住全场后原地爆炸，期间自己无敌" },
   "trigger": { "kind": "cooldown", "cooldown": 8.0 },
   "omnipull": {
     "rangeFrom": 220.0,

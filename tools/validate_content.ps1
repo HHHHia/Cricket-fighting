@@ -97,6 +97,7 @@ $CharDir = Join-Path $Root 'characters'
 $MapDir = Join-Path $Root 'maps'
 
 $SkillIds = @{}
+$SkillTriggerKinds = @{}
 $SkillCount = 0
 $CharCount = 0
 $MapCount = 0
@@ -124,6 +125,7 @@ if (Test-Path $SkillDir) {
         if ($null -ne $trigger) {
             $kind = Prop $trigger 'kind'
             if ($SkillKinds -notcontains $kind) { Fail $src ("trigger.kind='{0}' 不合法" -f $kind) }
+            else { $SkillTriggerKinds[$id] = $kind }
             InRange $trigger 'cooldown' 0.5 60 $src
             InRange $trigger 'hpBelow' 0.0 1.0 $src
         }
@@ -141,6 +143,7 @@ if (Test-Path $SkillDir) {
             InRange $charge 'aimJitterMinDeg' 0.0 45 $src
             InRange $charge 'aimLearningCasts' 1 50 $src
             InRange $charge 'ramDamageScale' 0.0 5.0 $src
+            InRange $charge 'turnSpeed' 30 1440 $src
             $durMin = Prop $charge 'durationMin'
             $durMax = Prop $charge 'duration'
             if ($null -ne $durMin -and $null -ne $durMax -and [double]$durMin -gt [double]$durMax) {
@@ -294,9 +297,15 @@ if (Test-Path $CharDir) {
 
         if (-not (Need $d 'skills' $src)) { }
         $skills = ArrOf $d 'skills'
-        if ($skills.Count -gt 2) { Fail $src ("skills 最多 2 个，当前 " + $skills.Count) }
+        # 规则：每个角色最多 1 个主动技能（cooldown / manual），被动不限
+        $activeSkills = @()
         foreach ($s in $skills) {
-            if (-not $SkillIds.ContainsKey($s)) { Fail $src ("引用了不存在的技能: " + $s) }
+            if (-not $SkillIds.ContainsKey($s)) { Fail $src ("引用了不存在的技能: " + $s); continue }
+            $kind = $SkillTriggerKinds[$s]
+            if ($kind -eq 'cooldown' -or $kind -eq 'manual') { $activeSkills += $s }
+        }
+        if ($activeSkills.Count -gt 1) {
+            Fail $src ("每个角色最多 1 个主动技能（cooldown/manual），当前 {0} 个: {1}" -f $activeSkills.Count, ($activeSkills -join ', '))
         }
 
         $CharCount++
@@ -362,6 +371,11 @@ if (Test-Path $MapDir) {
 } else {
     Fail 'maps/' '目录不存在'
 }
+
+# 空目录：loader 要求 characters/ 与 maps/ 都非空，否则拒绝启动。
+# 不拦的话这里会打 [ok] exit 0，是最典型的「门禁绿、游戏起不来」。
+if ($CharCount -eq 0) { Fail 'characters/' '没有解析到任何角色（loader 会拒绝启动）' }
+if ($MapCount -eq 0) { Fail 'maps/' '没有解析到任何地图（loader 会拒绝启动）' }
 
 # ---- summary -------------------------------------------------------------
 Write-Host ''

@@ -49,7 +49,8 @@ struct CharacterDef {
     SkinDef skin;
     HitboxDef hitbox;
     StatsDef stats;
-    std::vector<std::string> skills;   // 0~2 个技能 id
+    // 技能 id。主动技能最多 1 个（触发方式是 cooldown 或 manual），被动不限个数。
+    std::vector<std::string> skills;
     std::string sourceDir;             // 例如 "characters/lancer"
 };
 
@@ -136,6 +137,7 @@ struct ChargeDef {
     int aimLearningCasts = 5;      // 放几次达到最准
     int interruptImmuneCasts = 15; // 放够几次之后蓄力打不断
     float ramDamageScale = 0.12f;  // 撞击额外伤害 = scale × 接触瞬间相对速度
+    float turnSpeed = 240.0f;      // 蓄力时身体转向瞄准方向的角速度（度/秒；只影响外观）
 };
 
 // 引力井（被动）：把范围内的敌人往自己中心拉；敌人进到核心圈就掉血、并被随机传送走。
@@ -178,6 +180,8 @@ struct SkillDef {
     int format = 1;
     std::string id;
     LocalizedText name;
+    // 图鉴页的一句话效果说明（可空；空着就只显示名字和触发方式）
+    LocalizedText desc;
     TriggerDef trigger;
     ChargeDef charge;
     GravityDef gravity;
@@ -188,6 +192,13 @@ struct SkillDef {
     int priority = 10;
     std::string sourceFile;      // 例如 "skills/dash.json"
 };
+
+// 主动技能 = 会被「放」一次、有施放动作/冷却的：cooldown / manual。
+// 其余 trigger（passive / on_hit / on_hit_by / on_low_hp / on_wall_bounce）都算被动。
+// 规则：一个角色最多带 1 个主动技能（ContentLoader 与 validate_content.ps1 都会拦）。
+inline bool isActiveSkill(const SkillDef& def) {
+    return def.trigger.kind == TriggerKind::Cooldown || def.trigger.kind == TriggerKind::Manual;
+}
 
 struct ObstacleDef {
     std::string shape;           // "rect" | "circle"

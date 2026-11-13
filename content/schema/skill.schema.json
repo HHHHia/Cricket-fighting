@@ -16,6 +16,13 @@
         "zh": { "type": "string", "maxLength": 16 }
       }
     },
+    "desc": {
+      "type": "object",
+      "properties": {
+        "en": { "type": "string", "maxLength": 120 },
+        "zh": { "type": "string", "maxLength": 60 }
+      }
+    },
     "trigger": {
       "type": "object",
       "required": ["kind"],
@@ -47,6 +54,24 @@
           "push": { "type": "number", "minimum": 0, "maximum": 600 },
           "curve": { "enum": ["linear", "ease_out", "ease_in_out"] }
         }
+      }
+    },
+    "charge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duration": { "type": "number", "minimum": 0.2, "maximum": 10 },
+        "durationMin": { "type": "number", "minimum": 0, "maximum": 10 },
+        "durationLearningCasts": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "releaseSpeed": { "type": "number", "minimum": 50, "maximum": 2000 },
+        "aimLag": { "type": "number", "minimum": 0, "maximum": 2 },
+        "aimJitterDeg": { "type": "number", "minimum": 0, "maximum": 45 },
+        "aimLagMin": { "type": "number", "minimum": 0, "maximum": 2 },
+        "aimJitterMinDeg": { "type": "number", "minimum": 0, "maximum": 45 },
+        "aimLearningCasts": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "interruptImmuneCasts": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "ramDamageScale": { "type": "number", "minimum": 0, "maximum": 5 },
+        "turnSpeed": { "type": "number", "minimum": 30, "maximum": 1440 }
       }
     },
     "gravity": {

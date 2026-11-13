@@ -35,7 +35,8 @@ public:
     ContentLoader(const ContentLoader&) = delete;
     ContentLoader& operator=(const ContentLoader&) = delete;
 
-    // 全量扫描并加载。返回是否至少加载了一个地图。
+    // 全量扫描并加载。至少加载了一个角色和一个地图、且没有 error 级问题时返回 true；
+    // 否则 Game 拒绝启动（违反「一个角色最多 1 个主动技能」也算 error）。
     bool loadAll();
 
     // 每帧调用；内部节流 0.5 s 一次，检测到变化就只重载受影响的包。
@@ -49,7 +50,7 @@ public:
 
     const std::vector<LoadIssue>& issues() const;
 
-    // 有 error 级问题时为 true（游戏仍可跑，只是内容不全）。
+    // 有 error 级问题时为 true（此时 loadAll() 返回 false）。
     bool hasFatal() const;
 
     void clearIssues();

@@ -29,10 +29,16 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // hidden=true 时不显示窗口（--selftest 用）。
-    bool init(int width, int height, const char* title, bool hidden = false);
+    // hidden=true 时不显示窗口（--selftest 用）。fullscreen 只在窗口模式下生效。
+    // 逻辑分辨率固定为 width×height：窗口缩放或全屏时 SDL 自动等比缩放居中（16:9 以外留黑边）。
+    bool init(int width, int height, const char* title, bool hidden = false,
+              bool fullscreen = false);
     void shutdown();
     bool isInitialized() const;
+
+    // 无边框全屏切换；逻辑分辨率与绘制坐标不变。
+    void setFullscreen(bool on);
+    bool isFullscreen() const;
 
     // 每帧调用一次，清空 SDL 事件队列并记录本帧按下的键。返回 false 表示窗口被关闭。
     bool pumpEvents();
@@ -40,7 +46,7 @@ public:
     bool shouldClose() const;
     void requestClose();
 
-    // 鼠标：窗口坐标（左上原点）。clicked = 本帧左键按下过一次。
+    // 鼠标：逻辑坐标（窗口被缩放/全屏时已换算回来，和绘制坐标同一坐标系）。clicked = 本帧左键按下过一次。
     Vec2 mousePosition() const;
     bool wasMouseClicked() const;
 
@@ -81,6 +87,10 @@ public:
 
 private:
     TTF_Font* fontFor(int fontSize, bool fallback) const;
+    // 窗口像素坐标 → 逻辑坐标（窗口被缩放/全屏时换算，未缩放时原样返回）。
+    Vec2 toLogical(int windowX, int windowY) const;
+    // 按当前窗口尺寸重算等比缩放、居中的 viewport；逻辑分辨率固定为 width_×height_。
+    void updateViewport();
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -98,8 +108,11 @@ private:
     bool mouseClicked_ = false;
     bool closed_ = false;
     bool initialized_ = false;
+    bool fullscreen_ = false;
     int width_ = 0;
     int height_ = 0;
+    SDL_Rect viewport_{0, 0, 0, 0};
+    float viewportScale_ = 1.0f;
     std::uint32_t lastTickMs_ = 0;
 };
 

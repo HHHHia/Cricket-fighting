@@ -2,6 +2,7 @@
   "format": 1,
   "id": "slow-field",
   "name": { "en": "Slow Field", "zh": "减速力场" },
+  "desc": { "en": "Opens a field around itself that slows the foe", "zh": "在身边张开力场，拖慢对手" },
   "trigger": { "kind": "cooldown", "cooldown": 9.0 },
   "modifiers": [
     { "op": "slow_field", "radius": 180.0, "factor": 0.6, "duration": 2.5 }
