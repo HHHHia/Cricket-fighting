@@ -1,0 +1,7 @@
+﻿OrbDuel 0.1.0 - pre-workbench version (old ORBDUEL menu, no overview/editor/mod workshop)
+Source: git commit 1278c5f (last main commit before the studio merge)
+bin\orbduel.exe: rebuilt from this source with VS 2022, Win32/Release
+  (the repo snapshot ships 32-bit MSVC SDL libs, so x64 cannot link)
+Run: bin\orbduel.exe  (content is one level up, auto-resolved)
+Rebuild: cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
+         cmake --build build --config Release

@@ -1,0 +1,18 @@
+build*/
+out/
+.vs/
+.vscode/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+!third_party/sdl2/msvc/lib/*.lib
+*.log
+.DS_Store
+Thumbs.db
+
+# 临时留档：原 mindreader，之后会删
+legacy-mindreader/
