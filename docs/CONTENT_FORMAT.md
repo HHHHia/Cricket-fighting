@@ -48,9 +48,9 @@ content/
 | `skin.shape` | string | ✘ | `"sprite"`（默认）\| `"triangle"` | `sprite` 画贴图；`triangle` 不读贴图，直接画瘦长三角 |
 | `skin.scale` | float | ✘ | 0.1–8 | 默认 1.0；**只影响绘制，不影响碰撞** |
 | `skin.tint` | int[4] | ✘ | 0–255 | 乘算染色，默认白色 |
-| `hitbox.shape` | string | ✔ | `"circle"` | v1 只支持圆 |
+| `hitbox.shape` | string | ✔ | `"circle"` | schema 与校验器要求写；**loader 不读它**（v1 只支持圆） |
 | `hitbox.radius` | float | ✔ | 6–120 | 运动碰撞半径 |
-| `hitbox.offset` | float[2] | ✘ | ±40 | 相对贴图中心的偏移 |
+| `hitbox.offset` | float[2] | ✘ | ±40 | 相对贴图中心的偏移；**未接入物理，目前不生效** |
 | `hitbox.ghost` | bool | ✘ | 默认 `false` | `true` = 对手可以直接穿进身体（黑洞）；不做分离也不推人，但撞击伤害照算 |
 | `hitbox.contact` | float | ✘ | 0–10，默认 0 | **挨撞时**的接触伤害倍率：0 = 撞它不疼（也打不出反伤）；1 = 常规撞击伤害。和地图 `damageScale` 取大 |
 | `stats.mass` | float | ✔ | 0.2–20 | 质量，影响碰撞后的速度分配 |
@@ -59,7 +59,7 @@ content/
 | `stats.restitution` | float | ✔ | 0–1 | 恢复系数（弹性） |
 | `stats.maxHp` | float | ✔ | 10–10000 | 最大生命 |
 | `stats.startSpeed` | float | ✔ | 0–1800 | 开局速度大小 |
-| `skills` | string[] | ✔ | 0–2 项，必须是已存在的技能 id | 技能槽 |
+| `skills` | string[] | ✔ | 必须是已存在的技能 id；**主动技能最多 1 个，被动不限** | 技能槽，见下方规则 |
 
 **皮肤与碰撞箱的关系**（你最初问的那个点）：
 贴图只是外观；`hitbox.radius` 是运动碰撞；以后加"像素伤害掩码"时，
@@ -79,10 +79,11 @@ content/
   "format": 1,
   "id": "dash",
   "name": { "en": "Dash", "zh": "冲刺" },
+  "desc": { "en": "Winds up, then dashes at the foe", "zh": "蓄力后朝敌人冲出" },
   "trigger": { "kind": "cooldown", "cooldown": 6.0 },
   "charge": {
     "duration": 3.0,
-    "durationMin": 0.0,
+    "durationMin": 0.5,
     "durationLearningCasts": 10,
     "releaseSpeed": 500.0,
     "aimLag": 0.3,
@@ -91,7 +92,8 @@ content/
     "aimJitterMinDeg": 0.5,
     "aimLearningCasts": 5,
     "interruptImmuneCasts": 15,
-    "ramDamageScale": 0.12
+    "ramDamageScale": 0.12,
+    "turnSpeed": 240.0
   },
   "modifiers": [],
   "vfx": [
@@ -115,6 +117,14 @@ content/
 
 > `manual` 触发方式已定义但不用：观战型没有玩家输入（ADR-016），技能全靠 `cooldown` / `passive` / 被动事件触发。
 
+> **实现状态**：运行时只有 `cooldown` 与 `passive` 真的会触发；`on_hit` / `on_hit_by` / `on_low_hp` /
+> `on_wall_bounce` / `manual` 只做了解析，`SkillSystem::onEvent()` 还是空函数，配了不会触发。
+
+**主动 vs 被动**（角色配技能时按这个判）：
+- **主动** = `cooldown` 或 `manual` 触发 —— 会「放」一次，有施放动作/冷却（dash、omnipull、slow-field）。
+- **被动** = 其余触发方式 —— `passive`、`on_hit`、`on_hit_by`、`on_low_hp`、`on_wall_bounce`，常驻或事件触发（pierce、gravity-well、lifesteal、shield）。
+- 一个角色**最多 1 个主动技能**，被动不限个数（木人桩是 0 个主动的合法例子）。
+
 ### 2.2 modifiers
 
 | `op` | 参数 | 效果 | 备注 |
@@ -131,7 +141,14 @@ content/
 
 `curve`：`linear`（默认）/ `ease_out` / `ease_in_out`。只影响数值随时间的变化曲线。
 
+> **实现状态**：`SkillSystem::cast()` 里只有 `add_speed` 生效，`pierce` 由 `Match` 单独实现；
+> 其余 7 个 op 只解析、不生效（触发时日志会留一条「原语还没实现」）。
+
 ### 2.3 vfx
+
+> **实现状态：未接入。** `vfx` 会被解析进 `SkillDef`，但 render / game 都不读它；
+> 现在的粒子、圆环、拖尾、震屏、hit-stop 全是代码里写死的事件反应。
+> 这一段描述的是目标格式，不是当前行为——配了不会看见任何效果。
 
 | `type` | 参数 | 表现 |
 |---|---|---|
@@ -148,8 +165,9 @@ content/
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `stack` | string | `refresh`（重置持续时间）/ `stack`（叠加数值） |
-| `priority` | int | 同一帧多个技能触发时的顺序，小的先 |
+| `desc` | object `{en, zh}` | 一句话效果说明，只用于图鉴页（主菜单「查看角色」）；可省，省了只显示名字和触发方式。按一行排，英文建议 ≤ 60 字符 |
+| `stack` | string | `refresh`（重置持续时间）/ `stack`（叠加数值）；**未实现**，解析后不消费 |
+| `priority` | int | 同一帧多个技能触发时的顺序，小的先；**未实现**，解析后不排序 |
 
 ### 2.5 charge（蓄力冲刺）
 
@@ -169,9 +187,11 @@ content/
 | `aimLearningCasts` | int 1–50 | 放出几次后达到最准；本局累计，重开一局归零 |
 | `interruptImmuneCasts` | int 0–100 | 本局放够几次之后蓄力不再被撞击打断 |
 | `ramDamageScale` | float 0–5 | 冲出后第一次撞到对手的额外伤害 = 该值 × 接触相对速度 |
+| `turnSpeed` | float 30–1440 | 蓄力时身体转向瞄准方向的角速度（度/秒），只影响外观；虚线跟着身体朝向走 |
 
 不变量：蓄力被任何撞击打断就作废并进 CD（放够 `interruptImmuneCasts` 次之后不再被打断）；一次冲刺只结算一次额外伤害。
 三个「越放越强」的量都按本局释放次数线性插值，各自独立：蓄力时长（`durationLearningCasts`）、锁定延迟与抖动（`aimLearningCasts`）、打断免疫（`interruptImmuneCasts`）。
+转向只改朝向动画：蓄力时按 `turnSpeed` 慢慢转，按剩余蓄力时间算不够就自动提速，释放那一帧一定已经对准（冲刺方向始终是瞄准方向，不受转向影响）。
 
 ### 2.6 passive（被动 / 贯穿）
 
@@ -253,6 +273,11 @@ content/
 
 ## 3. maps/<id>/map.json
 
+主菜单「查看地图」会按这份数据**实时画缩略图**：`size`（场地框）、`theme.bgColor` / `wallColor`、
+`obstacles`（rect / circle）、`spawns`（点 + 朝向箭头）、`shrink.minInset`（缩到底的范围框，缩成一条线时不画）。
+改这些字段缩略图自动跟上；**新增障碍形状要同时改两处**：`game/Game.cpp` 画场地的分支和 `game/Menu.cpp`
+的 `drawMapThumb`，否则缩略图里那类障碍不显示。
+
 ```json
 {
   "format": 1,
@@ -289,29 +314,43 @@ content/
 | `shrink.interval` | float | ✘ | 3–120，默认 12 | 之后每隔多久一档 |
 | `shrink.step` | float | ✘ | 0.01–0.2，默认 0.08 | 每档内缩比例（相对原尺寸） |
 | `shrink.minInset` | float | ✘ | 0–1，默认 0.40 | 缩到多少停；`1` = 缩到 0，场地消失即结算 |
-| `shrink.damagePerSec` | float | ✘ | 0–50，默认 4 | 压到球的持续伤害 |
+| `shrink.damagePerSec` | float | ✘ | 0–50，默认 4 | 压到球的持续伤害；**未实现**（目前只推回，不持续扣血，见 ADR-010 / STATUS） |
 | `shrink.lullTrigger` | float | ✘ | 0–60，默认 8 | 静默超过它就提前缩 |
-| `seed` | int | ✘ | 任意 | 不给则用时间戳（演示时建议给） |
+| `seed` | int | ✘ | 任意 | 不给则用地图的 `seed`；地图也没有就用固定的 `20261124`——**不是时间戳**，同一份内容每次都是同一局。想要不同局请显式给 |
+
+> 两个「只解析、不生效」的字段：`theme.bgTexture`（背景目前只有 `bgColor`，图不会加载）和
+> `spawns[].character`（出生点固定角色，`Match` 不读）。写它们不会报错，但也不会有任何效果。
 
 ---
 
-## 4. 校验规则（`tools/validate_content.ps1` 会全部检查）
+## 4. 校验：两套规则 + 一份 schema
 
-1. 所有 `format` 必须为 1；未知字段报 **warning**，缺必填字段报 **error**。
-2. `id` 必须与目录/文件名一致，且符合 `[a-z0-9][a-z0-9-]*`。
-3. 角色引用的每个技能 id 必须存在于 `content/skills/`。
-4. `skin.texture` / `bgTexture` 指向的文件必须存在。
-5. `skills` 长度 ≤ 2；`spawns` 长度 == 2。
-6. `hitbox.radius` ≥ 6 且 < `min(size)/4`。
-7. 障碍必须完全落在 `size` 内。
-8. `minInset = 1` 允许把场地缩到 0；装不下两个球时 `match` 立即结算，HP 高者胜（不会出现球被挤在一条线上）。
-9. 颜色必须是 4 个 0–255 的整数。
+**`content/schema/*.json` 只是编辑器提示，没有任何脚本读取它**——schema 过了不等于内容没问题。
 
-校验输出示例：
+真正会拦内容的是两处：
+
+| 检查 | `tools/validate_content.ps1` | 游戏加载（`ContentLoader`） |
+|---|---|---|
+| JSON 语法 | error | error（退出码 3） |
+| `format == 1` | error | 不查（只赋值） |
+| `id` 与目录/文件名一致 | error | 不查 |
+| 角色引用的技能存在 | error | error |
+| 每个角色最多 1 个主动技能 | error | error |
+| 未知的 kind / op / curve / vfx.type / vfx.on | error | error |
+| 数值范围（radius 6–120、size 640–3840 × 480–2160 等） | error | 部分（如 `radius < 6`、`spawns ≠ 2`） |
+| `characters/` 或 `maps/` 为空 | error | error |
+| 数组元素类型错（如 `"pos": ["a","b"]`） | 可能漏（依赖 PowerShell 强转） | warn + 退回默认值，不崩 |
+| 未知字段 / 贴图与 `bgTexture` 是否存在 / `radius < min(size)/4` / 障碍在场地内 | **未实现** | **未实现** |
+
+退出码：`validate_content.ps1` 0 = 通过（可有 warning）/ 1 = 有 error / 2 = 路径不对；游戏加载失败一律 3。
+
+已知差异：类型错目前只在游戏侧 warning、不拦（是否升级见 `docs/STATUS.md` 已知缺口）。
+
+输出示例：
 
 ```
-[error] characters/lancer: hitbox.radius=4 is below minimum 6
-[warn ] skills/dash: unknown field "coolDown" (did you mean "cooldown"?)
+[error] characters/lancer: hitbox.radius 太小
+[error] characters/lancer: 引用了不存在的技能: nope
 [ok   ] 3 characters, 7 skills, 1 maps
 ```
 

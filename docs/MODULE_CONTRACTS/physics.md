@@ -6,7 +6,7 @@
 
 - 圆体运动积分（半隐式欧拉）
 - 球-球、球-障碍、球-墙的检测与响应
-- 可变场地 `Arena`（缩圈插值、把球推回、压碎障碍）
+- 可变场地 `Arena`（缩圈插值、压碎障碍；越界夹回在 `World::step` 里做）
 - 产生 `hit` / `wall_bounce` / `obstacle_crushed` 事件
 
 ## 不负责
@@ -19,8 +19,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| `physics/Body.hpp` | `Body{ id, pos, vel, radius, mass, invMass, restitution, phasePush, ghost }` |
-| `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircleCircle`、`resolveCircleRect`、`resolveCircleCircleStatic` |
+| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, phasePush, ghost, active }` |
+| `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
 | `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`、`resolveOverlaps()`、`obstacles()` |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()` |
 
@@ -29,7 +29,7 @@
 1. `step()` 只做物理，**不**派发事件；事件入队，由外层 `dispatch()`。
 2. 一次 `step(dt)` 内，每个 `Body` 的位置变化只由该步的速度与加速度决定（无隐式多步）。
 3. 球速上限 `Arena::maxSpeed()`（默认 1800 px/s），超出即夹紧。
-4. `resolveOverlaps()` 必须每步调用（缩圈期间 `bounds` 每步都变）。
+4. 越界夹回由 `World::step` **每步**做（缩圈期间 `bounds` 每步都变）；`Arena::resolveOverlaps()` 是同一套逻辑的备用实现，**当前没有调用点**。
 5. 球被推出场地时，**只推回 + 反射，不加能量**。
 6. `Body.mass > 0`；`invMass = 1/mass` 由 `addBody` 计算，外部不要手改。
 7. 内缩比例取值范围 `0`–`1`：`1` 表示场地尺寸归零。缩到 0 的胜负由 `match` 决定，`physics` 不参与。

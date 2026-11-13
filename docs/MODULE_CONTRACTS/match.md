@@ -19,8 +19,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(spawn)`、`update(dt)`、`onEvent(e)`、`fighter(i)`、`skills(i)`、`phase()`、`reset()`、`Fighter{ ..., pierce, gravity, coreTick, coreGuard }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }` |
-| `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ winner, reason }` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(left, right, map, pack, rng)`、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo)`、`fighter(i)`、`skills(i)`、`phase()`、`Fighter{ ..., pierce, gravity, coreTick, coreGuard }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }` |
+| `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }` |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
 | `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState` |
@@ -29,7 +29,7 @@
 
 1. `Fighter` 是 `match` 的私有概念；`physics::Body` 里**没有** HP。
 2. 伤害公式唯一入口：`Match::applyDamage()`。任何绕开它的扣血都是 bug。
-3. 连击窗口 2 s、衰减 3 s；**环境伤害（缩圈）不计连击**。
+3. 每次命中把连击窗口重置为 3 s，窗口内再命中 combo+1；3 s 无命中清零。**环境伤害（缩圈）不计连击**。
 4. 技能修饰器只改 `Body` 的公开字段（速度、半径、质量）或 `Fighter` 的护盾值。
 5. `Zone` 只能通过 `Arena::setShrinkTarget()` 改场地，不许直接写 `bounds`。
 6. `StallGuard` 的吸引只能在 `lullSeconds > params.lullStart` 时施加，命中即清零。
@@ -52,6 +52,7 @@
 18. 撞击伤害按**挨撞的一方**算：`系数 = max(地图 damageScale, 该角色 hitbox.contact)`；0 表示这个人撞了不疼、也不反伤。
 19. 质量成长：`stats.massMax > stats.mass` 时每步把 `body.mass` 从 `mass` 线性改到 `massMax`（`massRamp` 秒），并同步 `invMass`。
 20. 传送、爆炸都必须走 `applyDamage()`；传送只改 `Body.pos`（并清 `force`），不改速度。
+21. 角色 `skills[]` 引用了不存在的技能时，**内容加载就失败**（`content` 报 error、游戏退出码 3）；`setup()` 里的 warn 只是防御。
 
 ## 禁止
 

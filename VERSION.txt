@@ -1,7 +1,22 @@
-﻿OrbDuel 0.1.0 - pre-workbench version (old ORBDUEL menu, no overview/editor/mod workshop)
-Source: git commit 1278c5f (last main commit before the studio merge)
-bin\orbduel.exe: rebuilt from this source with VS 2022, Win32/Release
-  (the repo snapshot ships 32-bit MSVC SDL libs, so x64 cannot link)
-Run: bin\orbduel.exe  (content is one level up, auto-resolved)
-Rebuild: cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
-         cmake --build build --config Release
+OrbDuel 0.1.0
+
+构建（仓库自带 SDL2，不需要联网 / vcpkg）：
+  .\build.ps1                # 配置 + 构建 + --selftest
+  .\build.ps1 -SkipRun       # 只构建
+
+产物：
+  build\bin\orbduel.exe
+  同目录必须有 SDL2.dll / SDL2_image.dll / SDL2_ttf.dll（CMake 构建后自动拷）
+
+运行：
+  .\build\bin\orbduel.exe              # 主菜单
+  .\build\bin\orbduel.exe --no-menu    # 直接开局
+  .\build\bin\orbduel.exe --help       # 全部参数
+
+内容目录：
+  从 exe 所在目录向上找 4 层 content\；找不到就用工作目录下的 content\，
+  也可以用 --content <dir> 显式指定。
+
+版本号：
+  以 CMakeLists.txt 的 project(VERSION ...) 为准。src/core/version.cpp 里的字符串
+  目前还是 "0.1.0-skeleton"，尚未收敛（见 docs/STATUS.md 已知缺口）。

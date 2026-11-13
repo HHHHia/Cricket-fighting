@@ -24,7 +24,7 @@ fight on autopilot and you just watch.
 
 ## 快速开始 / Quick start
 
-需要 / Requires: CMake ≥ 3.20，Ninja，MinGW-w64 g++ 13+（或 MSVC 2022）。
+需要 / Requires: CMake ≥ 3.20，Ninja，MinGW-w64 g++ 13+（或 32 位 MSVC 2022——仓库里的 MSVC 预编译包是 x86，64 位要自备）。
 SDL2 2.32.10 已放在 `third_party/`，**不需要联网、不需要 vcpkg**。
 
 ```powershell
@@ -43,8 +43,8 @@ cmake --build build
 ## 一局是什么样 / A round
 
 启动先进主菜单：左右两张卡各自用 `<` `>` 切换角色（可以选同一个角色互打），
-`START GAME` 或 Enter 开局，`QUIT GAME` 弹确认框（点 No / 点框外 / ESC 取消）。
-对局内 `ESC` 回主菜单；结算后显示 `RETURNING IN 5...`，期间按 `R` 重开同阵容，5 秒后自动回菜单。
+`START GAME` 开局，`QUIT GAME` 弹确认框（点 No / 点框外 / ESC 取消）。
+对局内 `ESC` 回**选角页**；结算后显示 `RETURNING IN 5...`，期间按 `R` 重开同阵容，5 秒后自动回**选角页**。
 
 两球自动对撞（**无玩家输入，这是设计**，见 ADR-016）：碰撞本身不掉血（`damageScale = 0`），伤害只来自技能与缩圈；
 Lancer（疾锋，150 血）是个橙色瘦长三角，尖角永远朝速度方向；它的 Dash 会原地蓄力 3 秒（越放越短）、沿一条会抖的虚线冲出去撞人，速度够快时撞上对手不弹开、直接穿过去（贯穿被动）；
@@ -52,6 +52,9 @@ Singularity（黑洞，250 血、`hitbox.ghost`）能让对手穿进身体：撞
 Wooden Dummy（木人桩）是 1000 血的陪练，没有技能；
 25 秒后开始缩圈，每 10 秒一档一路缩到 0，场地装不下两个球的那一步就按 HP 高者结算；5 秒没有碰撞会触发极弱的「静默吸引」。
 角色名与技能名默认显示英文；加 `--lang zh` 且系统有中文字体时显示中文。
+主菜单右上角有个语言按钮：点一下在中文 / English 之间切换，菜单和 HUD 立刻变（不写盘，下次启动仍看 `--lang`）。
+对局中屏幕底部中央有个 `SPEED` 按钮：点一下按 1x → 2x → 4x → 8x → 1x 循环，整局（物理、技能冷却、缩圈、特效）一起快进；结算画面仍停满 5 秒真实时间。
+窗口可以随便拖大小，按 `F11`（或启动加 `--fullscreen`）切全屏；画面始终按 16:9 等比缩放居中，窗口比例不对时两侧留黑边，不改游戏逻辑。
 
 ![screenshot](docs/screenshot.png)
 
@@ -60,12 +63,14 @@ Wooden Dummy（木人桩）是 1000 血的陪练，没有技能；
 | `--char <id>` / `--enemy <id>` | 菜单里的预选角色（默认前两个） |
 | `--map <id>`                   | 指定地图                   |
 | `--seed <n>`                   | 固定随机种子，同一局可复现 |
-| `--seconds <n>`                | 跑 n 秒后自动退出          |
-| `--screenshot <file>`          | 第 2 秒存一张 PNG 后退出（当时在菜单就截菜单） |
-| `--shot-at <sec>`              | 配合 `--screenshot`：改成第 N 秒截图（默认 2） |
-| `--headless`                   | 不开窗口，只跑逻辑（自动跳过菜单） |
+| `--seconds <n>`                | 游戏时间跑满 n 秒后自动退出（一局打完也会退） |
+| `--speed <n>`                  | 起始倍速 1/2/4/8（默认 1）；对局中还能点底部按钮切档 |
+| `--fullscreen`                 | 启动即无边框全屏（游戏内 F11 也能切） |
+| `--screenshot <file>`          | 游戏时间第 2 秒存一张 PNG 后退出（当时在菜单就截菜单） |
+| `--shot-at <sec>`              | 配合 `--screenshot`：改成游戏时间第 N 秒截图（默认 2） |
+| `--headless`                   | 隐藏窗口跑逻辑（跳过菜单；仍需图形/渲染驱动，CI 无显卡会失败） |
 | `--no-menu`                    | 跳过主菜单，直接开局（脚本用） |
-| `--lang <en\|zh>`              | 名字语言，默认 `en`；`zh` 需要系统中文字体 |
+| `--lang <en\|zh>`              | 界面语言（菜单 / HUD / 名字），默认 `en`；`zh` 需要系统中文字体；菜单右上角按钮可热切换 |
 
 ## 内容长什么样 / What content looks like
 
@@ -103,7 +108,7 @@ content/characters/lancer/
 ## 技术栈 / Stack
 
 - C++17，CMake + Ninja
-- SDL2 2.32.10 + SDL2_image + SDL2_ttf（动态链接，MinGW / MSVC 两套预编译包，DLL 自动拷贝）
+- SDL2 2.32.10 + SDL2_image + SDL2_ttf（动态链接，MinGW / MSVC 两套预编译包，DLL 自动拷贝；MSVC 那套是 32 位）
 - 自研圆-圆物理（无重力、固定步长 120 Hz、seeded 随机）
 
 ## 作者 / Author

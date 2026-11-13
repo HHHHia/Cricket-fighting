@@ -24,7 +24,7 @@
 | `core/Time.hpp` | `Clock::tick(double)`、`Clock::consumeSteps()`、`Clock::alpha()`、`Clock::fixedDt()` |
 | `core/Rng.hpp` | `Rng(seed)`、`nextU32()`、`nextFloat()`、`range(lo,hi)`、`unitVector()` |
 | `core/Event.hpp` | `EventType`、`Event`、`EventBus::subscribe/publish/dispatch` |
-| `core/Log.hpp` | `log::info/warn/error`、`log::recentLines()` |
+| `core/Log.hpp` | `log::info/warn/error`、`log::clear()`、`log::recentLines()`（**目前没有消费者**，屏幕控制台未实现） |
 
 ## 不变量
 
@@ -43,4 +43,4 @@
 ## 验收
 
 - 同一 seed 连续跑两次 `--headless --seconds 60`，日志里的 `hits` / `hp0` / `hp1` 一致（`--autotest` 尚未实现）
-- Debug 构建下 `EventBus` 的队列长度有上限断言
+- Debug 构建下 `EventBus` 单步最多派发 1024 条，超出丢弃并记 warning（是运行时上限，不是 assert）

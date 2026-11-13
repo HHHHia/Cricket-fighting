@@ -43,6 +43,12 @@ OrbDuel 是一个 **C++17 + SDL2 2.32** 的 2D 双球物理对战游戏。
 # 跳过主菜单直接开局（脚本 / CI）
 .\build\bin\orbduel.exe --no-menu
 
+# 起始倍速（对局中还能点底部 SPEED 按钮循环 1x→2x→4x→8x→1x）
+.\build\bin\orbduel.exe --speed 4
+
+# 启动即全屏（游戏内 F11 也能切；窗口可任意缩放）
+.\build\bin\orbduel.exe --fullscreen
+
 # 无窗口跑 60 秒，回归物理与结算
 .\build\bin\orbduel.exe --headless --seconds 60
 
@@ -92,7 +98,8 @@ content ──→ core
 ### 5.1 加一个角色（不改 C++）
 
 1. 复制 `content/characters/lancer/` 为 `content/characters/<new-id>/`
-2. 改 `character.json` 的 `id`、`name`、`stats`，`skills` 填 `content/skills/` 里已有的 id
+2. 改 `character.json` 的 `id`、`name`、`stats`，`skills` 填 `content/skills/` 里已有的 id；
+   **一个角色最多 1 个主动技能**（`trigger.kind` 是 `cooldown` / `manual`），被动技能不限个数（判据见 `docs/CONTENT_FORMAT.md` §2.1）
 3. 放一张 `skin.png`（建议 256×256，背景透明）
 4. 跑 `.\tools\validate_content.ps1`
 5. 启动游戏 → 主菜单里应能看到这个角色（左右两侧都能切到；角色列表读 `content/characters/`，不写死 id。**热重载尚未实现**，改完要重启）
@@ -101,7 +108,7 @@ content ──→ core
 
 1. 在 `content/skills/` 新建 `<id>.json`，从 `dash.json` 复制改
 2. 只允许用 `docs/CONTENT_FORMAT.md` 里列出的 `op` 与 `vfx.type`；**要新原语 = 改引擎**，先写 ADR
-3. 把 id 加进某个角色的 `skills` 数组
+3. 把 id 加进某个角色的 `skills` 数组（注意：每个角色最多 1 个主动技能，被动不限）
 4. 校验 → 启动 → 触发一次看日志有没有 `skill.cast`
 
 ### 5.3 加一张地图

@@ -7,7 +7,7 @@
 - 定义数据模型（`CharacterDef` / `SkillDef` / `MapDef` 等）
 - 扫描 `content/` 目录，解析 JSON，做结构与交叉校验
 - 构建 `ContentPack`；提供 `LoadIssue` 错误列表
-- 轮询文件修改时间，热重载变化的包
+- 轮询文件修改时间，热重载变化的包（**未实现**，`poll()` 是空壳，见不变量 3）
 
 ## 不负责
 
@@ -19,21 +19,25 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `ShrinkDef` `MapDef` `ContentPack` |
-| `content/ContentLoader.hpp` | `loadAll(root)`、`poll()`、`pack()`、`issues()`、`hasFatal()` |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `ShrinkDef` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动 |
+| `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 
 ## 不变量
 
 1. 加载失败**永远不抛异常给调用方**；失败信息进 `issues()`（`severity = error|warn`）。
 2. 坏包不进入 `ContentPack`；`loadAll()` 先清空再加载，所以一次失败的加载不会留下「旧版本继续可用」（热重载接上时再定这条规则）。
 3. `poll()` 设计为每 0.5 s 最多执行一次、只在文件时间戳变化时重载——**目前是空实现（热重载未接）**。
-4. 所有字符串 id 在加载时转小写并校验字符集。
-5. 贴图路径统一转成相对 `content/` 的 POSIX 风格（`characters/lancer/skin.png`）。
+4. `id` 原样保留（不转小写、不校验字符集）；`sourceDir` 形如 `characters/lancer`，贴图路径由 `game` 拼成 `<contentRoot>/<sourceDir>/<texture>`。
+5. 贴图路径不做 POSIX 化：Windows 下直接拼 `/`，跨平台时由 `std::filesystem` 接受。
 6. `SkinDef.shape` 只存形状名（`sprite` 默认 / `triangle`），不认识几何细节；比例归 `game`。
 7. `TriggerKind::Passive` 的技能不进冷却循环，由 `match` 在开局读一次；`ModifierOp::Pierce` 的 `minSpeed` / `push` 只对它有意义。
 8. `gravity` / `omnipull` 是独立的参数块（不是 `modifiers` 里的 op）：`SkillDef.gravity/omnipull.enabled` 只有 JSON 里出现该块时才为真；
    `*From` → `*To` 的成长曲线归 `match`，`content` 只负责把数读对。有 `gravity` / `omnipull` 的技能允许 `modifiers` 为空。
 9. `hitbox.ghost` 是纯载体属性（这具身体能不能被穿过去），不绑定任何技能。
+10. **一个角色最多带 1 个主动技能**：`isActiveSkill()` 为真的技能（`trigger.kind` 是 `cooldown` / `manual`）在一个角色的 `skills` 里最多出现 1 次；被动技能（`passive` / `on_hit` / `on_hit_by` / `on_low_hp` / `on_wall_bounce`）不限个数。违反时记 `error`。
+11. `loadAll()` 只在「至少一个角色 + 至少一个地图」且 `hasFatal() == false` 时返回 true；任何 `error`（含第 10 条）都会让 `Game` 打印错误并以退出码 3 拒绝启动。
+12. 枚举写错（kind / op / curve / vfx.type / vfx.on）记 **error**，不再静默回落成另一个枚举；角色引用不存在的技能也记 **error**。
+13. 数组元素类型错（`"pos": ["a","b"]`）记 **warn** 并退回默认值，不许让异常穿出 `loadAll()`（外层还有一层 `try/catch` 兜底）。
 
 ## 禁止
 
@@ -43,6 +47,7 @@
 
 ## 验收
 
-- `validate_content.ps1` 与运行期加载结果一致（同一份内容，同样的 error 数）
-- 故意写坏一个 JSON：游戏不崩、屏幕出红字、旧角色仍可用
+- `validate_content.ps1` 与运行期加载的主要规则一致（都是 error）；细节差异见 `CONTENT_FORMAT.md` §4（两套规则，schema 不参与）
+- 故意写坏一个 JSON：加载报明确 error，游戏以退出码 3 拒绝启动（不崩、不带着半坏内容跑）
+- 给一个角色配 2 个 `cooldown` 技能：`validate_content.ps1` 和游戏加载都报同一条规则错误
 - 重命名一个角色目录：重启后列表自动更新
