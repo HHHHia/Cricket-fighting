@@ -593,11 +593,7 @@ int Game::run(const Options& options) {
             for (const Obstacle& obstacle : arena.obstacles()) {
                 const Rgba color{40, 44, 60, 255};
                 if (obstacle.shape == ObstacleShape::Rect) {
-                    Rect rect;
-                    rect.x = obstacle.pos.x - obstacle.size.x * 0.5f;
-                    rect.y = obstacle.pos.y - obstacle.size.y * 0.5f;
-                    rect.w = obstacle.size.x;
-                    rect.h = obstacle.size.y;
+                    const Rect rect = obstacle.rect();
                     renderer.drawRect(rect, color);
                     renderer.drawRectLines(rect, 1.0f, Rgba{80, 90, 130, 255});
                 } else {

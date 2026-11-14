@@ -21,7 +21,7 @@
 |---|---|
 | `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
-| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`、`resolveOverlaps()`、`obstacles()` |
+| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`、`resolveOverlaps()`、`obstacles()`；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()` |
 
 ## 不变量

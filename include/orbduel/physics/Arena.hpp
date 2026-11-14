@@ -28,6 +28,11 @@ struct Obstacle {
     Vec2 size{};           // 仅 Rect：宽高
     float radius = 0.0f;   // 仅 Circle
     float restitution = 1.0f;
+
+    // 仅 Rect：把中心 + 宽高展开成轴对齐矩形。碰撞和绘制共用一个定义。
+    Rect rect() const {
+        return Rect{pos.x - size.x * 0.5f, pos.y - size.y * 0.5f, size.x, size.y};
+    }
 };
 
 class Arena {

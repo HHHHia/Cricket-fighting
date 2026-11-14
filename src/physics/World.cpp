@@ -143,11 +143,7 @@ void World::step(float dt) {
             bool hit = false;
 
             if (obstacle.shape == ObstacleShape::Rect) {
-                Rect rect;
-                rect.x = obstacle.pos.x - obstacle.size.x * 0.5f;
-                rect.y = obstacle.pos.y - obstacle.size.y * 0.5f;
-                rect.w = obstacle.size.x;
-                rect.h = obstacle.size.y;
+                const Rect rect = obstacle.rect();
                 hit = collideCircleRect(b, rect, contact);
                 if (hit) {
                     resolveCircleRect(b, rect, contact, obstacle.restitution);
