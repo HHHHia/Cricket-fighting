@@ -16,6 +16,7 @@ content/
 ├── maps/<id>/
 │   ├── map.json
 │   └── bg.png            (可选)
+├── hazards/default.json  全局默认随机事件表（地图没写 hazards 时继承）
 ├── schema/               JSON Schema（编辑器提示用）
 └── ASSETS.md             素材来源与许可证登记
 ```
@@ -318,8 +319,8 @@ content/
 | `shrink.damagePerSec` | float | ✘ | 0–50，默认 4 | 压到球的持续伤害；**未实现**（目前只推回，不持续扣血，见 ADR-010 / STATUS） |
 | `shrink.lullTrigger` | float | ✘ | 0–60，默认 8 | 静默超过它就提前缩 |
 | `crush` | object | ✘ | 见 §3.2 | 缩圈压碎障碍时的爆伤；不写 = 关闭 |
-| `hazards[]` | array | ✘ | 0–8 条，见 §3.1 | 随机事件模板；不写 = 没有随机事件 |
-| `seed` | int | ✘ | 任意 | 不给则用地图的 `seed`；地图也没有就用固定的 `20261124`——**不是时间戳**，同一份内容每次都是同一局。想要不同局请显式给 |
+| `hazards[]` | array | ✘ | 0–8 条，见 §3.1 | 随机事件模板；**不写 = 整套继承 `content/hazards/default.json`**，写空数组 = 主动关掉所有事件 |
+| `seed` | int | ✘ | 任意 | `--headless` / `--screenshot` 用地图的 `seed`（没有就用固定 `20261124`，同一份内容每次都是同一局）；**手动开局不传 `--seed` 时用时钟**，所以每局事件位置都不同 |
 
 > 两个「只解析、不生效」的字段：`theme.bgTexture`（背景目前只有 `bgColor`，图不会加载）和
 > `spawns[].character`（出生点固定角色，`Match` 不读）。写它们不会报错，但也不会有任何效果。
@@ -332,8 +333,13 @@ content/
 
 ### 3.1 hazards（随机事件模板）
 
-> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。四种 `kind` 都能跑：
-> `zone_damage` / `zone_slow` / `portal` / `pickup`。
+> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。五种 `kind` 都能跑：
+> `zone_damage`（炮击）/ `zone_slow`（泥沼）/ `portal`（传送门）/ `pickup`（拾取）/
+> `launcher`（弹射板）。
+>
+> **默认表**：`content/hazards/default.json` 是全局默认事件表。地图的 `map.json` **没写**
+> `hazards` 字段时整套继承它——包括编辑器新建的地图，所以「新地图也有随机事件」不需要
+> 每张图抄一份（ADR-027）。地图写了就整体覆盖，写 `"hazards": []` 就是主动关掉。
 
 位置**不写进数据**——运行时才抽。抽样用一条**独立的 `Rng`**，种子从本局随机源派生
 （所以 `--seed` 也决定位置），但抽样本身不吃物理/技能那条流：同 seed 每局位置一致，
@@ -341,11 +347,14 @@ content/
 
 ```json
 "hazards": [
-  { "kind": "zone_damage", "firstAt": 12, "interval": 9, "warnTime": 1.5,
-    "activeTime": 2.0, "radius": 110, "value": 18, "maxAlive": 2 },
+  { "kind": "zone_damage", "firstAt": 7, "interval": 10, "warnTime": 1.1,
+    "activeTime": 0.35, "radius": 110, "value": 18, "push": 320 },
   { "kind": "zone_slow", "firstAt": 10, "interval": 12, "radius": 130, "factor": 0.45 },
   { "kind": "portal", "firstAt": 20, "interval": 15, "radius": 70,
     "pairDist": 340, "activeTime": 3, "portalGuard": 0.8 },
+  { "kind": "launcher", "firstAt": 9, "interval": 14, "radius": 44,
+    "activeTime": 18, "speed": 820 },
+  { "kind": "launcher", "firstAt": 21, "radius": 44, "speed": 780, "angle": 205 },
   { "kind": "pickup", "op": "heal", "firstAt": 8, "interval": 10,
     "radius": 36, "activeTime": 2.5, "value": 30 },
   { "kind": "pickup", "op": "bounce_boost", "firstAt": 24, "radius": 30,
@@ -356,30 +365,39 @@ content/
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `enabled` | bool | `true` | **内容级开关**：`false` = 这条彻底不生成（设置页将来按它逐条开关） |
-| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` |
+| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` / `launcher` |
 | `firstAt` | float | 12 | 第一次出现的对局时间（0–600） |
 | `interval` | float | 0 | 之后每隔多久再出一次（0–120）；`0` = 只出一次 |
 | `maxAlive` | int | 1 | 同时最多存在几个（1–8）；`interval` 比存活时间短时会叠加 |
 | `warnTime` | float | 1.5 | 预警时长：只画轮廓、不生效（0.1–8） |
-| `activeTime` | float | 2.0 | 生效 / 存在时长（0.2–30） |
-| `radius` | float | 90 | 圆半径（20–600） |
-| `value` | float | 0 | `zone_damage`：每秒伤害；`pickup`：数值（回血量 / 护盾点数 / 额外恢复系数） |
+| `activeTime` | float | 2.0 | 生效 / 存在时长（0.2–30）。`zone_damage` 例外：伤害只在落地那一帧结算一次，剩下的时间只用来演冲击波 |
+| `radius` | float | 90 | 圆半径（20–600）；`launcher` 建议 ≤ 120 |
+| `value` | float | 0 | `zone_damage`：落地**一次**的伤害；`pickup`：数值（回血量 / 护盾点数 / 额外恢复系数） |
 | `factor` | float | 0.6 | **仅 zone_slow**：区域内每秒把速度缩到这个比例（必须在 0 和 1 之间） |
 | `op` | string | `heal` | **仅 pickup**：复用的 `modifiers[].op`（见 §2.2） |
 | `duration` | float | 0 | **仅 pickup**：`bounce_boost` 必需且 > 0；立刻结算的 op 忽略它 |
 | `pairDist` | float | 320 | **仅 portal**：两个门的间距（必须 ≥ 2 × `radius`） |
 | `minPlayerDist` | float | 120 | 生成时离球至少多远（防止脸贴脸） |
 | `portalGuard` | float | 0.8 | **仅 portal**：传完之后的免疫时长 |
+| `angle` | float | 不写 | **仅 launcher**：弹射方向（度，`0` = +X，屏幕坐标顺时针，即 90 = 向下）。**不写 = 生成时朝场地中心** |
+| `speed` | float | 760 | **仅 launcher**：弹飞速度（**覆盖**当前速度；物理侧仍按 `physics.maxSpeed` 限幅） |
+| `push` | float | 0 | **仅 zone_damage**：砸中时沿「远离落点」方向的击退速度 |
 
 **硬规则**（`validate_content.ps1` 和加载器都会拦 kind / op 写错，数值范围只有校验器查）：
 
 - 生成点必须**完整在当前场地内**、不压障碍、离活着的球 ≥ `minPlayerDist + 半径和`。
   抽 48 次都不行就**跳过这一拍**（缩圈缩到后期这是常态，不是 bug）。
   所以 `radius` 别超过场地短边的一半减球半径 —— 太大了根本放不下，事件等于没配。
-- 一切事件都有预警期：`Warning` 期间不掉血、不减速、不传送、不能拾取。
-- `zone_damage` 的伤害走 `Match::applyDamage(..., countsForCombo = false)`，**不计连击**；
-  `zone_slow` 每步把速度乘 `1 − (1 − factor) × dt`，**速度低于 80 px/s 就停止减速**（否则球会粘死在泥里）；
+- 一切事件都有预警期：`Warning` 期间不掉血、不减速、不传送、不能拾取、不弹射。
+- `zone_damage`（炮击）：预警结束后**落地砸一次**——圈内的球吃 `value` 伤害（走
+  `Match::applyDamage(..., countsForCombo = false)`，**不计连击**），并沿「远离落点」方向被推
+  `push`；`activeTime` 剩下的时间不再结算，只留给画面演冲击波（用 `fired` 标记，8x 倍速下也
+  只结算一次）。正好站在落点上时击退方向是随机的（避免零向量）。
+- `zone_slow` 每步把速度乘 `1 − (1 − factor) × dt`，**速度低于 80 px/s 就停止减速**（否则球会粘死在泥里）；
   `portal` 只改 `Body.pos`（并清 `force`），不动速度；
+  `launcher`（弹射板）**覆盖**球的速度为 `speed`、方向 = `angle`（不写角度则生成时朝场地中心算一次）；
+  同一个球必须「离开板子再进来」才触发第二次，所以停在板上不会被每帧弹飞，但存续期间可以先后
+  弹到两个球；
   `pickup` 复用的 op 里目前 **`heal` / `shield` / `add_speed` / `bounce_boost` / `cooldown_reset` 生效**，
   其余 5 个只解析（日志提示一次）。
 - `bounce_boost` 只影响**吃到糖的那个球**的墙反弹（`min(1, wallRestitution + value)`），不影响球-球碰撞；

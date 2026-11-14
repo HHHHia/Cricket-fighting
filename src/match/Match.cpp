@@ -429,7 +429,17 @@ void Match::update(float dt) {
             continue;
         }
         if (effect.kind == HazardKind::ZoneDamage) {
+            // 炮击区：一次性伤害 + 击退。速度增量不在这里限幅，
+            // 下一步物理会统一按 physics.maxSpeed 收住。
             applyDamage(fighters_[effect.target].bodyId, effect.amount, false);
+            if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
+                body->vel = body->vel + effect.vel;
+            }
+        } else if (effect.kind == HazardKind::Launcher) {
+            // 弹射板：覆盖当前速度（不是叠加），落点由板面朝向决定，观战更好预测
+            if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
+                body->vel = effect.vel;
+            }
         } else if (effect.kind == HazardKind::ZoneSlow) {
             // 泥沼：每秒把速度缩到 factor 比例（按步积分），到底速度就不再减
             if (Body* body = world_.body(fighters_[effect.target].bodyId)) {

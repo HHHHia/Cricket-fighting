@@ -5,6 +5,7 @@
 // docs/CONTENT_FORMAT.md 与 schema（AGENTS 铁律 1）。
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -245,11 +246,15 @@ struct ShrinkDef {
 // **位置不写**——运行时用一条独立的 Rng 抽样（ADR-023）。
 // 种子由 Match 从本局随机源派生，所以 --seed 也能决定位置，抽样却不消耗那条流。
 enum class HazardKind {
-    ZoneDamage = 0,   // 区域内持续掉血（威胁）
+    ZoneDamage = 0,   // 炮击区：预警结束后砸一次，圈内伤害一次 + 击退
     ZoneSlow,         // 区域内减速（泥沼）
     Portal,           // 成对传送：踩到一个，从另一个出来
-    Pickup            // 拾取：碰到即生效并消失（回血 / 护盾 / 减 CD / 反弹糖）
+    Pickup,           // 拾取：碰到即生效并消失（回血 / 护盾 / 减 CD / 反弹糖）
+    Launcher          // 弹射板：站上去就被按板面朝向弹飞
 };
+
+// HazardKind 的个数：HazardSystem 的按 kind 开关表用这个开数组。
+constexpr std::size_t kHazardKindCount = 5;
 
 // 缩圈压碎障碍时的爆炸伤害。地图级：不写就是关的。
 struct CrushDef {
@@ -269,13 +274,17 @@ struct HazardDef {
     float warnTime = 1.5f;       // 预警时长：画得出轮廓，但不生效
     float activeTime = 2.0f;     // 生效 / 存在时长
     float radius = 90.0f;        // 圆半径
-    float value = 0.0f;          // zone_damage：每秒伤害；pickup：数值
+    float value = 0.0f;          // zone_damage：砸中一次的伤害；pickup：数值
     float factor = 0.6f;         // 仅 zone_slow：区域内每秒把速度缩到这个比例
     ModifierOp op = ModifierOp::Heal;   // 仅 pickup：生效的修饰器（复用技能那套 op）
     float duration = 0.0f;       // 仅 pickup：bounce_boost 这类要持续一段时间的用
     float pairDist = 320.0f;     // 仅 portal：两个门的间距
     float minPlayerDist = 120.0f; // 生成时离球至少多远（防止脸贴脸偷袭）
     float portalGuard = 0.8f;    // 仅 portal：传完之后的免疫时长（防止两门之间来回弹）
+    float angle = 0.0f;          // 仅 launcher：弹射方向（度，0 = +X，屏幕坐标顺时针）
+    bool hasAngle = false;       // 仅 launcher：内容没写 angle 时为 false，生成时改朝场地中心
+    float speed = 760.0f;        // 仅 launcher：弹飞速度（覆盖当前速度，物理侧再按 maxSpeed 限幅）
+    float push = 0.0f;           // 仅 zone_damage：砸中时沿「远离落点」方向的击退速度
 };
 
 struct MapDef {

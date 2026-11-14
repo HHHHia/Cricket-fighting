@@ -147,6 +147,16 @@ void HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget ta
         instance.hasPartner = true;
     }
 
+    if (def.kind == HazardKind::Launcher) {
+        if (def.hasAngle) {
+            instance.angle = degToRad(def.angle);
+        } else {
+            // 没写角度：朝场地中心弹，把球从角落推回中场
+            const Vec2 toward = arena.bounds().center() - instance.pos;
+            instance.angle = lengthOf(toward) > 1.0f ? angleOf(toward) : 0.0f;
+        }
+    }
+
     instances_.push_back(instance);
 }
 
@@ -193,6 +203,7 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
         }
         const HazardDef& def = defs_[static_cast<std::size_t>(defIndex)];
 
+        instance.age += dt;
         instance.timer -= dt;
 
         if (instance.phase == HazardPhase::Warning) {
@@ -206,7 +217,35 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
 
         bool consumed = false;
 
-        if (def.kind == HazardKind::ZoneDamage || def.kind == HazardKind::ZoneSlow) {
+        if (def.kind == HazardKind::ZoneDamage) {
+            // 炮击：落地这一帧结算一次，剩下的 activeTime 只留给画面演冲击波。
+            // 用 fired 而不是「在 Active 首帧判断」，是因为 8x 倍速下一帧可能跨好几步。
+            if (!instance.fired) {
+                instance.fired = true;
+                for (int t = 0; t < 2; ++t) {
+                    if (!targets[t].alive) {
+                        continue;
+                    }
+                    const Vec2 delta = targets[t].pos - instance.pos;
+                    if (lengthOf(delta) > def.radius + targets[t].radius) {
+                        continue;
+                    }
+                    HazardEffect effect;
+                    effect.kind = HazardKind::ZoneDamage;
+                    effect.defIndex = defIndex;
+                    effect.target = t;
+                    effect.amount = def.value;
+                    if (def.push > 0.0f) {
+                        // 击退方向：远离落点。正好在落点上时给随机方向，别给零向量。
+                        const Vec2 dir = lengthOf(delta) > 1.0f
+                                             ? normalized(delta)
+                                             : fromAngle(rng_.range(0.0f, 2.0f * kPi));
+                        effect.vel = dir * def.push;
+                    }
+                    effects_.push_back(effect);
+                }
+            }
+        } else if (def.kind == HazardKind::ZoneSlow) {
             for (int t = 0; t < 2; ++t) {
                 if (!targets[t].alive) {
                     continue;
@@ -215,14 +254,11 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
                     continue;
                 }
                 HazardEffect effect;
-                effect.kind = def.kind;
+                effect.kind = HazardKind::ZoneSlow;
                 effect.defIndex = defIndex;
                 effect.target = t;
-                effect.amount = def.value * dt;
-                if (def.kind == HazardKind::ZoneSlow) {
-                    // 泥沼：amount 换成减速比例，减速的积分在 Match 那边做
-                    effect.amount = clampf(def.factor, 0.0f, 1.0f);
-                }
+                // 泥沼：amount 换成减速比例，减速的积分在 Match 那边做
+                effect.amount = clampf(def.factor, 0.0f, 1.0f);
                 effects_.push_back(effect);
             }
         } else if (def.kind == HazardKind::Portal) {
@@ -258,6 +294,29 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
                 effect.to = exitPos;
                 effects_.push_back(effect);
                 portalGuard_[t] = std::max(0.0f, def.portalGuard);
+            }
+        } else if (def.kind == HazardKind::Launcher) {
+            // 弹射板：存续期间可以先后弹到两个球；同一个球必须「出去再进来」才触发第二次，
+            // 否则停在板上不动的球会被每帧弹飞。
+            const Vec2 dir = fromAngle(instance.angle);
+            for (int t = 0; t < 2; ++t) {
+                if (!targets[t].alive) {
+                    continue;
+                }
+                const bool inside =
+                    lengthOf(targets[t].pos - instance.pos) <= def.radius + targets[t].radius;
+                const bool wasInside = instance.inside[t];
+                instance.inside[t] = inside;
+                if (!inside || wasInside) {
+                    continue;
+                }
+                HazardEffect effect;
+                effect.kind = HazardKind::Launcher;
+                effect.defIndex = defIndex;
+                effect.target = t;
+                effect.vel = dir * def.speed;
+                effect.replaceVel = true;
+                effects_.push_back(effect);
             }
         } else {
             for (int t = 0; t < 2; ++t) {

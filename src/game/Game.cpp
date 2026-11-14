@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -120,6 +121,13 @@ struct CastText {
 
 constexpr float kCastTextSeconds = 0.9f;
 
+// 拾取物被吃掉时冒一下的粒子（纯渲染，不参与逻辑）
+struct HazardPop {
+    Vec2 pos{};
+    Rgba color{};
+    float age = 0.0f;
+};
+
 // ---- 倍速 ----
 // 菜单点一下按钮按这个表循环：1x → 2x → 4x → 8x → 1x。
 constexpr float kSpeedSteps[] = {1.0f, 2.0f, 4.0f, 8.0f};
@@ -148,86 +156,249 @@ float nextSpeed(float speed) {
     return kSpeedSteps[0];
 }
 
-// 随机事件圆里的图标：程序化画，不用外部素材（也就没有版权与风格统一问题）。
+// ---- 随机事件的美化绘制（ADR-026）----
+// SDL_Renderer 没有 shader、没有模糊、没有抗锯齿，所以「发光」是用几层半透明同心圆
+// 叠出来的错觉；圆边依旧是硬的，靠「粗环带 + 顶部高光」把硬边变成设计的一部分。
+
+// 五种事件统一降饱和、提亮，靠形状 + 图标区分，而不是靠五个抢戏的色相。
+Rgba hazardColor(const HazardDef& def) {
+    if (def.kind == HazardKind::ZoneDamage) {
+        return Rgba{255, 90, 90, 255};
+    }
+    if (def.kind == HazardKind::ZoneSlow) {
+        return Rgba{190, 165, 80, 255};
+    }
+    if (def.kind == HazardKind::Portal) {
+        return Rgba{180, 130, 255, 255};
+    }
+    if (def.kind == HazardKind::Launcher) {
+        // 玫红：和青色系的球、蓝紫的传送门都分得开
+        return Rgba{255, 105, 190, 255};
+    }
+    if (def.op == ModifierOp::Heal) {
+        return Rgba{120, 240, 160, 255};
+    }
+    if (def.op == ModifierOp::Shield) {
+        return Rgba{110, 190, 255, 255};
+    }
+    if (def.op == ModifierOp::CooldownReset) {
+        return Rgba{255, 215, 120, 255};
+    }
+    if (def.op == ModifierOp::BounceBoost) {
+        return Rgba{255, 150, 95, 255};
+    }
+    if (def.op == ModifierOp::AddSpeed) {
+        return Rgba{255, 180, 80, 255};
+    }
+    return Rgba{200, 205, 220, 255};
+}
+
+// 假光晕：由外到内四层，alpha 递增。strength 用来在预警期压暗。
+void drawHazardHalo(Renderer& renderer, Vec2 center, float radius, Rgba color, float strength) {
+    const float scale[4] = {1.52f, 1.32f, 1.15f, 1.0f};
+    const float alpha[4] = {6.0f, 11.0f, 18.0f, 30.0f};
+    for (int i = 0; i < 4; ++i) {
+        const unsigned char a =
+            static_cast<unsigned char>(clampf(alpha[i] * strength, 0.0f, 255.0f));
+        renderer.drawCircle(center, radius * scale[i], Rgba{color.r, color.g, color.b, a});
+    }
+}
+
+// 顶部高光：renderer 没有 drawArc，用一小段折线拼一条弧
+void drawHazardHighlight(Renderer& renderer, Vec2 center, float radius) {
+    constexpr int kSegments = 14;
+    const float from = degToRad(-158.0f);
+    const float to = degToRad(-22.0f);
+    Vec2 prev{};
+    for (int i = 0; i <= kSegments; ++i) {
+        const float t = from + (to - from) * (static_cast<float>(i) / kSegments);
+        const Vec2 point{center.x + std::cos(t) * radius * 0.86f,
+                         center.y + std::sin(t) * radius * 0.86f};
+        if (i > 0) {
+            renderer.drawLine(prev, point, 2.0f, Rgba{255, 255, 255, 52});
+        }
+        prev = point;
+    }
+}
+
+// 圆里的图标：程序化画，不用外部素材（也就没有版权与风格统一问题）。
 // 预警期也画，观众才知道「待会儿会冒出什么东西」。
 void drawHazardGlyph(Renderer& renderer, const HazardDef& def, Vec2 center, float radius,
                      Rgba color) {
-    const Rgba ink{color.r, color.g, color.b, 235};
-    const float r = radius * 0.45f;
+    const Rgba ink{color.r, color.g, color.b, 245};
+    const float r = radius * 0.42f;
 
+    if (def.kind == HazardKind::ZoneSlow) {
+        // 波纹本身就是图标，再叠图标只会更花
+        return;
+    }
     if (def.kind == HazardKind::ZoneDamage) {
         for (int i = 0; i < 3; ++i) {
             const float angle = degToRad(-90.0f + 45.0f * static_cast<float>(i));
-            renderer.drawLine(center, center + fromAngle(angle) * r, 2.0f, ink);
+            renderer.drawLine(center, center + fromAngle(angle) * r, 2.5f, ink);
         }
-        renderer.drawCircle(center, r * 0.22f, ink);
-        return;
-    }
-    if (def.kind == HazardKind::ZoneSlow) {
-        for (int i = -1; i <= 1; ++i) {
-            const float y = center.y + static_cast<float>(i) * r * 0.55f;
-            renderer.drawLine(Vec2{center.x - r, y}, Vec2{center.x + r, y}, 3.0f, ink);
-        }
+        renderer.drawCircle(center, r * 0.2f, ink);
         return;
     }
     if (def.kind == HazardKind::Portal) {
-        renderer.drawCircleLines(center, r, ink);
-        renderer.drawCircleLines(center, r * 0.55f, ink);
+        renderer.drawRing(center, r, 3.0f, ink);
+        renderer.drawRing(center, r * 0.5f, 2.0f, Rgba{color.r, color.g, color.b, 160});
+        return;
+    }
+    if (def.kind == HazardKind::Launcher) {
+        // 方向箭头和板面线已经由 drawLauncherBoard 画了。这里再叠图标会和它们
+        // 搅成一团乱线（实拍确认过），所以弹射板干脆不用中心图标。
         return;
     }
 
     if (def.op == ModifierOp::Heal) {
-        renderer.drawLine(Vec2{center.x - r, center.y}, Vec2{center.x + r, center.y}, 4.0f, ink);
-        renderer.drawLine(Vec2{center.x, center.y - r}, Vec2{center.x, center.y + r}, 4.0f, ink);
+        // 粗十字 + 圆头端点，比细线更像「加号」
+        renderer.drawLine(Vec2{center.x - r, center.y}, Vec2{center.x + r, center.y}, 6.0f, ink);
+        renderer.drawLine(Vec2{center.x, center.y - r}, Vec2{center.x, center.y + r}, 6.0f, ink);
+        renderer.drawCircle(Vec2{center.x - r, center.y}, 3.0f, ink);
+        renderer.drawCircle(Vec2{center.x + r, center.y}, 3.0f, ink);
+        renderer.drawCircle(Vec2{center.x, center.y - r}, 3.0f, ink);
+        renderer.drawCircle(Vec2{center.x, center.y + r}, 3.0f, ink);
+        renderer.drawCircle(center, 3.0f, Rgba{255, 255, 255, 200});
         return;
     }
     if (def.op == ModifierOp::Shield) {
-        Vec2 shield[5];
-        shield[0] = Vec2{center.x - r, center.y - r * 0.85f};
-        shield[1] = Vec2{center.x + r, center.y - r * 0.85f};
-        shield[2] = Vec2{center.x + r * 0.9f, center.y + r * 0.25f};
-        shield[3] = Vec2{center.x, center.y + r};
-        shield[4] = Vec2{center.x - r * 0.9f, center.y + r * 0.25f};
-        renderer.drawConvexPoly(shield, 5, ink);
+        // 六边形盾：半透明面 + 亮边，比实心五边形更有「护盾」的骨架感
+        Vec2 hex[6];
+        for (int i = 0; i < 6; ++i) {
+            const float a = degToRad(-90.0f + 60.0f * static_cast<float>(i));
+            hex[i] = Vec2{center.x + std::cos(a) * r * 0.95f,
+                          center.y + std::sin(a) * r * 0.95f};
+        }
+        renderer.drawConvexPoly(hex, 6, Rgba{color.r, color.g, color.b, 70});
+        for (int i = 0; i < 6; ++i) {
+            renderer.drawLine(hex[i], hex[(i + 1) % 6], 2.5f, ink);
+        }
         return;
     }
     if (def.op == ModifierOp::CooldownReset) {
-        // 沙漏：上下两个三角
-        Vec2 upper[3] = {Vec2{center.x - r, center.y - r}, Vec2{center.x + r, center.y - r},
-                         Vec2{center.x, center.y}};
-        Vec2 lower[3] = {Vec2{center.x - r, center.y + r}, Vec2{center.x + r, center.y + r},
-                         Vec2{center.x, center.y}};
-        renderer.drawConvexPoly(upper, 3, ink);
-        renderer.drawConvexPoly(lower, 3, ink);
+        // 环形箭头：和 HUD 的冷却环呼应，一眼看出「把冷却转回去」
+        constexpr int kSegments = 12;
+        const float from = degToRad(-70.0f);
+        const float to = degToRad(220.0f);
+        Vec2 prev{};
+        for (int i = 0; i <= kSegments; ++i) {
+            const float t = from + (to - from) * (static_cast<float>(i) / kSegments);
+            const Vec2 point{center.x + std::cos(t) * r, center.y + std::sin(t) * r};
+            if (i > 0) {
+                renderer.drawLine(prev, point, 3.0f, ink);
+            }
+            prev = point;
+        }
+        const Vec2 tip = prev;
+        const Vec2 out{std::cos(to), std::sin(to)};
+        const Vec2 side{-out.y, out.x};
+        Vec2 arrow[3];
+        arrow[0] = tip + side * (r * 0.4f);
+        arrow[1] = tip - side * (r * 0.4f);
+        arrow[2] = tip - out * (r * 0.55f);
+        renderer.drawConvexPoly(arrow, 3, ink);
         return;
     }
     if (def.op == ModifierOp::BounceBoost) {
-        // 两道斜出去的箭头
-        renderer.drawLine(Vec2{center.x - r * 0.15f, center.y + r * 0.15f},
-                          Vec2{center.x + r * 0.9f, center.y - r * 0.9f}, 3.0f, ink);
-        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y - r * 0.9f},
-                          Vec2{center.x + r * 0.3f, center.y - r * 0.9f}, 3.0f, ink);
-        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y - r * 0.9f},
-                          Vec2{center.x + r * 0.9f, center.y - r * 0.3f}, 3.0f, ink);
-        renderer.drawLine(Vec2{center.x + r * 0.15f, center.y - r * 0.15f},
-                          Vec2{center.x - r * 0.9f, center.y + r * 0.9f}, 3.0f, ink);
-        renderer.drawLine(Vec2{center.x - r * 0.9f, center.y + r * 0.9f},
-                          Vec2{center.x - r * 0.3f, center.y + r * 0.9f}, 3.0f, ink);
-        renderer.drawLine(Vec2{center.x - r * 0.9f, center.y + r * 0.9f},
-                          Vec2{center.x - r * 0.9f, center.y + r * 0.3f}, 3.0f, ink);
+        // 箭杆 + 实心箭头，朝右上 / 左下。细线箭头在 30px 的球里会糊成一团。
+        for (int s = 0; s < 2; ++s) {
+            const float sign = s == 0 ? 1.0f : -1.0f;
+            const Vec2 from{center.x - r * 0.55f * sign, center.y + r * 0.15f * sign};
+            const Vec2 back{center.x + r * 0.15f * sign, center.y - r * 0.15f * sign};
+            const Vec2 tip{center.x + r * 0.85f * sign, center.y - r * 0.85f * sign};
+            renderer.drawLine(from, back, 3.0f, ink);
+            const Vec2 dir = normalized(tip - back);
+            const Vec2 side{-dir.y, dir.x};
+            Vec2 tri[3];
+            tri[0] = tip;
+            tri[1] = back + side * (r * 0.36f);
+            tri[2] = back - side * (r * 0.36f);
+            renderer.drawConvexPoly(tri, 3, ink);
+        }
         return;
     }
     if (def.op == ModifierOp::AddSpeed) {
         renderer.drawLine(Vec2{center.x - r * 0.8f, center.y},
-                          Vec2{center.x + r * 0.9f, center.y}, 4.0f, ink);
-        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y},
-                          Vec2{center.x + r * 0.2f, center.y - r * 0.55f}, 4.0f, ink);
-        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y},
-                          Vec2{center.x + r * 0.2f, center.y + r * 0.55f}, 4.0f, ink);
+                          Vec2{center.x + r * 0.85f, center.y}, 4.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.85f, center.y},
+                          Vec2{center.x + r * 0.15f, center.y - r * 0.6f}, 4.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.85f, center.y},
+                          Vec2{center.x + r * 0.15f, center.y + r * 0.6f}, 4.0f, ink);
         return;
     }
 
-    renderer.drawCircle(center, r * 0.5f, ink);
+    renderer.drawCircle(center, r * 0.45f, ink);
+}
+
+// 主形状：拾取物是菱形（和球区分开）、泥沼是扩散波纹、其余是圆 + 粗环带。
+void drawHazardBody(Renderer& renderer, const HazardDef& def, Vec2 center, float radius,
+                    float age, Rgba color, bool active) {
+    if (def.kind == HazardKind::Pickup) {
+        const float s = radius * 0.95f;
+        Vec2 diamond[4];
+        diamond[0] = Vec2{center.x, center.y - s};
+        diamond[1] = Vec2{center.x + s, center.y};
+        diamond[2] = Vec2{center.x, center.y + s};
+        diamond[3] = Vec2{center.x - s, center.y};
+        const unsigned char faceAlpha = active ? 62 : 24;
+        const unsigned char edgeAlpha = active ? 220 : 110;
+        renderer.drawConvexPoly(diamond, 4, Rgba{color.r, color.g, color.b, faceAlpha});
+        for (int i = 0; i < 4; ++i) {
+            renderer.drawLine(diamond[i], diamond[(i + 1) % 4], active ? 2.5f : 1.5f,
+                              Rgba{color.r, color.g, color.b, edgeAlpha});
+        }
+        if (active) {
+            drawHazardHighlight(renderer, center, radius);
+        }
+        return;
+    }
+
+    if (def.kind == HazardKind::ZoneSlow) {
+        // 泥沼：三层向外扩散的波纹 + 很淡的填充。
+        // 这里**故意不叠光晕**：土黄叠四层半透明会糊成一圈咖啡渍，把波纹全吃掉了。
+        renderer.drawCircle(center, radius, Rgba{color.r, color.g, color.b, 14});
+        renderer.drawCircle(center, radius * 0.35f, Rgba{color.r, color.g, color.b, 26});
+        for (int i = 0; i < 3; ++i) {
+            float phase = age * 0.45f + static_cast<float>(i) / 3.0f;
+            phase -= std::floor(phase);
+            const float rr = radius * (0.2f + 0.8f * phase);
+            const unsigned char a =
+                static_cast<unsigned char>(clampf(150.0f * (1.0f - phase), 0.0f, 255.0f));
+            renderer.drawRing(center, rr, 3.0f, Rgba{color.r, color.g, color.b, a});
+        }
+        return;
+    }
+
+    const unsigned char bodyAlpha = active ? 34 : 16;
+    const unsigned char ringAlpha = active ? 220 : 110;
+    renderer.drawCircle(center, radius, Rgba{color.r, color.g, color.b, bodyAlpha});
+    renderer.drawRing(center, radius, radius * 0.13f,
+                      Rgba{color.r, color.g, color.b, ringAlpha});
+    if (active) {
+        drawHazardHighlight(renderer, center, radius);
+    }
+}
+
+// 弹射板的方向提示：一条垂直于弹射方向的粗线（板面）+ 朝向箭头。
+// 没有旋转绘制 API，端点按 angle 手算。
+void drawLauncherBoard(Renderer& renderer, Vec2 center, float radius, float angle, Rgba color,
+                       unsigned char alpha) {
+    const Vec2 dir = fromAngle(angle);
+    const Vec2 side{-dir.y, dir.x};
+    const Rgba ink{color.r, color.g, color.b, alpha};
+    renderer.drawLine(center + side * (radius * 0.85f), center - side * (radius * 0.85f), 6.0f,
+                      ink);
+    // 箭杆从 0.35r 起画：从圆心穿过会让整个板子看起来像被划了一道
+    const Vec2 tail = center + dir * (radius * 0.35f);
+    const Vec2 tip = center + dir * (radius * 1.3f);
+    const Vec2 back = center + dir * (radius * 0.85f);
+    renderer.drawLine(tail, tip, 3.0f, ink);
+    Vec2 head[3];
+    head[0] = tip;
+    head[1] = back + side * (radius * 0.34f);
+    head[2] = back - side * (radius * 0.34f);
+    renderer.drawConvexPoly(head, 3, ink);
 }
 
 } // namespace
@@ -283,9 +454,18 @@ int Game::run(const Options& options) {
         return 3;
     }
 
+    // 种子优先级：--seed > 工具模式用地图 seed > 交互模式用时钟。
+    // headless 与 --screenshot 是回归 / 文档模式，必须可复现，所以继续吃地图 seed；
+    // 手动开局每局换一个，否则同一张图每次的事件位置完全一样。
     std::uint32_t seed = options.seed;
     if (seed == 0) {
-        seed = map->seed != 0 ? map->seed : 20261124u;
+        const bool toolMode = options.headless || !options.screenshotPath.empty();
+        if (toolMode) {
+            seed = map->seed != 0 ? map->seed : 20261124u;
+        } else {
+            seed = static_cast<std::uint32_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+        }
     }
     Rng rng(seed);
     log::info("seed = " + std::to_string(seed));
@@ -336,6 +516,9 @@ int Game::run(const Options& options) {
 
     // 技能名飘字：Match 只发事件，文字内容在这里查（技能名在 SkillDef 里）
     std::vector<CastText> castTexts;
+    // 随机事件的消失粒子 + 上一帧的实例快照（用来判断谁「没了」）
+    std::vector<HazardPop> hazardPops;
+    std::vector<HazardInstance> prevHazards;
     // hit-stop 还剩多少真实秒：>0 的帧冻结物理（见主循环）。
     float hitStopLeft = 0.0f;
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
@@ -362,6 +545,8 @@ int Game::run(const Options& options) {
         match.setup(*left, *right, *map, pack, rng);
         match.start();
         fx.clear();
+        hazardPops.clear();
+        prevHazards.clear();
         hitStopLeft = 0.0f;
         for (int i = 0; i < 2; ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
@@ -670,6 +855,40 @@ int Game::run(const Options& options) {
                                            }),
                             castTexts.end());
 
+            // 上一帧还在、这一帧没了的拾取物 → 冒一圈粒子。
+            // 过期和被吃掉都算「没了」，观感一致，不用区分。
+            const std::vector<HazardInstance>& liveHazards = match.hazards().instances();
+            const std::vector<HazardDef>& hazardDefs = match.hazards().defs();
+            for (const HazardInstance& gone : prevHazards) {
+                if (gone.phase != HazardPhase::Active) {
+                    continue;
+                }
+                if (gone.defIndex < 0 || gone.defIndex >= static_cast<int>(hazardDefs.size())) {
+                    continue;
+                }
+                const std::size_t slot = static_cast<std::size_t>(gone.defIndex);
+                if (hazardDefs[slot].kind != HazardKind::Pickup) {
+                    continue;
+                }
+                bool stillThere = false;
+                for (const HazardInstance& cur : liveHazards) {
+                    if (cur.defIndex == gone.defIndex && lengthSq(cur.pos - gone.pos) < 1.0f) {
+                        stillThere = true;
+                        break;
+                    }
+                }
+                if (!stillThere) {
+                    hazardPops.push_back(HazardPop{gone.pos, hazardColor(hazardDefs[slot]), 0.0f});
+                }
+            }
+            prevHazards = liveHazards;
+            for (HazardPop& pop : hazardPops) {
+                pop.age += frameSeconds;
+            }
+            hazardPops.erase(std::remove_if(hazardPops.begin(), hazardPops.end(),
+                                            [](const HazardPop& pop) { return pop.age >= 0.45f; }),
+                             hazardPops.end());
+
             // ---- 绘制 ----
             // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放
             renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
@@ -690,9 +909,8 @@ int Game::run(const Options& options) {
                 }
             }
 
-            // 地图随机事件（世界层，跟着地图缩放）：
-            // 预警期只画轮廓 + 一圈收缩的内圈 = 剩余预警时间；激活期才画实心。
-            // 传送门把两个门都画出来、中间连一条线，否则观众看不出「从哪到哪」。
+            // 地图随机事件（世界层，跟着地图缩放）：光晕 + 主形状 + 图标三层。
+            // 进场 0.15 s 放大；拾取物有呼吸；预警期外圈闪烁 + 内圈收敛。
             const HazardSystem& hazards = match.hazards();
             for (const HazardInstance& hazard : hazards.instances()) {
                 if (hazard.defIndex < 0 ||
@@ -700,51 +918,91 @@ int Game::run(const Options& options) {
                     continue;
                 }
                 const HazardDef& def = hazards.defs()[static_cast<std::size_t>(hazard.defIndex)];
+                const Rgba color = hazardColor(def);
 
-                Rgba color{255, 90, 90, 255};  // zone_damage
+                const float grow = clampf(hazard.age / 0.15f, 0.0f, 1.0f);
+                float radius = def.radius * grow;
+                if (def.kind == HazardKind::Pickup && hazard.phase == HazardPhase::Active) {
+                    radius *= 0.96f + 0.05f * std::sin(hazard.age * 4.5f);
+                }
+                if (radius < 2.0f) {
+                    continue;
+                }
+
+                // 泥沼不叠光晕：土黄叠四层半透明会糊成一圈咖啡渍，波纹全被吃掉。
+                // 弹射板压暗一点：它经常和球叠在一起，光晕太亮会把球糊掉。
+                float haloStrength = 0.75f;
                 if (def.kind == HazardKind::ZoneSlow) {
-                    color = Rgba{160, 200, 90, 255};  // 泥沼：偏黄绿
-                } else if (def.kind == HazardKind::Portal) {
-                    color = Rgba{190, 120, 255, 255};
-                } else if (def.kind == HazardKind::Pickup) {
-                    color = Rgba{120, 240, 160, 255};
+                    haloStrength = 0.0f;
+                } else if (def.kind == HazardKind::Launcher) {
+                    haloStrength = 0.5f;
                 }
 
                 if (hazard.phase == HazardPhase::Warning) {
+                    // 4 Hz 闪烁：比静止的轮廓更容易被眼睛抓到
+                    const float blink = 0.55f + 0.45f * std::sin(hazard.age * 25.0f);
                     const float ratio = def.warnTime > 0.01f
                                             ? clampf(hazard.timer / def.warnTime, 0.0f, 1.0f)
                                             : 0.0f;
-                    renderer.drawCircleLines(hazard.pos, def.radius,
-                                             Rgba{color.r, color.g, color.b, 120});
+                    drawHazardHalo(renderer, hazard.pos, radius, color,
+                                   haloStrength * 0.7f * blink);
+                    drawHazardBody(renderer, def, hazard.pos, radius, hazard.age, color, false);
                     // 内圈从满半径收到 0：不用文字也能读出「还有多久」
-                    renderer.drawCircleLines(hazard.pos, def.radius * ratio,
-                                             Rgba{color.r, color.g, color.b, 210});
-                    drawHazardGlyph(renderer, def, hazard.pos, def.radius, color);
+                    renderer.drawCircleLines(
+                        hazard.pos, radius * ratio,
+                        Rgba{color.r, color.g, color.b,
+                             static_cast<unsigned char>(210.0f * blink)});
+                    drawHazardGlyph(renderer, def, hazard.pos, radius, color);
+                    if (def.kind == HazardKind::Launcher) {
+                        drawLauncherBoard(renderer, hazard.pos, radius, hazard.angle, color,
+                                          static_cast<unsigned char>(150.0f * blink));
+                    }
                     if (hazard.hasPartner) {
                         renderer.drawLine(hazard.pos, hazard.partner, 1.0f,
-                                          Rgba{color.r, color.g, color.b, 60});
-                        renderer.drawCircleLines(hazard.partner, def.radius,
-                                                 Rgba{color.r, color.g, color.b, 120});
-                        drawHazardGlyph(renderer, def, hazard.partner, def.radius, color);
+                                          Rgba{color.r, color.g, color.b, 55});
+                        drawHazardHalo(renderer, hazard.partner, radius, color,
+                                       haloStrength * 0.45f * blink);
+                        drawHazardBody(renderer, def, hazard.partner, radius, hazard.age, color,
+                                       false);
                     }
                     continue;
                 }
 
-                const unsigned char fill =
-                    def.kind == HazardKind::ZoneDamage ? 70u : 110u;
-                renderer.drawCircle(hazard.pos, def.radius,
-                                    Rgba{color.r, color.g, color.b, fill});
-                renderer.drawCircleLines(hazard.pos, def.radius,
-                                         Rgba{color.r, color.g, color.b, 235});
-                drawHazardGlyph(renderer, def, hazard.pos, def.radius, color);
+                drawHazardHalo(renderer, hazard.pos, radius, color, haloStrength);
+                drawHazardBody(renderer, def, hazard.pos, radius, hazard.age, color, true);
+                drawHazardGlyph(renderer, def, hazard.pos, radius, color);
+                if (def.kind == HazardKind::Launcher) {
+                    drawLauncherBoard(renderer, hazard.pos, radius, hazard.angle, color, 220);
+                }
+                if (def.kind == HazardKind::ZoneDamage) {
+                    // 炮击落地：activeTime 里放一圈快速外扩的冲击波
+                    const float blast =
+                        1.0f - clampf(hazard.timer / std::max(def.activeTime, 0.01f), 0.0f, 1.0f);
+                    const unsigned char a =
+                        static_cast<unsigned char>(clampf(230.0f * (1.0f - blast), 0.0f, 255.0f));
+                    renderer.drawRing(hazard.pos, radius * (1.0f + 0.45f * blast),
+                                      5.0f - 3.0f * blast, Rgba{255, 220, 190, a});
+                }
                 if (hazard.hasPartner) {
                     renderer.drawLine(hazard.pos, hazard.partner, 2.0f,
                                       Rgba{color.r, color.g, color.b, 110});
-                    renderer.drawCircle(hazard.partner, def.radius,
-                                        Rgba{color.r, color.g, color.b, 110});
-                    renderer.drawCircleLines(hazard.partner, def.radius,
-                                             Rgba{color.r, color.g, color.b, 235});
-                    drawHazardGlyph(renderer, def, hazard.partner, def.radius, color);
+                    drawHazardHalo(renderer, hazard.partner, radius, color, haloStrength * 0.7f);
+                    drawHazardBody(renderer, def, hazard.partner, radius, hazard.age, color, true);
+                    drawHazardGlyph(renderer, def, hazard.partner, radius, color);
+                }
+            }
+
+            // 拾取物被吃掉时冒的一圈粒子（不用 Fx：颜色跟事件走，自己画更省事）
+            for (const HazardPop& pop : hazardPops) {
+                const float t = clampf(pop.age / 0.45f, 0.0f, 1.0f);
+                const unsigned char a = static_cast<unsigned char>(190.0f * (1.0f - t));
+                renderer.drawRing(pop.pos, 10.0f + 72.0f * t, 2.0f,
+                                  Rgba{pop.color.r, pop.color.g, pop.color.b, a});
+                for (int k = 0; k < 8; ++k) {
+                    const Vec2 dir = fromAngle(degToRad(45.0f * static_cast<float>(k)));
+                    const Vec2 point = pop.pos + dir * (12.0f + 58.0f * t);
+                    renderer.drawCircle(point, 3.0f * (1.0f - t) + 1.0f,
+                                        Rgba{pop.color.r, pop.color.g, pop.color.b, a});
                 }
             }
 

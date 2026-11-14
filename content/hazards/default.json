@@ -1,0 +1,114 @@
+{
+  "$schema": "../schema/hazards.schema.json",
+  "format": 1,
+  "note": "全局默认事件表：地图的 map.json 里没写 hazards 字段时整套继承这里。写了就覆盖（空数组 = 关掉所有事件）。位置不写，运行时按 seed 抽样。",
+  "hazards": [
+    {
+      "enabled": true,
+      "kind": "zone_damage",
+      "firstAt": 7,
+      "interval": 10,
+      "warnTime": 1.1,
+      "activeTime": 0.35,
+      "radius": 110,
+      "value": 18,
+      "push": 320,
+      "minPlayerDist": 80
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "heal",
+      "firstAt": 8,
+      "interval": 11,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 34,
+      "value": 35,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "launcher",
+      "firstAt": 9,
+      "interval": 14,
+      "warnTime": 0.9,
+      "activeTime": 18,
+      "radius": 44,
+      "speed": 820,
+      "minPlayerDist": 120
+    },
+    {
+      "enabled": true,
+      "kind": "zone_slow",
+      "firstAt": 10,
+      "interval": 12,
+      "warnTime": 1.2,
+      "activeTime": 3.0,
+      "radius": 130,
+      "factor": 0.45,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "shield",
+      "firstAt": 13,
+      "interval": 13,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 32,
+      "value": 30,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "portal",
+      "firstAt": 15,
+      "interval": 20,
+      "warnTime": 1.2,
+      "activeTime": 10,
+      "radius": 46,
+      "pairDist": 380,
+      "portalGuard": 0.9,
+      "minPlayerDist": 80
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "cooldown_reset",
+      "firstAt": 18,
+      "interval": 16,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 30,
+      "value": 0,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "launcher",
+      "firstAt": 21,
+      "interval": 17,
+      "warnTime": 0.9,
+      "activeTime": 18,
+      "radius": 44,
+      "speed": 780,
+      "angle": 205,
+      "minPlayerDist": 120
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "bounce_boost",
+      "firstAt": 24,
+      "interval": 15,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 30,
+      "value": 0.12,
+      "duration": 5,
+      "minPlayerDist": 100
+    }
+  ]
+}

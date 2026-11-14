@@ -48,9 +48,14 @@
 17. 出生点与任何障碍物的距离不足 30 px（球半径 24 + 6）算 `SpawnBlocked`；出生点距墙不足 30 px 算 `SpawnOutOfBounds`——两者都禁止保存。
 18. `MapDef.hazards` 里只有**模板**，没有坐标：`HazardDef` 不解析任何 `pos` 字段。`kind` 写错记 **error**（`hazards[].kind`），
     `pickup` 的 `op` 写错记 **error**（`hazards[].op`，和 `modifiers[].op` 是同一套枚举，含 `cooldown_reset`）；数值范围交给 `validate_content.ps1`，
-    加载器只保默认值不拦。老地图没有 `hazards` 字段时行为完全不变。
+    加载器只保默认值不拦。
+18a. `loadAll()` 先读 `content/hazards/default.json`（`loadDefaultHazards()`），把同一份
+    `std::vector<HazardDef>` 传给 `loadMaps()`。地图**没有** `hazards` 键 → 整套继承；有键 →
+    整体覆盖（`[]` 表示主动关掉）。`parseHazardList()` 是两条路径共用的解析函数，字段默认值只写一处。
+    默认表缺失记 **warning**（地图仍然能加载，只是继承不到事件），`validate_content.ps1` 把它当 error。
 19. `MapDef.crush` 不写就是关的（`enabled = false`）。`MapWriter` 只写编辑器认识的那批字段，但保存前会把**旧 map.json 里的
-    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。
+    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。**旧文件没有 `hazards` 时不要凭空写一个空数组**：
+    空数组的语义是「显式关掉所有事件」，会把默认表继承也一起关掉。
 
 ## 禁止
 

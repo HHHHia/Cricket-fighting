@@ -151,6 +151,7 @@ HazardKind parseHazardKind(const std::string& text, std::vector<LoadIssue>& issu
     if (text == "zone_slow") { return HazardKind::ZoneSlow; }
     if (text == "portal") { return HazardKind::Portal; }
     if (text == "pickup") { return HazardKind::Pickup; }
+    if (text == "launcher") { return HazardKind::Launcher; }
     addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("hazards[].kind", text));
     return HazardKind::ZoneDamage;
 }
@@ -466,7 +467,69 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
     }
 }
 
-void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues) {
+// 解析一组随机事件模板。地图自己的 hazards 和 content/hazards/default.json 共用这套字段，
+// 免得两处解析逻辑漂移。
+std::vector<HazardDef> parseHazardList(const json& items, const std::string& source,
+                                       std::vector<LoadIssue>& issues) {
+    std::vector<HazardDef> result;
+    if (!items.is_array()) {
+        addIssue(issues, IssueSeverity::Error, source, "hazards 必须是数组");
+        return result;
+    }
+    for (const json& item : items) {
+        if (!item.is_object()) {
+            addIssue(issues, IssueSeverity::Error, source, "hazards[] 必须是对象");
+            continue;
+        }
+        HazardDef hazard;
+        hazard.enabled = readBool(item, "enabled", true);
+        hazard.kind = parseHazardKind(readString(item, "kind", "zone_damage"), issues, source);
+        hazard.firstAt = readFloat(item, "firstAt", 12.0f);
+        hazard.interval = readFloat(item, "interval", 0.0f);
+        hazard.maxAlive = readInt(item, "maxAlive", 1);
+        hazard.warnTime = readFloat(item, "warnTime", 1.5f);
+        hazard.activeTime = readFloat(item, "activeTime", 2.0f);
+        hazard.radius = readFloat(item, "radius", 90.0f);
+        hazard.value = readFloat(item, "value", 0.0f);
+        hazard.factor = readFloat(item, "factor", 0.6f);
+        hazard.op = parseModifierOp(readString(item, "op", "heal"), issues, source,
+                                    "hazards[].op");
+        hazard.duration = readFloat(item, "duration", 0.0f);
+        hazard.pairDist = readFloat(item, "pairDist", 320.0f);
+        hazard.minPlayerDist = readFloat(item, "minPlayerDist", 120.0f);
+        hazard.portalGuard = readFloat(item, "portalGuard", 0.8f);
+        hazard.angle = readFloat(item, "angle", 0.0f);
+        // 区分「写了 0 度」和「没写」：没写时生成阶段改成朝场地中心。
+        hazard.hasAngle = item.contains("angle");
+        hazard.speed = readFloat(item, "speed", 760.0f);
+        hazard.push = readFloat(item, "push", 0.0f);
+        result.push_back(hazard);
+    }
+    return result;
+}
+
+// 全局默认事件模板。地图没写 hazards 字段时整套继承它 —— 这样新地图
+// （包括编辑器存到用户目录的图）不用逐个抄一份事件表也有随机事件。
+std::vector<HazardDef> loadDefaultHazards(const fs::path& file, std::vector<LoadIssue>& issues) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        addIssue(issues, IssueSeverity::Warning, "hazards/default",
+                 "缺少 content/hazards/default.json，没有写 hazards 的地图将不会生成任何事件");
+        return {};
+    }
+    json root;
+    if (!readJsonFile(file, "hazards/default", issues, root)) {
+        return {};
+    }
+    if (!root.contains("hazards")) {
+        addIssue(issues, IssueSeverity::Error, "hazards/default", "缺少 hazards 数组");
+        return {};
+    }
+    return parseHazardList(root["hazards"], "hazards/default", issues);
+}
+
+void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues,
+              const std::vector<HazardDef>& defaultHazards) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         addIssue(issues, IssueSeverity::Error, "maps", "目录不存在");
@@ -551,28 +614,12 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
             def.crush.damage = readFloat(crush, "damage", 25.0f);
         }
 
-        if (root.contains("hazards") && root["hazards"].is_array()) {
-            for (const json& item : root["hazards"]) {
-                HazardDef hazard;
-                hazard.enabled = readBool(item, "enabled", true);
-                hazard.kind = parseHazardKind(readString(item, "kind", "zone_damage"),
-                                              issues, source);
-                hazard.firstAt = readFloat(item, "firstAt", 12.0f);
-                hazard.interval = readFloat(item, "interval", 0.0f);
-                hazard.maxAlive = readInt(item, "maxAlive", 1);
-                hazard.warnTime = readFloat(item, "warnTime", 1.5f);
-                hazard.activeTime = readFloat(item, "activeTime", 2.0f);
-                hazard.radius = readFloat(item, "radius", 90.0f);
-                hazard.value = readFloat(item, "value", 0.0f);
-                hazard.factor = readFloat(item, "factor", 0.6f);
-                hazard.op = parseModifierOp(readString(item, "op", "heal"), issues, source,
-                                            "hazards[].op");
-                hazard.duration = readFloat(item, "duration", 0.0f);
-                hazard.pairDist = readFloat(item, "pairDist", 320.0f);
-                hazard.minPlayerDist = readFloat(item, "minPlayerDist", 120.0f);
-                hazard.portalGuard = readFloat(item, "portalGuard", 0.8f);
-                def.hazards.push_back(hazard);
-            }
+        // 地图写了 hazards 就整套覆盖（包括写成空数组 = 主动关掉所有事件）；
+        // 没写就继承全局默认表。
+        if (root.contains("hazards")) {
+            def.hazards = parseHazardList(root["hazards"], source, issues);
+        } else {
+            def.hazards = defaultHazards;
         }
 
         def.seed = static_cast<std::uint32_t>(readInt(root, "seed", 0));
@@ -630,14 +677,17 @@ bool ContentLoader::loadAll() {
     // 兜底：内容错误一律走 issues，不许异常穿到调用方（content 契约不变量 1）。
     // 字段级还会各自做类型检查，这里只接住漏网的。
     try {
+        // 默认事件表一次读进来，供所有没写 hazards 的地图共用（含用户目录里的地图）。
+        const std::vector<HazardDef> defaultHazards =
+            loadDefaultHazards(root / "hazards" / "default.json", issues_);
         loadSkills(root / "skills", pack_, issues_);
         loadCharacters(root / "characters", pack_, issues_);
-        loadMaps(root / "maps", pack_, issues_);
+        loadMaps(root / "maps", pack_, issues_, defaultHazards);
         // 编辑器写不进 content 时会落到用户目录，这里一并扫；同 id 以 content 里的为准。
         const std::string userMaps = userMapsRoot();
         std::error_code userMapsEc;
         if (!userMaps.empty() && fs::is_directory(userMaps, userMapsEc)) {
-            loadMaps(userMaps, pack_, issues_);
+            loadMaps(userMaps, pack_, issues_, defaultHazards);
             std::vector<MapDef> merged;
             for (MapDef& def : pack_.maps) {
                 bool duplicate = false;

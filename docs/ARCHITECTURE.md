@@ -79,6 +79,7 @@ content/
   characters/<id>/character.json   + skin.png
   skills/<id>.json                  # 全局技能库，角色按 id 引用
   maps/<id>/map.json               + bg.png
+  hazards/default.json              # 全局默认随机事件表（地图没写 hazards 时继承，ADR-027）
 ```
 
 加载流程（`ContentLoader::loadAll`）：

@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OrbDuel 默认随机事件表",
+  "description": "content/hazards/default.json：地图的 map.json 没写 hazards 字段时整套继承这里（ADR-027）。字段定义与 map.schema.json 的 hazards[] 一致。",
+  "type": "object",
+  "required": ["hazards"],
+  "properties": {
+    "format": { "type": "integer", "enum": [1] },
+    "note": { "type": "string" },
+    "hazards": {
+      "type": "array",
+      "description": "随机事件模板；位置不在数据里，运行时用独立 Rng 抽样（ADR-023）",
+      "items": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["zone_damage", "zone_slow", "portal", "pickup", "launcher"] },
+          "enabled": { "type": "boolean", "description": "内容级开关，false = 这条完全不生成" },
+          "firstAt": { "type": "number", "minimum": 0, "maximum": 600 },
+          "interval": { "type": "number", "minimum": 0, "maximum": 120 },
+          "maxAlive": { "type": "integer", "minimum": 1, "maximum": 8 },
+          "warnTime": { "type": "number", "minimum": 0.1, "maximum": 8 },
+          "activeTime": { "type": "number", "minimum": 0.2, "maximum": 30 },
+          "radius": { "type": "number", "minimum": 20, "maximum": 600 },
+          "value": { "type": "number", "minimum": 0, "maximum": 5000 },
+          "factor": { "type": "number", "minimum": 0, "maximum": 1 },
+          "op": {
+            "enum": ["add_speed", "shield", "lifesteal", "slow_field", "teleport",
+                     "resize", "bounce_boost", "heal", "pierce", "cooldown_reset"],
+            "description": "仅 pickup：复用的修饰器 op"
+          },
+          "duration": { "type": "number", "minimum": 0, "maximum": 120 },
+          "pairDist": { "type": "number", "minimum": 50, "maximum": 3000 },
+          "minPlayerDist": { "type": "number", "minimum": 0, "maximum": 1000 },
+          "portalGuard": { "type": "number", "minimum": 0, "maximum": 10 },
+          "angle": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360,
+            "description": "仅 launcher：弹射方向（度，0 = +X，屏幕坐标顺时针）；不写则朝场地中心"
+          },
+          "speed": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 1800,
+            "description": "仅 launcher：弹飞速度（覆盖当前速度）"
+          },
+          "push": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1800,
+            "description": "仅 zone_damage：砸中时沿远离落点方向的击退速度"
+          }
+        }
+      }
+    }
+  }
+}

@@ -92,8 +92,75 @@ $SkillOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'res
 $VfxTypes = @('trail', 'burst', 'ring', 'flash', 'screen_shake', 'hit_stop')
 $VfxOns = @('cast', 'hit', 'expire')
 # 地图随机事件（ADR-023）：kind 决定用哪些字段，op 复用技能那套修饰器
-$HazardKinds = @('zone_damage', 'zone_slow', 'portal', 'pickup')
+$HazardKinds = @('zone_damage', 'zone_slow', 'portal', 'pickup', 'launcher')
 $HazardOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'resize', 'bounce_boost', 'heal', 'pierce', 'cooldown_reset')
+
+# 随机事件模板的字段检查：地图的 hazards 与 content/hazards/default.json 共用一套，
+# 免得两处规则漂移。$checkCount 只在检查地图时限制条数（默认表不受 8 条限制）。
+function CheckHazards([string]$src, $list, [bool]$checkCount) {
+    if ($null -eq $list) { return }
+    if ($checkCount -and @($list).Count -gt 8) {
+        Fail $src ("hazards 最多 8 个，当前 " + @($list).Count)
+    }
+    foreach ($h in $list) {
+        if ($null -eq $h) { continue }
+        $kind = Prop $h 'kind'
+        if ($HazardKinds -notcontains $kind) {
+            Fail $src ("hazards[].kind='{0}' 不合法" -f $kind)
+            continue
+        }
+        InRange $h 'firstAt' 0 600 $src
+        InRange $h 'interval' 0 120 $src
+        InRange $h 'maxAlive' 1 8 $src
+        InRange $h 'warnTime' 0.1 8 $src
+        InRange $h 'activeTime' 0.2 30 $src
+        InRange $h 'radius' 20 600 $src
+        InRange $h 'value' 0 5000 $src
+        InRange $h 'factor' 0.0 1.0 $src
+        InRange $h 'pairDist' 50 3000 $src
+        InRange $h 'minPlayerDist' 0 1000 $src
+        InRange $h 'portalGuard' 0 10 $src
+        InRange $h 'angle' -360 360 $src
+        InRange $h 'speed' 50 1800 $src
+        InRange $h 'push' 0 1800 $src
+
+        if ($kind -eq 'zone_damage' -and [double](Prop $h 'value') -le 0) {
+            Fail $src "zone_damage 的 value（砸中一次的伤害）必须大于 0"
+        }
+        if ($kind -eq 'zone_slow') {
+            $f = [double](Prop $h 'factor')
+            if ($f -le 0 -or $f -ge 1) {
+                Fail $src "zone_slow 的 factor 必须在 (0,1) 之间（0 会粘死，1 等于没减速）"
+            }
+        }
+        if ($kind -eq 'pickup') {
+            if ($HazardOps -notcontains (Prop $h 'op')) {
+                Fail $src ("hazards[].op='{0}' 不合法" -f (Prop $h 'op'))
+            }
+            if ([double](Prop $h 'value') -lt 0) {
+                Fail $src "pickup 的 value 不能是负数"
+            }
+            if ((Prop $h 'op') -eq 'bounce_boost' -and [double](Prop $h 'duration') -le 0) {
+                Fail $src "bounce_boost 的 duration 必须大于 0（否则糖一吃就没）"
+            }
+        }
+        if ($kind -eq 'portal') {
+            $pairDist = [double](Prop $h 'pairDist')
+            $radius = [double](Prop $h 'radius')
+            if ($pairDist -lt $radius * 2) {
+                Fail $src "portal 的 pairDist 必须 ≥ 2 倍 radius（两个门不能叠在一起）"
+            }
+        }
+        if ($kind -eq 'launcher') {
+            if ([double](Prop $h 'speed') -le 0) {
+                Fail $src "launcher 的 speed 必须大于 0（不然板子弹不动）"
+            }
+            if ([double](Prop $h 'radius') -gt 120) {
+                Fail $src "launcher 的 radius 不应超过 120（太大等于半张图都是板子）"
+            }
+        }
+    }
+}
 
 $SkillDir = Join-Path $Root 'skills'
 $CharDir = Join-Path $Root 'characters'
@@ -370,55 +437,7 @@ if (Test-Path $MapDir) {
         if ($obstacles.Count -gt 12) { Fail $src "obstacles 最多 12 个" }
 
         # 随机事件模板：位置不写，运行时用独立 Rng 抽样
-        $hazards = ArrOf $d 'hazards'
-        if ($hazards.Count -gt 8) { Fail $src ("hazards 最多 8 个，当前 " + $hazards.Count) }
-        foreach ($h in $hazards) {
-            if ($null -eq $h) { continue }
-            $kind = Prop $h 'kind'
-            if ($HazardKinds -notcontains $kind) {
-                Fail $src ("hazards[].kind='{0}' 不合法" -f $kind)
-                continue
-            }
-            InRange $h 'firstAt' 0 600 $src
-            InRange $h 'interval' 0 120 $src
-            InRange $h 'maxAlive' 1 8 $src
-            InRange $h 'warnTime' 0.1 8 $src
-            InRange $h 'activeTime' 0.2 30 $src
-            InRange $h 'radius' 20 600 $src
-            InRange $h 'value' 0 5000 $src
-            InRange $h 'factor' 0.0 1.0 $src
-            InRange $h 'pairDist' 50 3000 $src
-            InRange $h 'minPlayerDist' 0 1000 $src
-            InRange $h 'portalGuard' 0 10 $src
-
-            if ($kind -eq 'zone_damage' -and [double](Prop $h 'value') -le 0) {
-                Fail $src "zone_damage 的 value（每秒伤害）必须大于 0"
-            }
-            if ($kind -eq 'zone_slow') {
-                $f = [double](Prop $h 'factor')
-                if ($f -le 0 -or $f -ge 1) {
-                    Fail $src "zone_slow 的 factor 必须在 (0,1) 之间（0 会粘死，1 等于没减速）"
-                }
-            }
-            if ($kind -eq 'pickup') {
-                if ($HazardOps -notcontains (Prop $h 'op')) {
-                    Fail $src ("hazards[].op='{0}' 不合法" -f (Prop $h 'op'))
-                }
-                if ([double](Prop $h 'value') -lt 0) {
-                    Fail $src "pickup 的 value 不能是负数"
-                }
-                if ((Prop $h 'op') -eq 'bounce_boost' -and [double](Prop $h 'duration') -le 0) {
-                    Fail $src "bounce_boost 的 duration 必须大于 0（否则糖一吃就没）"
-                }
-            }
-            if ($kind -eq 'portal') {
-                $pairDist = [double](Prop $h 'pairDist')
-                $radius = [double](Prop $h 'radius')
-                if ($pairDist -lt $radius * 2) {
-                    Fail $src "portal 的 pairDist 必须 ≥ 2 倍 radius（两个门不能叠在一起）"
-                }
-            }
-        }
+        CheckHazards $src (ArrOf $d 'hazards') $true
 
         # 缩圈压碎障碍的爆炸伤害（不写就是关的）
         $crush = Prop $d 'crush'
@@ -434,6 +453,22 @@ if (Test-Path $MapDir) {
     }
 } else {
     Fail 'maps/' '目录不存在'
+}
+
+# 全局默认事件表：地图的 map.json 没写 hazards 时整套继承它。
+# 这个文件缺失 = 新地图彻底没有随机事件，所以按 error 处理。
+$DefaultHazards = Join-Path $Root 'hazards\default.json'
+if (-not (Test-Path $DefaultHazards)) {
+    Fail 'hazards/default' '缺少 default.json：没写 hazards 的地图将不会有任何随机事件'
+} else {
+    $defaultJson = Read-Json $DefaultHazards 'hazards/default'
+    if ($null -ne $defaultJson) {
+        if ($null -eq (Prop $defaultJson 'hazards')) {
+            Fail 'hazards/default' '缺少 hazards 数组'
+        } else {
+            CheckHazards 'hazards/default' (Prop $defaultJson 'hazards') $false
+        }
+    }
 }
 
 # 空目录：loader 要求 characters/ 与 maps/ 都非空，否则拒绝启动。

@@ -8,7 +8,7 @@
 - 伤害结算、连击倍率、胜负判定
 - 技能冷却与修饰器生效
 - 缩圈调度（`Zone`）与防僵局（`StallGuard`）
-- 地图随机事件（`Hazard`）：什么时候在哪生成威胁区域 / 泥沼 / 传送门 / 拾取物
+- 地图随机事件（`Hazard`）：什么时候在哪生成炮击区 / 泥沼 / 传送门 / 拾取物 / 弹射板
 - 缩圈压碎障碍的爆伤（地图配了 `crush` 才生效）
 
 ## 不负责
@@ -26,7 +26,7 @@
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
 | `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState` |
-| `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`reset(seed)`、`update(dt, elapsed, arena, targets[2])`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, inside[2] }`、`HazardEffect{ kind, defIndex, target, amount, to }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
+| `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`reset(seed)`、`update(dt, elapsed, arena, targets[2])`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[2] }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 
 ## 不变量
 
@@ -60,7 +60,8 @@
     时从 `rngRef().state()` 派生（所以 `--seed` 也决定位置），重排时清空实例。**不许用 `Match::rngRef()` 那条流抽样**
     ——那会改掉物理/技能的随机序列，`--headless --seed N` 的回归数字全部作废（ADR-023）。
 23. `HazardSystem` 只输出 `HazardEffect`，不直接扣血、不直接改 `Body`：伤害照旧走 `applyDamage(amount, countsForCombo=false)`，
-    传送只改 `Body.pos` 并清 `force`（不改速度），拾取走 `ModifierOp`。
+    传送只改 `Body.pos` 并清 `force`（不改速度），拾取走 `ModifierOp`，速度类效果走
+    `HazardEffect.vel` + `replaceVel`（`true` = 覆盖当前速度，`false` = 叠加增量）。
 24. 生成点必须完整落在当前 `Arena::bounds()` 内、不压障碍、离活着的球 ≥ `minPlayerDist + 半径和`；
     抽不到就跳过这一拍，**不许**为了「一定要出」而塞进场外或墙角。
 25. 所有事件先 `Warning` 再 `Active`：预警期间不掉血、不传送、不能拾取。
@@ -76,6 +77,15 @@
     `radius` 内按 `1 − 距离/radius` 线性衰减，走 `applyDamage(..., countsForCombo = false)`。
     `crush.enabled == false` 时整段跳过；障碍位置必须由 `Arena::update()` 的副本带出来
     （障碍那时已经被 erase，只有 id 是没用的）。
+30. `zone_damage`（炮击）是**一次性**：落地那一帧结算 `value` 伤害 + 沿「远离落点」方向的
+    `push` 击退，用 `HazardInstance.fired` 保证只算一次（8x 倍速下一帧会跨好几步，不能靠
+    「Active 首帧」判断）；`activeTime` 剩余时间只用于画面。
+31. `launcher`（弹射板）**覆盖**速度为 `angle` 方向 × `speed`，不叠加；`angle` 未配置时在
+    `spawn()` 里算一次「指向场地中心」存进实例，`update()` 不重算（否则方向每帧抖）。
+    同一个球必须「离开板子再进来」才触发第二次（复用 `HazardInstance::inside[2]`）。
+32. `HazardSystem::configure()` 收到的 `defs` 已经是**继承后的结果**：地图没写 `hazards` 时由
+    `ContentLoader` 填入 `content/hazards/default.json`（ADR-027）。`HazardSystem` 自己不知道
+    「默认表」的存在，也不读文件。
 
 ## 禁止
 
