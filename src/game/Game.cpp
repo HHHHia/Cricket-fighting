@@ -12,6 +12,7 @@
 #include "BodyShape.hpp"
 #include "Names.hpp"
 #include "UiText.hpp"
+#include "UserSettings.hpp"
 #include "Widgets.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
@@ -175,6 +176,10 @@ Rgba hazardColor(const HazardDef& def) {
         // 玫红：和青色系的球、蓝紫的传送门都分得开
         return Rgba{255, 105, 190, 255};
     }
+    if (def.kind == HazardKind::Spike) {
+        // 冷钢白：贴在墙上，靠形状（一排三角）认出它，不靠色相
+        return Rgba{205, 222, 240, 255};
+    }
     if (def.op == ModifierOp::Heal) {
         return Rgba{120, 240, 160, 255};
     }
@@ -194,6 +199,55 @@ Rgba hazardColor(const HazardDef& def) {
 }
 
 // 假光晕：由外到内四层，alpha 递增。strength 用来在预警期压暗。
+// 地面痕迹（冰面）：铺在地上的那一层，画在障碍之上、事件和球之下。
+// 三层半透明圆 + 一圈亮边 + 六根短刻痕。老痕迹只留淡淡的底色，亮边和刻痕只给「新的」，
+// 否则一串淡淡的圈叠起来像一堆肥皂泡（实拍对比后改的）。
+void drawTrailPatch(Renderer& renderer, const TrailPatch& patch) {
+    if (patch.radius < 2.0f) {
+        return;
+    }
+    const float fadeIn = clampf(patch.age / 0.18f, 0.0f, 1.0f);
+    const float lifeRatio = patch.permanent
+                                ? 1.0f
+                                : (patch.life > 0.01f
+                                       ? clampf(patch.left / patch.life, 0.0f, 1.0f)
+                                       : 0.0f);
+    const float fade = fadeIn * (0.35f + 0.65f * lifeRatio);
+    if (fade <= 0.0f) {
+        return;
+    }
+    // 新鲜度：只有刚铺下的那 ~1.2 s 才画亮边和刻痕
+    const float fresh = clampf(1.0f - patch.age / 1.2f, 0.0f, 1.0f);
+
+    const float r = patch.radius;
+    // 大块（主动技能的 190）和小块（被动 78）用同一套透明度会糊成一片，
+    // 所以按半径反比压一下；永久痕迹再压一档，因为它不会消失、会一直叠着。
+    const float areaScale = clampf(70.0f / std::max(1.0f, r), 0.4f, 1.0f);
+    const float baseScale = patch.permanent ? areaScale * 0.55f : areaScale;
+    renderer.drawCircle(
+        patch.pos, r, Rgba{64, 140, 200, static_cast<unsigned char>(34.0f * fade * baseScale)});
+    renderer.drawCircle(patch.pos, r * 0.78f,
+                        Rgba{104, 186, 232, static_cast<unsigned char>(46.0f * fade * baseScale)});
+    renderer.drawCircle(patch.pos, r * 0.55f,
+                        Rgba{146, 214, 246, static_cast<unsigned char>(44.0f * fade * baseScale)});
+    if (fresh > 0.0f || patch.permanent) {
+        // 永久痕迹没有「新鲜」的淡出，边框一直留着，否则地上会一片看不见的冰
+        const float rim = patch.permanent ? 0.5f : fresh * fade;
+        renderer.drawCircleLines(
+            patch.pos, r, Rgba{196, 238, 255, static_cast<unsigned char>(150.0f * rim)});
+        if (fresh > 0.0f) {
+            // 六根短刻痕：一眼读出这是「地面」，不是又一个圆球；只在新鲜时出现
+            for (int k = 0; k < 6; ++k) {
+                const float angle = degToRad(60.0f * static_cast<float>(k));
+                const Vec2 dir{std::cos(angle), std::sin(angle)};
+                renderer.drawLine(patch.pos + dir * (r * 0.74f),
+                                  patch.pos + dir * (r * 0.94f), 2.0f,
+                                  Rgba{214, 244, 255, static_cast<unsigned char>(110.0f * fresh)});
+            }
+        }
+    }
+}
+
 void drawHazardHalo(Renderer& renderer, Vec2 center, float radius, Rgba color, float strength) {
     const float scale[4] = {1.52f, 1.32f, 1.15f, 1.0f};
     const float alpha[4] = {6.0f, 11.0f, 18.0f, 30.0f};
@@ -401,6 +455,47 @@ void drawLauncherBoard(Renderer& renderer, Vec2 center, float radius, float angl
     renderer.drawConvexPoly(head, 3, ink);
 }
 
+// 地刺：沿墙铺开的一排三角。inward 是刺尖朝向（生成时算好，不跟着球走）。
+// grow 管「预警期从墙里长出来」，dim 管闪烁。
+void drawSpikeRow(Renderer& renderer, const HazardInstance& hazard, const HazardDef& def,
+                  Rgba color, float grow, float dim) {
+    if (grow <= 0.0f || dim <= 0.0f) {
+        return;
+    }
+    const Vec2 inward =
+        lengthOf(hazard.inward) > 0.5f ? normalized(hazard.inward) : Vec2{0.0f, 1.0f};
+    const Vec2 tangent{-inward.y, inward.x};
+    const float span = std::max(def.length, def.radius * 1.6f);
+    int count = static_cast<int>(span / (def.radius * 0.85f));
+    count = std::max(3, std::min(12, count));
+    const float spacing = span / static_cast<float>(count);
+    const float halfBase = spacing * 0.44f;
+    const float tipOut = def.radius * grow;
+
+    // 贴墙那条底线：把一排三角连成「一条刺带」，不然像几个独立的告示牌。
+    // 底线正好压在上墙上（圆心离墙一个 radius），三角从墙上长进场内。
+    const Vec2 baseCenter = hazard.pos - inward * def.radius;
+    renderer.drawLine(baseCenter - tangent * (span * 0.5f), baseCenter + tangent * (span * 0.5f),
+                      3.0f, Rgba{color.r, color.g, color.b, static_cast<unsigned char>(95.0f * dim)});
+
+    for (int i = 0; i < count; ++i) {
+        const float offset =
+            (static_cast<float>(i) - static_cast<float>(count - 1) * 0.5f) * spacing;
+        const Vec2 base = baseCenter + tangent * offset;
+        Vec2 tri[3];
+        tri[0] = base + tangent * halfBase;
+        tri[1] = base - tangent * halfBase;
+        tri[2] = base + inward * tipOut;
+        renderer.drawConvexPoly(
+            tri, 3, Rgba{color.r, color.g, color.b, static_cast<unsigned char>(195.0f * dim)});
+        // 只给一条侧棱打高光：两条都亮会看成等边三角形，像装饰而不像刺
+        renderer.drawLine(tri[0], tri[2], 2.0f,
+                          Rgba{255, 255, 255, static_cast<unsigned char>(135.0f * dim)});
+        renderer.drawLine(tri[1], tri[2], 1.5f,
+                          Rgba{255, 255, 255, static_cast<unsigned char>(70.0f * dim)});
+    }
+}
+
 } // namespace
 
 int Game::run(const Options& options) {
@@ -541,7 +636,14 @@ int Game::run(const Options& options) {
         }
     });
 
+    // 随机事件设置：先读用户目录里的存档，读不到就用默认（每局 3 个）。
+    // 设置归 Game 持有，Menu 只拿一份副本改，改完由这里落盘。
+    HazardSettings hazardSettings = usersettings::loadHazardSettings();
+
     auto setupMatch = [&]() {
+        // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
+        // 名额（每局几个）就是在 reset 时按设置排出来的。
+        match.hazards().setSettings(hazardSettings);
         match.setup(*left, *right, *map, pack, rng);
         match.start();
         fx.clear();
@@ -563,13 +665,17 @@ int Game::run(const Options& options) {
     Menu menu;
     menu.open(pack, left->id, right->id, cjkFontAvailable);
     menu.selectMap(map->id);
+    // 随机事件设置：界面拿一份副本，改完由 Game 落盘。
+    menu.setHazardSettings(hazardSettings);
+    log::info("hazard settings: per-match=" + std::to_string(hazardSettings.maxPerMatch) +
+              (hazardSettings.maxPerMatch > 0 ? "" : " (unlimited)"));
     MapEditor editor;
     // 菜单背景球：两球纯物理对撞，只给非对局 / 非编辑器的页面当背景（ADR-020）。
     // 迟初始化：--headless / --no-menu 直接开局，压根不会生成背景球。
     BackgroundBalls background;
     // 六态：主菜单 / 选角页 / 图鉴页 / 地图页 / 地图编辑器 / 对局。headless 没有任何输入来源，
     // 停在菜单等于什么都不做，所以直接开局。
-    enum class Screen { MainMenu, Select, Roster, Maps, Editor, Match };
+    enum class Screen { MainMenu, Select, Roster, Maps, Events, Editor, Match };
     Screen screen = Screen::Match;
     if (options.startInMenu && !options.headless) {
         screen = Screen::MainMenu;
@@ -654,7 +760,7 @@ int Game::run(const Options& options) {
                 // 编辑器自己决定：确认框开着就只关确认框，否则取消本次编辑回地图页
                 editor.requestBack();
             } else if (screen == Screen::Select || screen == Screen::Roster ||
-                       screen == Screen::Maps) {
+                       screen == Screen::Maps || screen == Screen::Events) {
                 screen = Screen::MainMenu;
             }
         }
@@ -733,8 +839,20 @@ int Game::run(const Options& options) {
                 page = Menu::Page::Roster;
             } else if (screen == Screen::Maps) {
                 page = Menu::Page::Maps;
+            } else if (screen == Screen::Events) {
+                page = Menu::Page::Events;
             }
             menu.update(renderer, page);
+            // 随机事件页改过东西：立刻落盘（改一次写一次，文件很小）。
+            // 下一局开局时 setupMatch() 会把它交给 HazardSystem。
+            if (menu.wantsHazardChange()) {
+                hazardSettings = menu.hazardSettings();
+                menu.clearHazardChange();
+                if (usersettings::saveHazardSettings(hazardSettings)) {
+                    log::info("hazard settings saved: per-match=" +
+                              std::to_string(hazardSettings.maxPerMatch));
+                }
+            }
             if (menu.wantsQuit()) {
                 renderer.requestClose();
                 break;
@@ -750,6 +868,10 @@ int Game::run(const Options& options) {
             if (menu.wantsMaps()) {
                 menu.clearRequests();
                 screen = Screen::Maps;
+            }
+            if (menu.wantsEvents()) {
+                menu.clearRequests();
+                screen = Screen::Events;
             }
             if (menu.wantsNewMap()) {
                 menu.clearRequests();
@@ -909,6 +1031,11 @@ int Game::run(const Options& options) {
                 }
             }
 
+            // 冰面（地面痕迹）：画在事件和球下面，免得把球糊掉
+            for (const TrailPatch& patch : match.trails().patches()) {
+                drawTrailPatch(renderer, patch);
+            }
+
             // 地图随机事件（世界层，跟着地图缩放）：光晕 + 主形状 + 图标三层。
             // 进场 0.15 s 放大；拾取物有呼吸；预警期外圈闪烁 + 内圈收敛。
             const HazardSystem& hazards = match.hazards();
@@ -926,6 +1053,18 @@ int Game::run(const Options& options) {
                     radius *= 0.96f + 0.05f * std::sin(hazard.age * 4.5f);
                 }
                 if (radius < 2.0f) {
+                    continue;
+                }
+
+                // 地刺：整排三角贴在墙上，不走「光晕 + 圆 + 图标」那套
+                if (def.kind == HazardKind::Spike) {
+                    if (hazard.phase == HazardPhase::Warning) {
+                        const float blink =
+                            0.45f + 0.55f * (0.5f + 0.5f * std::sin(hazard.age * 25.0f));
+                        drawSpikeRow(renderer, hazard, def, color, grow, blink);
+                    } else {
+                        drawSpikeRow(renderer, hazard, def, color, 1.0f, 1.0f);
+                    }
                     continue;
                 }
 
@@ -1110,6 +1249,21 @@ int Game::run(const Options& options) {
 
                 const std::size_t slot = static_cast<std::size_t>(i);
 
+                // 冻住：身体外面一圈冰壳 + 六根冰刺。放在贴图之前，程序化皮肤也能看到
+                if (fighter.frozenLeft > 0.0f) {
+                    const float k = clampf(fighter.frozenLeft / 0.7f, 0.0f, 1.0f);
+                    renderer.drawRing(body->pos, body->radius + 7.0f, 3.0f,
+                                      Rgba{190, 240, 255,
+                                           static_cast<unsigned char>(120.0f + 135.0f * k)});
+                    for (int s = 0; s < 6; ++s) {
+                        const float angle = degToRad(60.0f * static_cast<float>(s) + 30.0f);
+                        const Vec2 dir{std::cos(angle), std::sin(angle)};
+                        renderer.drawLine(body->pos + dir * (body->radius + 4.0f),
+                                          body->pos + dir * (body->radius + 16.0f), 2.0f,
+                                          Rgba{214, 248, 255, 200});
+                    }
+                }
+
                 // 程序化皮肤（三角形等）不读贴图
                 if (drawShapeSkin(renderer, fighter.def->skin, body->pos, body->radius,
                                   bodyAngle[slot], tint)) {
@@ -1177,6 +1331,23 @@ int Game::run(const Options& options) {
             drawBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
                       Rgba{90, 160, 255, 255}, true);
 
+            // 低速脱困指示：血条右端（右侧镜像到左端）一个小白点。
+            // 亮 = 随时可用，暗 = 冷却中。位置固定，不跟血条长度走。
+            for (int i = 0; i < 2; ++i) {
+                const float dotRadius = 4.0f;
+                const Rect& bar = i == 0 ? leftBar : rightBar;
+                const float dotX = i == 0 ? bar.right() + 8.0f : bar.x - 8.0f;
+                const Vec2 dot{dotX, bar.y + bar.h * 0.5f};
+                const bool ready = match.escapeReady(i);
+                if (ready) {
+                    renderer.drawCircle(dot, dotRadius, Rgba{255, 255, 255, 235});
+                    renderer.drawCircle(dot, dotRadius + 2.0f, Rgba{255, 255, 255, 45});
+                } else {
+                    renderer.drawCircle(dot, dotRadius, Rgba{52, 58, 78, 255});
+                    renderer.drawCircleLines(dot, dotRadius, Rgba{96, 104, 128, 255});
+                }
+            }
+
             // 技能冷却条：紧贴血条下方，满格 = 下一发好了
             const float skillBarY = leftBar.bottom() + 3.0f;
             Rect leftSkill{leftBar.x, skillBarY, barWidth, skillBarHeight};
@@ -1242,30 +1413,53 @@ int Game::run(const Options& options) {
                     renderer.drawRect(Rect{0.0f, 0.0f, kHudWidth, kHudHeight}, Rgba{8, 9, 14, 190});
 
                     const MatchResult& result = match.result();
-                    std::string headline = ui(UiKey::Draw, chinese);
+                    std::string winnerName;
                     if (result.winnerId >= 0) {
-                        std::string winnerName;
                         if (result.winnerId == match.fighter(0).bodyId) {
                             winnerName = characterLabel(*left, chinese);
                         } else {
                             winnerName = characterLabel(*right, chinese);
                         }
-                        headline = winnerName + " " + ui(UiKey::Wins, chinese);
                     }
+                    const std::string headline =
+                        winnerName.empty() ? ui(UiKey::Draw, chinese) : winnerName;
 
-                    const int headlineWidth = renderer.measureText(headline, 16);
-                    renderer.drawText(headline,
-                                      Vec2{(kHudWidth - static_cast<float>(headlineWidth)) * 0.5f,
-                                           kHudHeight * 0.42f},
-                                      16, kHudText);
+                    // 胜者名字要「一眼看到」：像素字体按 8 的倍数设计，56 = 7×8；
+                    // 名字长（中文 / Singularity）就降一档，别让它顶到血条。
+                    int nameSize = 56;
+                    const float maxNameWidth = kHudWidth - 160.0f;
+                    while (nameSize > 24 && static_cast<float>(renderer.measureText(
+                                                headline, nameSize)) > maxNameWidth) {
+                        nameSize -= 8;
+                    }
+                    const float nameY = kHudHeight * 0.28f;
+                    const int nameWidth = renderer.measureText(headline, nameSize);
+                    const float nameX = (kHudWidth - static_cast<float>(nameWidth)) * 0.5f;
+                    // 先画一遍偏移的暗色投影：名字压在背景球 / 冰面上也能读清
+                    renderer.drawText(headline, Vec2{nameX + 4.0f, nameY + 5.0f}, nameSize,
+                                      Rgba{0, 0, 0, 150});
+                    renderer.drawText(headline, Vec2{nameX, nameY}, nameSize, kHudText);
+
+                    if (!winnerName.empty()) {
+                        const std::string wins = ui(UiKey::Wins, chinese);
+                        const int winsSize = chinese ? 22 : 16;
+                        const int winsWidth = renderer.measureText(wins, winsSize);
+                        renderer.drawText(
+                            wins,
+                            Vec2{(kHudWidth - static_cast<float>(winsWidth)) * 0.5f,
+                                 nameY + static_cast<float>(nameSize) + 12.0f},
+                            winsSize, kSkillFill);
+                    }
 
                     const int remaining = static_cast<int>(kReturnToSelectSeconds - finishedSeconds);
                     const std::string hint = returningText(remaining, chinese);
                     const int hintSize = chinese ? 14 : 8;
                     const int hintWidth = renderer.measureText(hint, hintSize);
+                    const float hintY = nameY + static_cast<float>(nameSize) +
+                                        (winnerName.empty() ? 34.0f : 62.0f);
                     renderer.drawText(hint,
                                       Vec2{(kHudWidth - static_cast<float>(hintWidth)) * 0.5f,
-                                           kHudHeight * 0.42f + 40.0f},
+                                           hintY},
                                       hintSize, kHudDim);
                 }
             } else {

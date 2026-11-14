@@ -178,6 +178,44 @@ struct OmnipullDef {
     bool suppressPassive = true;
 };
 
+// 地面痕迹：施放时（或移动中）在地上留一块圆形区域，有生命期，生命期随对局时间变长。
+// 站在自己铺的痕迹上加速、对手踩上去减速；对手在上面待够时间会被冻住，此时挨的撞击/技能伤害加倍。
+// 判定全是圆，和 hazards 一样不追求形状精确（ADR-031）。
+struct TrailDef {
+    bool enabled = false;
+    float radius = 60.0f;            // 单块半径
+    float life = 3.0f;               // 生命期（开局）；0 = 永久存在（不随时间消失）
+    float lifeMax = 6.0f;            // 长满时的生命期
+    float growthSeconds = 90.0f;     // 多少秒从 life 长到 lifeMax
+    float spacing = 60.0f;           // 移动时每走多少 px 铺一块；0 = 只在施放时铺
+    int maxPatches = 12;             // 这个技能在场上同时最多留几块（只算自己铺的）
+    float selfScale = 1.25f;         // 自己在痕迹上的速度倍率
+    float foeScale = 0.65f;          // 对手在痕迹上的速度倍率
+    float foeSpeedFloor = 260.0f;    // 对手速度被压到这里就不再降（「留一些速度」）
+    float chillSeconds = 1.5f;       // 对手在痕迹上累计待多久被冻住
+    float chillDecay = 0.5f;         // 离开痕迹后每秒衰减掉当前累积值的比例
+    float dps = 0.0f;                // 对手踩在痕迹上每秒掉多少血
+    float burstDamage = 0.0f;        // 冻住那一刻的碎冰伤害（先结算再上状态，不吃翻倍）
+    float frozenSeconds = 0.6f;      // 冻住时长
+    float frozenScale = 0.05f;       // 冻住期间的速度倍率
+    float frozenDamageScale = 2.0f;  // 对冻住目标的伤害倍率（撞击/技能，不含环境伤害）
+};
+
+// 超速自爆：自己的速度超过 threshold 就炸一次（回到 resetSpeed、自扣 selfDamage、
+// 对 radius 内的对手造成 damage + push）。炸完速度必然低于阈值，所以不需要额外的开关（ADR-032）。
+struct BurstDef {
+    bool enabled = false;
+    float threshold = 400.0f;      // 第一次触发的速度
+    float thresholdStep = 40.0f;   // 每爆一次阈值抬多少（越爆越难爆）
+    float thresholdMax = 800.0f;   // 阈值上限，防止后期变成「永不触发」
+    float cooldown = 1.5f;         // 内置 CD：两次爆炸的最小间隔（防一帧内连爆）
+    float resetSpeed = 200.0f;
+    float selfDamage = 0.0f;
+    float radius = 150.0f;
+    float damage = 40.0f;
+    float push = 200.0f;
+};
+
 struct SkillDef {
     int format = 1;
     std::string id;
@@ -188,6 +226,8 @@ struct SkillDef {
     ChargeDef charge;
     GravityDef gravity;
     OmnipullDef omnipull;
+    TrailDef trail;
+    BurstDef burst;
     std::vector<ModifierDef> modifiers;
     std::vector<VfxDef> vfx;
     bool stackRefresh = true;
@@ -229,6 +269,13 @@ struct PhysicsDef {
     float maxSpeed = 1800.0f;
     float damageScale = 1.0f;
     float refSpeed = 400.0f;
+
+    // 低速脱困：球的速度连续低于 escapeSpeed 满 escapeSeconds 秒，就朝当前方向爆一段
+    // escapeBoost 的速度摆脱；之后冷却 escapeCooldown 秒（ADR-032）。对所有球通用。
+    float escapeSpeed = 120.0f;
+    float escapeSeconds = 2.0f;
+    float escapeBoost = 500.0f;
+    float escapeCooldown = 5.0f;
 };
 
 struct ShrinkDef {
@@ -250,11 +297,12 @@ enum class HazardKind {
     ZoneSlow,         // 区域内减速（泥沼）
     Portal,           // 成对传送：踩到一个，从另一个出来
     Pickup,           // 拾取：碰到即生效并消失（回血 / 护盾 / 减 CD / 反弹糖）
-    Launcher          // 弹射板：站上去就被按板面朝向弹飞
+    Launcher,         // 弹射板：站上去就被按板面朝向弹飞
+    Spike             // 地刺：贴着场地边生成，碰到扣固定伤害，扎一次就消失
 };
 
 // HazardKind 的个数：HazardSystem 的按 kind 开关表用这个开数组。
-constexpr std::size_t kHazardKindCount = 5;
+constexpr std::size_t kHazardKindCount = 6;
 
 // 缩圈压碎障碍时的爆炸伤害。地图级：不写就是关的。
 struct CrushDef {
@@ -285,7 +333,35 @@ struct HazardDef {
     bool hasAngle = false;       // 仅 launcher：内容没写 angle 时为 false，生成时改朝场地中心
     float speed = 760.0f;        // 仅 launcher：弹飞速度（覆盖当前速度，物理侧再按 maxSpeed 限幅）
     float push = 0.0f;           // 仅 zone_damage：砸中时沿「远离落点」方向的击退速度
+    float length = 140.0f;       // 仅 spike：沿墙铺开多长（画出来是一排刺，判定仍用 radius）
 };
+
+// 运行时的随机事件设置：由游戏内的 EVENTS 页编辑，存到用户目录（不进内容文件）。
+// 放在 DataModel 里是因为 game（界面）和 match（生效）都要用，而两边都依赖 content。
+struct HazardSettings {
+    // 每局最多生成几次（所有 kind 共用同一个名额）；0 = 不限，回到按模板时间轴刷的老行为。
+    // 有名额时生成时机不再按各模板的 firstAt 走，改成「第一次 = 启用模板里最早的 firstAt，
+    // 之后每次在上一次的基础上加『这次抽到的模板的 interval』」。
+    int maxPerMatch = 0;
+    // 按 kind 的开关，下标 = static_cast<std::size_t>(kind)。关掉的 kind 永远不生成，
+    // 也不占名额（抽不到它）。
+    bool kindEnabled[kHazardKindCount] = {true, true, true, true, true, true};
+
+    bool operator==(const HazardSettings& other) const {
+        if (maxPerMatch != other.maxPerMatch) {
+            return false;
+        }
+        for (std::size_t i = 0; i < kHazardKindCount; ++i) {
+            if (kindEnabled[i] != other.kindEnabled[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+// 设置页能调到的上限。再大就不是「随机物」而是「背景装饰」了。
+constexpr int kHazardMaxPerMatchLimit = 20;
 
 struct MapDef {
     int format = 1;

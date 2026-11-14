@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "ice-burst",
+  "name": { "en": "Ice Burst", "zh": "冰爆" },
+  "desc": {
+    "en": "Too fast: explodes, hurting nearby foes; each burst raises the bar",
+    "zh": "速度越过阈值就炸开：溅射周围对手；每爆一次阈值提高 40，越爆越难爆"
+  },
+  "trigger": { "kind": "passive" },
+  "burst": {
+    "threshold": 400.0,
+    "thresholdStep": 40.0,
+    "thresholdMax": 800.0,
+    "cooldown": 1.5,
+    "resetSpeed": 200.0,
+    "selfDamage": 0.0,
+    "radius": 150.0,
+    "damage": 40.0,
+    "push": 200.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 45
+}

@@ -143,7 +143,50 @@ def lancer():
     finish(img, "lancer")
 
 
+# ---------------------------------------------------------------- cryo
+def cryo():
+    """冰球：六边形冰晶 + 三个内部棱面。六边形是为了和另外两个「圆」区分开。"""
+    img = blank()
+    d = ImageDraw.Draw(img)
+    c = S / 2.0
+    rr = SS
+
+    def hexagon(radius):
+        pts = []
+        for i in range(6):
+            angle = math.radians(-90 + 60 * i)
+            pts.append((c + radius * rr * math.cos(angle), c + radius * rr * math.sin(angle)))
+        return pts
+
+    outer = hexagon(56)
+    d.polygon(outer, fill=(150, 216, 244, 255))
+
+    # 六个棱面交替明暗：比「从中心拉三条线」更像晶体（后者读起来像和平标志）
+    for i in range(6):
+        shade = (176, 230, 250, 255) if i % 2 == 0 else (128, 198, 232, 255)
+        d.polygon([(c, c), outer[i], outer[(i + 1) % 6]], fill=shade)
+
+    d.line(outer + [outer[0]], fill=(30, 92, 138, 255), width=int(4.0 * rr), joint="curve")
+
+    # 内层暗一档：缩小时能看出「有厚度」
+    inner = hexagon(38)
+    d.polygon(inner, fill=(96, 172, 214, 255))
+    d.line(inner + [inner[0]], fill=(24, 74, 116, 255), width=int(2.4 * rr), joint="curve")
+
+    # 中心冰核
+    core_r = 13 * rr
+    d.ellipse([c - core_r, c - core_r, c + core_r, c + core_r], fill=(238, 252, 255, 255))
+    d.ellipse([c - core_r, c - core_r, c + core_r, c + core_r],
+              outline=(64, 146, 190, 255), width=int(2.0 * rr))
+
+    # 左上高光：和另外两张一致，都有一处明确光源
+    d.arc([c - 50 * rr, c - 50 * rr, c + 50 * rr, c + 50 * rr],
+          start=-160, end=-70, fill=(255, 255, 255, 255), width=int(3.4 * rr))
+    finish(img, "cryo")
+
+
 if __name__ == "__main__":
     singularity()
     wooden_dummy()
     lancer()
+    cryo()

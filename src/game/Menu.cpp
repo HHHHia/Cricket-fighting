@@ -26,6 +26,7 @@ struct MainLayout {
     Rect startButton;
     Rect rosterButton;
     Rect mapsButton;
+    Rect eventsButton;
     Rect quitButton;
     Rect languageButton;
     Rect dialog;
@@ -62,13 +63,21 @@ MainLayout mainLayoutFor(float width, float height) {
     const float buttonWidth = 320.0f;
     const float buttonHeight = 56.0f;
     const float buttonGap = 18.0f;
-    const float stackHeight = buttonHeight * 4.0f + buttonGap * 3.0f;
+    constexpr int kButtonCount = 5;
+    const float stackHeight =
+        buttonHeight * static_cast<float>(kButtonCount) +
+        buttonGap * static_cast<float>(kButtonCount - 1);
     const float startY = height * 0.5f - stackHeight * 0.5f;
     const float left = width * 0.5f - buttonWidth * 0.5f;
-    l.startButton = Rect{left, startY, buttonWidth, buttonHeight};
-    l.rosterButton = Rect{left, startY + buttonHeight + buttonGap, buttonWidth, buttonHeight};
-    l.mapsButton = Rect{left, startY + (buttonHeight + buttonGap) * 2.0f, buttonWidth, buttonHeight};
-    l.quitButton = Rect{left, startY + (buttonHeight + buttonGap) * 3.0f, buttonWidth, buttonHeight};
+    auto slot = [&](int index) {
+        return Rect{left, startY + (buttonHeight + buttonGap) * static_cast<float>(index),
+                    buttonWidth, buttonHeight};
+    };
+    l.startButton = slot(0);
+    l.rosterButton = slot(1);
+    l.mapsButton = slot(2);
+    l.eventsButton = slot(3);
+    l.quitButton = slot(4);
 
     // 右上角语言按钮：单个循环，点一下在中/英之间切
     const float languageWidth = 118.0f;
@@ -234,6 +243,70 @@ MapButtons mapButtonsFor(float width, float height) {
     buttons.newMap = Rect{width - margin - 220.0f, buttonY, 220.0f, buttonHeight};
     buttons.editMap = Rect{buttons.newMap.x - 12.0f - 150.0f, buttonY, 150.0f, buttonHeight};
     return buttons;
+}
+
+// 随机事件页：一列 kind 开关 + 底部「每局数量」步进器。
+struct EventsLayout {
+    Rect panel;
+    Rect row[kHazardKindCount];
+    Rect toggle[kHazardKindCount];
+    Rect countRow;
+    Rect minus;
+    Rect plus;
+    Rect hint;
+    Rect backButton;
+};
+
+EventsLayout eventsLayoutFor(float width, float height) {
+    EventsLayout l;
+    const float panelWidth = 660.0f;
+    const float panelHeight = 476.0f;
+    l.panel = Rect{width * 0.5f - panelWidth * 0.5f, 128.0f, panelWidth, panelHeight};
+
+    const float rowHeight = 46.0f;
+    const float rowGap = 6.0f;
+    float y = l.panel.y + 22.0f;
+    for (std::size_t i = 0; i < kHazardKindCount; ++i) {
+        l.row[i] = Rect{l.panel.x + 22.0f, y, l.panel.w - 44.0f, rowHeight};
+        l.toggle[i] = Rect{l.row[i].right() - 32.0f - 30.0f, y + 7.0f, 32.0f, 32.0f};
+        y += rowHeight + rowGap;
+    }
+
+    l.countRow = Rect{l.panel.x + 22.0f, y + 6.0f, l.panel.w - 44.0f, 54.0f};
+    const float step = 36.0f;
+    const float valueWidth = 144.0f;   // 够放 "UNLIMITED"
+    l.plus = Rect{l.countRow.right() - 24.0f - step, l.countRow.y + 9.0f, step, step};
+    l.minus = Rect{l.plus.x - 12.0f - valueWidth - 12.0f - step, l.countRow.y + 9.0f, step, step};
+    l.hint = Rect{l.panel.x + 22.0f, l.countRow.bottom() + 12.0f, l.panel.w - 44.0f, 22.0f};
+
+    l.backButton = Rect{40.0f, height - 24.0f - 48.0f, 170.0f, 48.0f};
+    return l;
+}
+
+UiKey hazardKindKey(HazardKind kind) {
+    switch (kind) {
+    case HazardKind::ZoneDamage:
+        return UiKey::KindZoneDamage;
+    case HazardKind::ZoneSlow:
+        return UiKey::KindZoneSlow;
+    case HazardKind::Portal:
+        return UiKey::KindPortal;
+    case HazardKind::Pickup:
+        return UiKey::KindPickup;
+    case HazardKind::Launcher:
+        return UiKey::KindLauncher;
+    case HazardKind::Spike:
+        return UiKey::KindSpike;
+    }
+    return UiKey::KindZoneDamage;
+}
+
+// 每局数量：0 显示成 UNLIMITED，别让「0」看起来像「一个都不生成」。
+std::string perMatchText(int maxPerMatch, bool cjk) {
+    if (maxPerMatch <= 0) {
+        return ui(UiKey::Unlimited, cjk);
+    }
+    return std::to_string(maxPerMatch);
 }
 
 std::string numberText(float value, int decimals) {
@@ -736,6 +809,40 @@ void Menu::update(Renderer& renderer, Page page) {
         return;
     }
 
+    if (page == Page::Events) {
+        if (!clicked) {
+            return;
+        }
+        const EventsLayout layout = eventsLayoutFor(width, height);
+        if (inside(layout.backButton, mouse)) {
+            backRequested_ = true;
+            return;
+        }
+        // 整行都能点：把开关做成行级热区，别逼着用户去点 32px 的小方块
+        for (std::size_t i = 0; i < kHazardKindCount; ++i) {
+            if (inside(layout.row[i], mouse)) {
+                hazardSettings_.kindEnabled[i] = !hazardSettings_.kindEnabled[i];
+                hazardChanged_ = true;
+                return;
+            }
+        }
+        if (inside(layout.minus, mouse)) {
+            if (hazardSettings_.maxPerMatch > 0) {
+                hazardSettings_.maxPerMatch -= 1;
+                hazardChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.plus, mouse)) {
+            if (hazardSettings_.maxPerMatch < kHazardMaxPerMatchLimit) {
+                hazardSettings_.maxPerMatch += 1;
+                hazardChanged_ = true;
+            }
+            return;
+        }
+        return;
+    }
+
     const MainLayout layout = mainLayoutFor(width, height);
     if (confirmOpen_) {
         if (renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
@@ -768,6 +875,10 @@ void Menu::update(Renderer& renderer, Page page) {
     }
     if (inside(layout.mapsButton, mouse)) {
         mapsRequested_ = true;
+        return;
+    }
+    if (inside(layout.eventsButton, mouse)) {
+        eventsRequested_ = true;
         return;
     }
     if (inside(layout.quitButton, mouse)) {
@@ -918,6 +1029,66 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
+    if (page == Page::Events) {
+        const EventsLayout layout = eventsLayoutFor(width, height);
+        widgets::textAtCenterX(renderer, ui(UiKey::EventsTitle, cjk), width * 0.5f, 54.0f,
+                               cjk ? 20 : 16, kText);
+        glass::drawCard(renderer, layout.panel, glass::tint(kPanel, 170), listPanelStyle());
+
+        for (std::size_t i = 0; i < kHazardKindCount; ++i) {
+            const bool hot = inside(layout.row[i], mouse);
+            if (hot) {
+                renderer.drawRect(layout.row[i], Rgba{255, 255, 255, 14});
+            }
+            const bool on = hazardSettings_.kindEnabled[i];
+            const std::string label = ui(hazardKindKey(static_cast<HazardKind>(i)), cjk);
+            renderer.drawText(label,
+                              Vec2{layout.row[i].x + 14.0f,
+                                   layout.row[i].center().y - (cjk ? 10.0f : 8.0f)},
+                              16, on ? kText : kDim);
+
+            glass::Style style = widgets::buttonStyle(hot, false);
+            style.radius = 9.0f;
+            glass::drawCard(renderer, layout.toggle[i],
+                            on ? glass::tint(kAccent, 205) : glass::tint(kButtonIdle, 215), style);
+            if (on) {
+                // 勾：两条短线，省得为一个对勾再引一套几何
+                const Vec2 a{layout.toggle[i].x + 8.0f, layout.toggle[i].center().y};
+                const Vec2 b{layout.toggle[i].center().x - 1.0f, layout.toggle[i].bottom() - 9.0f};
+                const Vec2 c{layout.toggle[i].right() - 7.0f, layout.toggle[i].y + 9.0f};
+                renderer.drawLine(a, b, 3.0f, Rgba{34, 24, 12, 255});
+                renderer.drawLine(b, c, 3.0f, Rgba{34, 24, 12, 255});
+            }
+        }
+
+        // 每局数量：[-] 数字 [+]；0 显示 UNLIMITED
+        glass::drawCard(renderer, layout.countRow, glass::tint(kButtonIdle, 150),
+                        listPanelStyle());
+        renderer.drawText(ui(UiKey::PerMatch, cjk),
+                          Vec2{layout.countRow.x + 16.0f,
+                               layout.countRow.center().y - (cjk ? 10.0f : 8.0f)},
+                          16, kText);
+        widgets::button(renderer, layout.minus, "-", inside(layout.minus, mouse));
+        widgets::button(renderer, layout.plus, "+", inside(layout.plus, mouse));
+        const std::string count = perMatchText(hazardSettings_.maxPerMatch, cjk);
+        // 数字用大字号，UNLIMITED 这种词小一档，否则塞不进两个按钮之间
+        const int countSize = hazardSettings_.maxPerMatch > 0 ? (cjk ? 22 : 24) : 16;
+        const int countWidth = renderer.measureText(count, countSize);
+        renderer.drawText(count,
+                          Vec2{(layout.minus.right() + layout.plus.x) * 0.5f -
+                                   static_cast<float>(countWidth) * 0.5f,
+                               layout.countRow.center().y -
+                                   static_cast<float>(countSize) * 0.5f},
+                          countSize, kText);
+
+        renderer.drawText(ui(UiKey::EventsHint, cjk), Vec2{layout.hint.x + 2.0f, layout.hint.y},
+                          16, kDim);
+
+        widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
+                        inside(layout.backButton, mouse));
+        return;
+    }
+
     const MainLayout layout = mainLayoutFor(width, height);
     // 标题 4×8px、副标题 2×8px：像素字体按 8 的倍数设计，非整数倍（如 12）会被重采样发糊
     widgets::textAtCenterX(renderer, ui(UiKey::Title, cjk), width * 0.5f, 34.0f, cjk ? 34 : 32,
@@ -931,6 +1102,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
                     inside(layout.rosterButton, mouse));
     widgets::button(renderer, layout.mapsButton, ui(UiKey::ViewMaps, cjk),
                     inside(layout.mapsButton, mouse));
+    widgets::button(renderer, layout.eventsButton, ui(UiKey::ViewEvents, cjk),
+                    inside(layout.eventsButton, mouse));
     widgets::button(renderer, layout.quitButton, ui(UiKey::QuitGame, cjk),
                     inside(layout.quitButton, mouse), true, kDim);
 
@@ -947,6 +1120,7 @@ Rgba Menu::background() const { return kBackground; }
 bool Menu::wantsStart() const { return startRequested_; }
 bool Menu::wantsRoster() const { return rosterRequested_; }
 bool Menu::wantsMaps() const { return mapsRequested_; }
+bool Menu::wantsEvents() const { return eventsRequested_; }
 bool Menu::wantsBegin() const { return beginRequested_; }
 bool Menu::wantsBack() const { return backRequested_; }
 bool Menu::wantsQuit() const { return quitRequested_; }
@@ -958,6 +1132,7 @@ void Menu::clearRequests() {
     startRequested_ = false;
     rosterRequested_ = false;
     mapsRequested_ = false;
+    eventsRequested_ = false;
     beginRequested_ = false;
     backRequested_ = false;
     quitRequested_ = false;
@@ -989,6 +1164,17 @@ const std::string& Menu::selectedMapId() const {
     }
     return pack_->maps[static_cast<std::size_t>(mapIndex_)].id;
 }
+
+void Menu::setHazardSettings(const HazardSettings& settings) {
+    hazardSettings_ = settings;
+    hazardChanged_ = false;
+}
+
+const HazardSettings& Menu::hazardSettings() const { return hazardSettings_; }
+
+bool Menu::wantsHazardChange() const { return hazardChanged_; }
+
+void Menu::clearHazardChange() { hazardChanged_ = false; }
 
 void Menu::selectMap(const std::string& id) {
     if (pack_ == nullptr) {

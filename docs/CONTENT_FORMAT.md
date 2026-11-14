@@ -271,6 +271,73 @@ content/
 | `invincible` | 吸的过程中免伤害（默认 `true`） |
 | `suppressPassive` | 吸的过程中自己的被动失效（默认 `true`） |
 
+### 2.9 trail（地面痕迹 / 冰面）
+
+```json
+"trigger": { "kind": "passive" },
+"trail": {
+  "radius": 78.0, "life": 3.0, "lifeMax": 6.5, "growthSeconds": 90.0,
+  "spacing": 75.0, "maxPatches": 6,
+  "selfScale": 1.15, "foeScale": 0.7, "foeSpeedFloor": 260.0,
+  "chillSeconds": 0.6, "chillDecay": 0.5, "dps": 2.5, "burstDamage": 10.0,
+  "frozenSeconds": 0.45, "frozenScale": 0.05, "frozenDamageScale": 2.0
+}
+```
+
+在地面上留一块圆形痕迹（有生命期）：**自己在上面加速、对手在上面减速**；对手待够 `chillSeconds`
+会被冻住，冻住期间挨的**撞击/技能**伤害 ×`frozenDamageScale`。有 `trail` 块时 `modifiers` 可以为空。
+
+- `spacing > 0`：**移动时**每走 `spacing` px 铺一块（被动留痕，如 `cryo-trail`）；
+- `spacing = 0`：**只在技能被放出来时**在脚下铺一块（如 `glacier`，主动技能）；
+- 每块痕迹的参数**整份拷贝自铺它的技能**，所以两个技能的痕迹可以同时存在、各用各的数值；
+- 生命期按对局时间从 `life` 长到 `lifeMax`；`life = 0` 表示**永久存在**（不再长大也不消失，如 `glacier`）；
+- **上限按来源技能算**（`maxPatches`）：被动 6 块和主动 3 块互不挤占，同一个来源超了才拆最老的。
+
+| 字段 | 说明 |
+|---|---|
+| `radius` | 单块半径（判定是圆，不追求跟贴图一致） |
+| `life` → `lifeMax` | 生命期，随对局时间线性成长 |
+| `growthSeconds` | 多少秒长满 |
+| `spacing` | 移动铺痕的间距；`0` = 只在施放时铺 |
+| `maxPatches` | **这个技能的**痕迹同时最多几块（不同技能分开算） |
+| `selfScale` | 自己在痕迹上的速度倍率（必须 ≥ 1） |
+| `foeScale` | 对手在痕迹上的速度倍率（`(0, 1]`） |
+| `foeSpeedFloor` | 对手速度被降到这个值就不再降（留一点机动性，默认 260；0 = 用引擎地板 80） |
+| `chillSeconds` | 对手累积多久被冻住（0 = 不冻） |
+| `chillDecay` | 离开痕迹后每秒衰减掉**当前累积值**的比例 |
+| `dps` | 对手踩在上面每秒掉血（按步结算，不计连击） |
+| `burstDamage` | **冻住那一帧**的碎冰伤害（先结算再上状态，不吃翻倍） |
+| `frozenSeconds` / `frozenScale` | 冻住时长 / 冻住期间的速度倍率 |
+| `frozenDamageScale` | 冻住时挨撞击和技能伤害的倍率；**环境伤害（缩圈/事件/压碎）不翻** |
+
+### 2.10 burst（超速自爆 / 冰爆）
+
+```json
+"trigger": { "kind": "passive" },
+"burst": {
+  "threshold": 400.0, "thresholdStep": 40.0, "thresholdMax": 800.0, "cooldown": 1.5,
+  "resetSpeed": 200.0, "selfDamage": 0.0,
+  "radius": 150.0, "damage": 40.0, "push": 200.0
+}
+```
+
+自己的速度**超过阈值**就炸一次：速度回到 `resetSpeed`（必须小于阈值，否则会连环爆）、
+对 `radius` 内的对手造成 `damage` + `push` 推开；`selfDamage > 0` 时还会自扣一点血
+（算环境伤害，不吃冰冻翻倍）。
+
+- **越爆越难爆**：每爆一次阈值 +`thresholdStep`，到 `thresholdMax` 封顶（防止后期变成永不触发）；
+- **内置 CD**：两次爆炸至少隔 `cooldown` 秒，避免一帧内被加速顶过阈值又炸；
+- 这是**被动**（速度决定触发，AI 不主动放），不占「每个角色最多 1 个主动技能」的名额。
+
+| 字段 | 说明 |
+|---|---|
+| `threshold` | 第一次触发的速度（px/s） |
+| `thresholdStep` / `thresholdMax` | 每爆一次阈值抬多少 / 抬到多少封顶（`0` = 不成长） |
+| `cooldown` | 内置 CD：两次爆炸的最小间隔 |
+| `resetSpeed` | 炸完之后自己的速度 |
+| `selfDamage` | 自扣血量（0 = 不扣，默认 0） |
+| `radius` / `damage` / `push` | 溅射范围、伤害、推开速度 |
+
 ---
 
 ## 3. maps/<id>/map.json
@@ -295,7 +362,11 @@ content/
     { "shape": "rect", "pos": [640, 140], "size": [260, 24], "restitution": 0.9 },
     { "shape": "circle", "pos": [640, 580], "radius": 40, "restitution": 1.0 }
   ],
-  "physics": { "wallRestitution": 0.98, "bounceJitterDeg": 1.5, "maxSpeed": 1800, "damageScale": 0.0, "refSpeed": 400 },
+  "physics": {
+    "wallRestitution": 0.98, "bounceJitterDeg": 1.5, "maxSpeed": 1800,
+    "damageScale": 0.0, "refSpeed": 400,
+    "escape": { "speed": 120.0, "seconds": 2.0, "boost": 500.0, "cooldown": 5.0 }
+  },
   "shrink": { "firstAt": 25.0, "interval": 10.0, "step": 0.10, "minInset": 1.0, "warnTime": 1.0, "animTime": 1.5, "damagePerSec": 4.0, "lullTrigger": 60.0 },
   "seed": 20261124
 }
@@ -312,6 +383,10 @@ content/
 | `physics.wallRestitution` | float | ✘ | 0–1，默认 0.98 | 墙的弹性 |
 | `physics.bounceJitterDeg` | float | ✘ | 0–5，默认 1.5 | 防僵局 L1 |
 | `physics.damageScale` | float | ✘ | 0–10，默认 1.0 | 碰撞伤害倍率；**0 = 关掉碰撞伤害**（只靠技能） |
+| `physics.escape.speed` | float | ✘ | 0–1200，默认 120 | 低速脱困：速度低于它开始计时（对所有球通用） |
+| `physics.escape.seconds` | float | ✘ | 0–30，默认 2 | 连续低速满多少秒才弹（0 = 关掉这个机制） |
+| `physics.escape.boost` | float | ✘ | 0–5000，默认 500 | 弹出后的速度（沿当前方向；几乎停住时朝远离对手） |
+| `physics.escape.cooldown` | float | ✘ | 0–60，默认 5 | 用完之后多久恢复（HUD 白点灭 = 冷却中） |
 | `shrink.firstAt` | float | ✘ | 5–300，默认 25 | 第一次缩圈的绝对时间 |
 | `shrink.interval` | float | ✘ | 3–120，默认 12 | 之后每隔多久一档 |
 | `shrink.step` | float | ✘ | 0.01–0.2，默认 0.08 | 每档内缩比例（相对原尺寸） |
@@ -333,13 +408,17 @@ content/
 
 ### 3.1 hazards（随机事件模板）
 
-> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。五种 `kind` 都能跑：
+> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。六种 `kind` 都能跑：
 > `zone_damage`（炮击）/ `zone_slow`（泥沼）/ `portal`（传送门）/ `pickup`（拾取）/
-> `launcher`（弹射板）。
+> `launcher`（弹射板）/ `spike`（地刺）。
 >
 > **默认表**：`content/hazards/default.json` 是全局默认事件表。地图的 `map.json` **没写**
 > `hazards` 字段时整套继承它——包括编辑器新建的地图，所以「新地图也有随机事件」不需要
 > 每张图抄一份（ADR-027）。地图写了就整体覆盖，写 `"hazards": []` 就是主动关掉。
+>
+> **整局数量**不写在内容里：那是运行时设置（`HazardSettings`，游戏主菜单 EVENTS 页可调，
+> 存在 `%LOCALAPPDATA%\OrbDuel\events.json`）。`maxPerMatch = 0` 时按各条模板自己的
+> `firstAt` / `interval` 刷，和加设置之前完全一样（见 §3.1 末尾）。
 
 位置**不写进数据**——运行时才抽。抽样用一条**独立的 `Rng`**，种子从本局随机源派生
 （所以 `--seed` 也决定位置），但抽样本身不吃物理/技能那条流：同 seed 每局位置一致，
@@ -358,14 +437,16 @@ content/
   { "kind": "pickup", "op": "heal", "firstAt": 8, "interval": 10,
     "radius": 36, "activeTime": 2.5, "value": 30 },
   { "kind": "pickup", "op": "bounce_boost", "firstAt": 24, "radius": 30,
-    "value": 0.12, "duration": 5 }
+    "value": 0.12, "duration": 5 },
+  { "kind": "spike", "firstAt": 12, "interval": 14, "radius": 26,
+    "length": 150, "value": 5, "activeTime": 6 }
 ]
 ```
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `enabled` | bool | `true` | **内容级开关**：`false` = 这条彻底不生成（设置页将来按它逐条开关） |
-| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` / `launcher` |
+| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` / `launcher` / `spike` |
 | `firstAt` | float | 12 | 第一次出现的对局时间（0–600） |
 | `interval` | float | 0 | 之后每隔多久再出一次（0–120）；`0` = 只出一次 |
 | `maxAlive` | int | 1 | 同时最多存在几个（1–8）；`interval` 比存活时间短时会叠加 |
@@ -382,6 +463,7 @@ content/
 | `angle` | float | 不写 | **仅 launcher**：弹射方向（度，`0` = +X，屏幕坐标顺时针，即 90 = 向下）。**不写 = 生成时朝场地中心** |
 | `speed` | float | 760 | **仅 launcher**：弹飞速度（**覆盖**当前速度；物理侧仍按 `physics.maxSpeed` 限幅） |
 | `push` | float | 0 | **仅 zone_damage**：砸中时沿「远离落点」方向的击退速度 |
+| `length` | float | 140 | **仅 spike**：沿墙铺开多长（20–600）；只是**画**的长度，判定仍用 `radius` |
 
 **硬规则**（`validate_content.ps1` 和加载器都会拦 kind / op 写错，数值范围只有校验器查）：
 
@@ -405,8 +487,20 @@ content/
 - `cooldown_reset` 把该角色**所有主动技能**的冷却清零，下一帧就会重放。
 - `portal` 只在「从门外刚走进来」那一下触发，`portalGuard` 是第二道保险——
   只有 guard 的话，停在门口不动的球会被两门无限来回弹。
-- 按 kind 的群开关在运行时：`HazardSystem::setKindEnabled(kind, bool)`（给以后的设置页用）；
-  单条开关是 `enabled`。两层都关掉才算真关。
+  `pairDist` 是**愿望值**：场地缩到放不下这么远时，出口先退到 70%、再退到 45% 去找，
+  仍然找不到才放弃整对门（否则缩圈之后传送门会再也不出现）。
+  `default.json` 里写的是 640（半张 1280 宽），比原来的 380 传得远。
+- `spike`（地刺）**生在场地边上**（四条边之一，沿墙铺 `length` 长），不按 `radius` 在场地里
+  随机放。判定圆正好和墙相切，所以贴着墙跑的球一定会蹭到；扎到一次扣 `value`（**固定值**，
+  不吃 `physics.damageScale`，也不会被冰冻翻倍 —— 走 `DamageSource::Environment`），
+  然后整排刺消失（一次性）。`radius` 别超过 80（校验器会拦），否则一面墙全是刺。
+- 按 kind 的群开关在运行时：`HazardSystem::setKindEnabled(kind, bool)`（等价于改
+  `HazardSettings::kindEnabled`）；单条开关是 `enabled`。两层都关掉才算真关。
+  主菜单的 EVENTS 页就是这两个开关的 UI。
+- **整局名额**：`HazardSettings::maxPerMatch > 0` 时，整局只生成这么多个（所有 kind 共用）；
+  第一次出现在「启用模板里最早的 `firstAt`」，之后每次从开着的 kind 里**均匀抽**一条，
+  再用这条模板的 `interval` 决定下一拍（`interval = 0` 时兜底 12 秒）。
+  抽不到合法位置不占名额（1 秒后重试）。`maxPerMatch = 0` = 不限，回到逐条时间轴。
 
 ### 3.2 crush（缩圈压碎障碍的爆伤）
 

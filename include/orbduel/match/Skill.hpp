@@ -89,6 +89,9 @@ public:
     // 吸力结束的那一步取走爆炸参数；只返回一次。
     bool consumeBlast(float& radius, float& damage);
 
+    // 刚放出去的是「铺痕技能」时取走它的定义；只返回一次（Match 拿去在地上铺一块）。
+    bool consumeTrailCast(const SkillDef*& out);
+
     // 清空所有技能的冷却（减 CD 拾取物用）。只清 cooldownLeft，正在进行的施放不动。
     void resetCooldowns();
 
@@ -104,6 +107,8 @@ private:
     std::vector<SkillState> states_;
     int bodyId_ = -1;
     float elapsed_ = 0.0f;   // 本局技能时钟，成长曲线按它算（和 Match 的 elapsed 同步）
+    // 刚放出去的铺痕技能（待 Match 取走）；只保留最近一次
+    const SkillDef* trailCastPending_ = nullptr;
 };
 
 } // namespace orbduel

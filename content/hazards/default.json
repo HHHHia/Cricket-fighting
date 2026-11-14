@@ -69,7 +69,7 @@
       "warnTime": 1.2,
       "activeTime": 10,
       "radius": 46,
-      "pairDist": 380,
+      "pairDist": 640,
       "portalGuard": 0.9,
       "minPlayerDist": 80
     },
@@ -109,6 +109,18 @@
       "value": 0.12,
       "duration": 5,
       "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "spike",
+      "firstAt": 12,
+      "interval": 14,
+      "warnTime": 0.55,
+      "activeTime": 6.0,
+      "radius": 26,
+      "length": 150,
+      "value": 5,
+      "minPlayerDist": 110
     }
   ]
 }

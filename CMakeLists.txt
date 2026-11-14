@@ -65,6 +65,7 @@ add_library(orbduel_engine STATIC
     src/match/MatchRule.cpp
     src/match/Skill.cpp
     src/match/StallGuard.cpp
+    src/match/Trail.cpp
     src/match/Zone.cpp
     src/game/Menu.cpp
     src/game/MapEditor.cpp

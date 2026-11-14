@@ -8,7 +8,8 @@
 - 伤害结算、连击倍率、胜负判定
 - 技能冷却与修饰器生效
 - 缩圈调度（`Zone`）与防僵局（`StallGuard`）
-- 地图随机事件（`Hazard`）：什么时候在哪生成炮击区 / 泥沼 / 传送门 / 拾取物 / 弹射板
+- 地图随机事件（`Hazard`）：什么时候在哪生成炮击区 / 泥沼 / 传送门 / 拾取物 / 弹射板 / 地刺，
+  以及「整局只生成几个」的名额（`HazardSettings`）
 - 缩圈压碎障碍的爆伤（地图配了 `crush` 才生效）
 
 ## 不负责
@@ -21,12 +22,13 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(left, right, map, pack, rng)`、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo)`、`fighter(i)`、`skills(i)`、`phase()`、`Fighter{ ..., pierce, gravity, coreTick, coreGuard }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(left, right, map, pack, rng)`、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`skills(i)`、`hazards()`、`trails()`、`escapeReady(i)`、`phase()`、`Fighter{ ..., pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }` |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }` |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
 | `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState` |
-| `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`reset(seed)`、`update(dt, elapsed, arena, targets[2])`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[2] }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
+| `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`setSettings(HazardSettings)`、`reset(seed)`、`update(dt, elapsed, arena, targets[2])`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`spawnsLeft()`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[2], inward }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
+| `match/Trail.hpp` | `TrailField::clear()`、`reset()`、`attachSource(owner, const SkillDef*)`、`update(dt, elapsed, bodies[2])`、`castPatch(owner, pos, elapsed, const SkillDef*)`、`covering(owner, pos, bodyRadius, selfClaim)`、`patches()`；`TrailPatch{ pos, radius, life, left, age, owner, source, permanent, spec }` |
 
 ## 不变量
 
@@ -86,6 +88,37 @@
 32. `HazardSystem::configure()` 收到的 `defs` 已经是**继承后的结果**：地图没写 `hazards` 时由
     `ContentLoader` 填入 `content/hazards/default.json`（ADR-027）。`HazardSystem` 自己不知道
     「默认表」的存在，也不读文件。
+33. `TrailField` **不改 `Body`**：它只回答「这块位置在谁的痕迹里」。速度修正、冰冻累积、磨血都由
+    `Match::update()` 读 `covering()` 的结果自己施加（和 hazards 的泥沼同一个分工）。
+34. 痕迹的判定一律是圆（`圆心距离 ≤ 痕迹半径 + 身体半径`），多块重叠时加速取 `selfScale` 最大的一块、
+    减速取 `foeScale` 最小的一块；每块痕迹的参数整份拷贝自铺它的技能，所以两个技能的痕迹可以共存。
+35. 生命期按 `elapsed / growthSeconds` 从 `life` 长到 `lifeMax`；`life = 0` 表示**永久**（`TrailPatch.permanent`，
+    不再递减）；数量上限**按来源技能**算（`TrailPatch.source`），被动和主动的块互不挤占，同来源超了才拆最老的。
+36. 冰冻累积只在「站在**对手**的痕迹上」时增长，离开后按 `chillDecay` 每秒衰减当前值的比例；
+    到达 `chillSeconds` 时先把 `burstDamage` 结算完**再**上冰冻状态（否则同一帧会被翻倍两次）。
+37. 减速有**下限** `foeSpeedFloor`（默认 260，`max(这个值, 引擎地板 80)`）：只压掉一部分速度，
+    不允许把对手拖到停住（否则被控住的一方再也跑不掉，观战很难看）。
+38. `frozenDamageScale` 只作用于 `DamageSource::Impact` 与 `DamageSource::Skill`；`Environment`
+    （缩圈 / 随机事件 / 压碎）**不翻倍** —— 否则冰面 + 炮击会变成一套无解的连招。
+39. `DamageSource` 的默认值是 `Skill`：新增扣血点时若拿不准，默认按「技能伤害」处理更安全，
+    环境伤害必须显式标注。
+40. 冰爆（`SkillDef::burst`）在 `Match::update()` 末尾判定：`自身速度 > burstNext` 且内置 CD 已走完
+    就炸一次 —— 速度回到 `resetSpeed`、自扣 `selfDamage`（走 `Environment`，不吃翻倍）、对半径内的
+    对手造成 `damage` 并沿远离自己的方向推开 `push`。炸完 `burstNext += thresholdStep`（封顶
+    `thresholdMax`）、`burstCd = cooldown`。所以它是**被动**，不占用「最多 1 个主动技能」的名额。
+41. 低速脱困（`map.physics.escape`）对所有球通用：速度连续低于 `escapeSpeed` 满 `escapeSeconds` 就
+    把速度设成 `escapeBoost`（沿当前方向；几乎停住时朝远离对手的方向），然后冷却 `escapeCooldown`。
+42. `HazardSystem::setSettings()` **必须在 `setup()` 之前**调用：`setup()` → `configure()` → `reset()`
+    时按设置排名额（`resetBudget()`）。设置不是内容数据，`configure()` 不覆盖它。
+    `maxPerMatch = 0` = 不限，按各模板 `firstAt` / `interval` 刷（老行为）；`> 0` 时整局只有这么多名额：
+    第一次在「启用模板里最早的 `firstAt`」，之后从开着的 kind 里均匀抽一条、用它的 `interval` 定下一拍，
+    抽不到合法位置**不占名额**（1 秒后重试）。抽签只吃 `HazardSystem` 自己的 `Rng`。
+43. `spike`（地刺）是唯一**不落在场地内部**的事件：位置沿四条边之一、贴墙（圆心距墙正好一个 `radius`，
+    这样判定圆和墙相切），`HazardInstance.inward` 记刺尖朝向（生成时算一次，`update()` 不重算）。
+    扎到一次发一个 `HazardEffect` 并把整排刺回收（一次性）；伤害走
+    `applyDamage(..., countsForCombo = false, DamageSource::Environment)`，所以是**固定值**，
+    不吃 `physics.damageScale`、不被冰冻翻倍。
+    `escapeReady(i)` 是 HUD 用的只读查询，不改变状态。
 
 ## 禁止
 

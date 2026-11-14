@@ -75,6 +75,7 @@ void Match::setup(const CharacterDef& left,
     skills_[1].reset();
     stall_.reset();
     zone_.configure(map.shrink);
+    trails_.clear();
 
     map_ = &map;
 
@@ -163,6 +164,23 @@ void Match::setup(const CharacterDef& left,
         }
         skills_[i].attach(bodyId, skillDefs);
 
+        // 铺痕技能（冰面这类）：主被动都先挂上，主动的块由 cast 时补
+        for (const SkillDef* skill : skillDefs) {
+            if (skill == nullptr) {
+                continue;
+            }
+            if (skill->trail.enabled) {
+                trails_.attachSource(i, skill);
+            }
+            // 超速自爆（冰爆）：开局读一次参数
+            if (skill->burst.enabled) {
+                fighter.burst = skill->burst;
+                fighter.burstEnabled = true;
+                fighter.burstNext = skill->burst.threshold;
+                fighter.burstCd = 0.0f;
+            }
+        }
+
         // 被动技能在开局读一次：贯穿、引力井都靠这几个数，之后每步只看状态
         for (const SkillDef* skill : skillDefs) {
             if (skill == nullptr || skill->trigger.kind != TriggerKind::Passive) {
@@ -214,6 +232,7 @@ void Match::reset() {
     skills_[0].reset();
     skills_[1].reset();
     stall_.reset();
+    trails_.reset();
     if (map_ != nullptr) {
         const std::uint64_t matchSeed = rngRef().state();
         hazards_.reset(static_cast<std::uint32_t>(matchSeed ^ (matchSeed >> 32)));
@@ -431,7 +450,8 @@ void Match::update(float dt) {
         if (effect.kind == HazardKind::ZoneDamage) {
             // 炮击区：一次性伤害 + 击退。速度增量不在这里限幅，
             // 下一步物理会统一按 physics.maxSpeed 收住。
-            applyDamage(fighters_[effect.target].bodyId, effect.amount, false);
+            applyDamage(fighters_[effect.target].bodyId, effect.amount, false,
+                        DamageSource::Environment);
             if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
                 body->vel = body->vel + effect.vel;
             }
@@ -448,6 +468,11 @@ void Match::update(float dt) {
                     body->vel = body->vel * keep;
                 }
             }
+        } else if (effect.kind == HazardKind::Spike) {
+            // 地刺：固定伤害。不吃 physics.damageScale，也不会被冰冻翻倍（环境伤害），
+            // 所以内容里写多少就是多少。护盾照样能挡（applyDamage 内部处理）。
+            applyDamage(fighters_[effect.target].bodyId, effect.amount, false,
+                        DamageSource::Environment);
         } else if (effect.kind == HazardKind::Portal) {
             if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
                 body->pos = effect.to;
@@ -455,6 +480,187 @@ void Match::update(float dt) {
             }
         } else {
             applyPickup(effect);
+        }
+    }
+
+    // ---- 地面痕迹（冰面）：铺块、踩上去的加速/减速、冰冻累积（ADR-031）----
+    // 主动铺痕技能刚放出来的那一步，在脚下补一块大痕迹；被动的小痕迹由 TrailField 按距离铺。
+    for (int i = 0; i < 2; ++i) {
+        const SkillDef* castDef = nullptr;
+        if (skills_[i].consumeTrailCast(castDef) && castDef != nullptr) {
+            trails_.castPatch(i, bodies[i]->pos, elapsed_, castDef);
+        }
+    }
+
+    const Body* trailBodies[2] = {bodies[0], bodies[1]};
+    trails_.update(dt, elapsed_, trailBodies);
+
+    for (int i = 0; i < 2; ++i) {
+        Fighter& fighter = fighters_[i];
+        Body& body = *bodies[i];
+        if (!fighter.alive) {
+            continue;
+        }
+
+        // 冻住：速度按 frozenScale 往下压，冻着的时候不算踩冰、也不继续累积
+        if (fighter.frozenLeft > 0.0f) {
+            fighter.frozenLeft = std::max(0.0f, fighter.frozenLeft - dt);
+            const float keep = 1.0f - (1.0f - clampf(fighter.frozenScale, 0.0f, 1.0f)) * dt;
+            if (lengthOf(body.vel) > kSlowFloor * 0.25f) {
+                body.vel = body.vel * keep;
+            }
+            continue;
+        }
+
+        const TrailPatch* foeIce = trails_.covering(i, body.pos, body.radius, false);
+        const TrailPatch* ownIce = trails_.covering(i, body.pos, body.radius, true);
+
+        if (foeIce != nullptr) {
+            // 对手的痕迹：减速。**减速有下限**（foeSpeedFloor）—— 只压一部分速度，
+            // 不能把球拖到停住（否则被冻住的球再也跑不掉，观战很难看，ADR-032）。
+            const float floorSpeed = std::max(kSlowFloor, foeIce->spec.foeSpeedFloor);
+            const float speedNow = lengthOf(body.vel);
+            if (speedNow > floorSpeed) {
+                const float keep = 1.0f - (1.0f - clampf(foeIce->spec.foeScale, 0.0f, 1.0f)) * dt;
+                body.vel = body.vel * keep;
+                if (lengthOf(body.vel) < floorSpeed) {
+                    body.vel = normalized(body.vel) * floorSpeed;
+                }
+            }
+            fighter.chill += dt;
+            fighter.chillDecay = foeIce->spec.chillDecay;
+            // 冰面磨血：按步结算，不计连击（但算技能伤害，冻住时照样翻倍）
+            if (foeIce->spec.dps > 0.0f) {
+                applyDamage(fighters_[i].bodyId, foeIce->spec.dps * dt, false,
+                            DamageSource::Skill);
+            }
+            if (foeIce->spec.chillSeconds > 0.0f && fighter.chill >= foeIce->spec.chillSeconds) {
+                // 碎冰伤害**先**结算，再上冰冻状态：否则同一帧里这一下会被翻倍两次
+                if (foeIce->spec.burstDamage > 0.0f) {
+                    applyDamage(fighters_[i].bodyId, foeIce->spec.burstDamage, false,
+                                DamageSource::Skill);
+                }
+                fighter.chill = 0.0f;
+                fighter.frozenLeft = foeIce->spec.frozenSeconds;
+                fighter.frozenScale = foeIce->spec.frozenScale;
+                fighter.frozenDamageScale = foeIce->spec.frozenDamageScale;
+                body.vel = body.vel * clampf(foeIce->spec.frozenScale, 0.0f, 1.0f);
+                log::info("freeze: fighter " + std::to_string(i) + " at " +
+                          std::to_string(static_cast<int>(elapsed_)) + "s");
+            }
+        } else if (fighter.chill > 0.0f) {
+            // 离开痕迹后衰减（每秒掉 chillDecay 比例），不会一下子归零
+            fighter.chill -=
+                fighter.chill * clampf(fighter.chillDecay, 0.0f, 1.0f) * dt;
+            if (fighter.chill < 0.01f) {
+                fighter.chill = 0.0f;
+            }
+        }
+
+        // 自己的痕迹：加速（按步积分，上限由物理层 maxSpeed 兜住）
+        if (ownIce != nullptr) {
+            const float boost = clampf(ownIce->spec.selfScale, 1.0f, 4.0f);
+            if (boost > 1.0f) {
+                body.vel = body.vel * (1.0f + (boost - 1.0f) * dt);
+            }
+        }
+    }
+
+    // ---- 超速自爆（冰爆）：速度越过阈值就炸一次，回到 resetSpeed 并自扣血（ADR-032）----
+    for (int i = 0; i < 2; ++i) {
+        Fighter& fighter = fighters_[i];
+        Body& body = *bodies[i];
+        if (!fighter.alive || !fighter.burstEnabled) {
+            continue;
+        }
+        if (fighter.burstCd > 0.0f) {
+            fighter.burstCd = std::max(0.0f, fighter.burstCd - dt);
+        }
+        const float speed = lengthOf(body.vel);
+        if (speed <= fighter.burstNext || fighter.burstCd > 0.0f) {
+            continue;
+        }
+
+        Vec2 dir = normalized(body.vel);
+        if (lengthSq(dir) < 0.5f) {
+            dir = Vec2{1.0f, 0.0f};
+        }
+        body.vel = dir * std::max(0.0f, fighter.burst.resetSpeed);
+
+        // 对周围对手造成一次伤害并推开（这一下算技能伤害）
+        Body& foe = *bodies[1 - i];
+        const float dist = lengthOf(foe.pos - body.pos);
+        if (fighters_[1 - i].alive && dist <= fighter.burst.radius + foe.radius) {
+            applyDamage(fighters_[1 - i].bodyId, fighter.burst.damage, true,
+                        DamageSource::Skill);
+            const Vec2 away = normalized(foe.pos - body.pos);
+            foe.vel = foe.vel + (lengthSq(away) > 0.5f ? away : dir) * fighter.burst.push;
+        }
+        // 自伤：不算连击，也不受自己的冰冻倍率影响
+        if (fighter.burst.selfDamage > 0.0f) {
+            applyDamage(fighters_[i].bodyId, fighter.burst.selfDamage, false,
+                        DamageSource::Environment);
+        }
+
+        Event event;
+        event.type = EventType::SkillExpire;
+        event.a = fighter.bodyId;
+        event.pos = body.pos;
+        event.value = fighter.burst.radius;
+        events_.publish(event);
+        log::info("ice burst: fighter " + std::to_string(i) + " at " +
+                  std::to_string(static_cast<int>(elapsed_)) + "s speed=" +
+                  std::to_string(static_cast<int>(speed)) + " next=" +
+                  std::to_string(static_cast<int>(fighter.burstNext)));
+
+        // 越爆越难爆：阈值抬一档（封顶），并进内置 CD
+        fighter.burstNext = std::min(fighter.burst.thresholdMax,
+                                     fighter.burstNext + std::max(0.0f, fighter.burst.thresholdStep));
+        fighter.burstCd = std::max(0.0f, fighter.burst.cooldown);
+    }
+
+    // ---- 低速脱困：所有球通用，速度连续低于阈值满 N 秒就爆一段速度（ADR-032）----
+    {
+        const float escSpeed = map_ != nullptr ? map_->physics.escapeSpeed : 120.0f;
+        const float escSeconds = map_ != nullptr ? map_->physics.escapeSeconds : 2.0f;
+        const float escBoost = map_ != nullptr ? map_->physics.escapeBoost : 500.0f;
+        const float escCd = map_ != nullptr ? map_->physics.escapeCooldown : 5.0f;
+        const bool escOn = escSeconds > 0.0f && escBoost > 0.0f;
+
+        for (int i = 0; i < 2; ++i) {
+            Fighter& fighter = fighters_[i];
+            Body& body = *bodies[i];
+            if (!fighter.alive) {
+                continue;
+            }
+            if (fighter.escapeCd > 0.0f) {
+                fighter.escapeCd = std::max(0.0f, fighter.escapeCd - dt);
+            }
+            if (!escOn) {
+                continue;
+            }
+            if (lengthOf(body.vel) < escSpeed) {
+                fighter.escapeAccum += dt;
+            } else {
+                fighter.escapeAccum = 0.0f;
+            }
+            if (fighter.escapeAccum < escSeconds || fighter.escapeCd > 0.0f) {
+                continue;
+            }
+
+            // 方向：沿当前速度；几乎停住时朝「远离对手」的方向弹开
+            Vec2 dir = normalized(body.vel);
+            if (lengthSq(dir) < 0.5f) {
+                dir = normalized(body.pos - (*bodies[1 - i]).pos);
+            }
+            if (lengthSq(dir) < 0.5f) {
+                dir = Vec2{1.0f, 0.0f};
+            }
+            body.vel = dir * escBoost;
+            fighter.escapeAccum = 0.0f;
+            fighter.escapeCd = std::max(0.0f, escCd);
+            log::info("escape burst: fighter " + std::to_string(i) + " at " +
+                      std::to_string(static_cast<int>(elapsed_)) + "s");
         }
     }
 
@@ -575,7 +781,7 @@ void Match::onEvent(const Event& event) {
     }
 }
 
-void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo) {
+void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, DamageSource source) {
     if (phase_ != MatchPhase::Fighting || amount <= 0.0f) {
         return;
     }
@@ -588,6 +794,11 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo) {
         // 万向天引期间自己无敌：连缩圈伤害也不吃
         if (skills_[i].invulnerable()) {
             return;
+        }
+
+        // 冻住的目标：撞击和技能伤害翻倍；环境伤害（缩圈/事件/压碎）不翻，否则冰面 + 炮击无解
+        if (source != DamageSource::Environment && fighter.frozenLeft > 0.0f) {
+            amount *= std::max(0.0f, fighter.frozenDamageScale);
         }
 
         float remaining = amount;
@@ -730,6 +941,19 @@ const SkillSystem& Match::skills(int index) const {
 const HazardSystem& Match::hazards() const { return hazards_; }
 HazardSystem& Match::hazards() { return hazards_; }
 
+const TrailField& Match::trails() const { return trails_; }
+
+bool Match::escapeReady(int index) const {
+    if (index < 0 || index > 1) {
+        return false;
+    }
+    if (map_ != nullptr &&
+        (map_->physics.escapeSeconds <= 0.0f || map_->physics.escapeBoost <= 0.0f)) {
+        return false;
+    }
+    return fighters_[index].escapeCd <= 0.0f;
+}
+
 SkillSystem& Match::skills(int index) {
     static SkillSystem kEmpty{};
     if (index < 0 || index > 1) {
@@ -765,7 +989,7 @@ void Match::applyCrushBlast(const Event& event) {
             continue;
         }
         const float falloff = 1.0f - dist / radius;
-        applyDamage(fighters_[i].bodyId, damage * falloff, false);
+        applyDamage(fighters_[i].bodyId, damage * falloff, false, DamageSource::Environment);
     }
 }
 

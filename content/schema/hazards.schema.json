@@ -14,7 +14,7 @@
         "type": "object",
         "required": ["kind"],
         "properties": {
-          "kind": { "enum": ["zone_damage", "zone_slow", "portal", "pickup", "launcher"] },
+          "kind": { "enum": ["zone_damage", "zone_slow", "portal", "pickup", "launcher", "spike"] },
           "enabled": { "type": "boolean", "description": "内容级开关，false = 这条完全不生成" },
           "firstAt": { "type": "number", "minimum": 0, "maximum": 600 },
           "interval": { "type": "number", "minimum": 0, "maximum": 120 },
@@ -50,6 +50,12 @@
             "minimum": 0,
             "maximum": 1800,
             "description": "仅 zone_damage：砸中时沿远离落点方向的击退速度"
+          },
+          "length": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 600,
+            "description": "仅 spike：沿墙铺开多长（只是画的长度，判定仍用 radius）"
           }
         }
       }

@@ -110,6 +110,43 @@
         "suppressPassive": { "type": "boolean" }
       }
     },
+    "trail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 },
+        "life": { "type": "number", "minimum": 0, "maximum": 60 },
+        "lifeMax": { "type": "number", "minimum": 0, "maximum": 60 },
+        "growthSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "spacing": { "type": "number", "minimum": 0, "maximum": 600 },
+        "maxPatches": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "selfScale": { "type": "number", "minimum": 0.5, "maximum": 4 },
+        "foeScale": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "foeSpeedFloor": { "type": "number", "minimum": 0, "maximum": 1200 },
+        "chillSeconds": { "type": "number", "minimum": 0, "maximum": 30 },
+        "chillDecay": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dps": { "type": "number", "minimum": 0, "maximum": 100 },
+        "burstDamage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "frozenSeconds": { "type": "number", "minimum": 0, "maximum": 10 },
+        "frozenScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "frozenDamageScale": { "type": "number", "minimum": 1, "maximum": 10 }
+      }
+    },
+    "burst": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threshold": { "type": "number", "exclusiveMinimum": 0, "maximum": 1800 },
+        "thresholdStep": { "type": "number", "minimum": 0, "maximum": 1800 },
+        "thresholdMax": { "type": "number", "minimum": 0, "maximum": 1800 },
+        "cooldown": { "type": "number", "minimum": 0, "maximum": 60 },
+        "resetSpeed": { "type": "number", "minimum": 0, "maximum": 1800 },
+        "selfDamage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "push": { "type": "number", "minimum": 0, "maximum": 600 }
+      }
+    },
     "vfx": {
       "type": "array",
       "items": {

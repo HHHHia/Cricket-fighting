@@ -152,6 +152,7 @@ HazardKind parseHazardKind(const std::string& text, std::vector<LoadIssue>& issu
     if (text == "portal") { return HazardKind::Portal; }
     if (text == "pickup") { return HazardKind::Pickup; }
     if (text == "launcher") { return HazardKind::Launcher; }
+    if (text == "spike") { return HazardKind::Spike; }
     addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("hazards[].kind", text));
     return HazardKind::ZoneDamage;
 }
@@ -313,6 +314,41 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.omnipull.suppressPassive = readBool(pull, "suppressPassive", true);
         }
 
+        if (root.contains("trail") && root["trail"].is_object()) {
+            const json& trail = root["trail"];
+            def.trail.enabled = true;
+            def.trail.radius = readFloat(trail, "radius", 60.0f);
+            def.trail.life = readFloat(trail, "life", 3.0f);
+            def.trail.lifeMax = readFloat(trail, "lifeMax", def.trail.life);
+            def.trail.growthSeconds = readFloat(trail, "growthSeconds", 90.0f);
+            def.trail.spacing = readFloat(trail, "spacing", 60.0f);
+            def.trail.maxPatches = readInt(trail, "maxPatches", 12);
+            def.trail.selfScale = readFloat(trail, "selfScale", 1.25f);
+            def.trail.foeScale = readFloat(trail, "foeScale", 0.65f);
+            def.trail.foeSpeedFloor = readFloat(trail, "foeSpeedFloor", 260.0f);
+            def.trail.chillSeconds = readFloat(trail, "chillSeconds", 1.5f);
+            def.trail.chillDecay = readFloat(trail, "chillDecay", 0.5f);
+            def.trail.dps = readFloat(trail, "dps", 0.0f);
+            def.trail.burstDamage = readFloat(trail, "burstDamage", 0.0f);
+            def.trail.frozenSeconds = readFloat(trail, "frozenSeconds", 0.6f);
+            def.trail.frozenScale = readFloat(trail, "frozenScale", 0.05f);
+            def.trail.frozenDamageScale = readFloat(trail, "frozenDamageScale", 2.0f);
+        }
+
+        if (root.contains("burst") && root["burst"].is_object()) {
+            const json& burst = root["burst"];
+            def.burst.enabled = true;
+            def.burst.threshold = readFloat(burst, "threshold", 400.0f);
+            def.burst.thresholdStep = readFloat(burst, "thresholdStep", 40.0f);
+            def.burst.thresholdMax = readFloat(burst, "thresholdMax", 800.0f);
+            def.burst.cooldown = readFloat(burst, "cooldown", 1.5f);
+            def.burst.resetSpeed = readFloat(burst, "resetSpeed", 200.0f);
+            def.burst.selfDamage = readFloat(burst, "selfDamage", 5.0f);
+            def.burst.radius = readFloat(burst, "radius", 150.0f);
+            def.burst.damage = readFloat(burst, "damage", 40.0f);
+            def.burst.push = readFloat(burst, "push", 200.0f);
+        }
+
         if (root.contains("modifiers") && root["modifiers"].is_array()) {
             for (const json& item : root["modifiers"]) {
                 ModifierDef modifier;
@@ -347,8 +383,65 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         def.priority = readInt(root, "priority", 10);
 
         if (def.modifiers.empty() && !def.charge.enabled && !def.gravity.enabled &&
-            !def.omnipull.enabled) {
+            !def.omnipull.enabled && !def.trail.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
+        }
+
+        if (def.trail.enabled) {
+            if (def.trail.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "trail.radius 必须大于 0");
+            }
+            if (def.trail.life < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "trail.life 不能为负（0 = 永久存在）");
+            }
+            if (def.trail.lifeMax < def.trail.life) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "trail.lifeMax 小于 life，痕迹不会随时间变长");
+            }
+            if (def.trail.growthSeconds <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "trail.growthSeconds 必须大于 0");
+            }
+            if (def.trail.maxPatches < 1) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "trail.maxPatches 至少为 1");
+            }
+            if (def.trail.spacing < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "trail.spacing 不能为负");
+            }
+            if (def.trail.foeScale <= 0.0f || def.trail.foeScale > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "trail.foeScale 落在 (0, 1]");
+            }
+            if (def.trail.selfScale < 1.0f) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "trail.selfScale 小于 1，自己的痕迹反而拖慢自己");
+            }
+            if (def.trail.frozenDamageScale < 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "trail.frozenDamageScale 不能小于 1");
+            }
+            if (def.trail.foeSpeedFloor < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "trail.foeSpeedFloor 不能为负");
+            }
+        }
+
+        if (def.burst.enabled) {
+            if (def.burst.threshold <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "burst.threshold 必须大于 0");
+            }
+            if (def.burst.resetSpeed >= def.burst.threshold) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "burst.resetSpeed 必须小于 threshold，否则会连环爆");
+            }
+            if (def.burst.thresholdMax < def.burst.threshold) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "burst.thresholdMax 小于 threshold，第一次就顶到上限");
+            }
+            if (def.burst.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "burst.radius 必须大于 0");
+            }
         }
 
         if (def.gravity.enabled) {
@@ -503,6 +596,7 @@ std::vector<HazardDef> parseHazardList(const json& items, const std::string& sou
         hazard.hasAngle = item.contains("angle");
         hazard.speed = readFloat(item, "speed", 760.0f);
         hazard.push = readFloat(item, "push", 0.0f);
+        hazard.length = readFloat(item, "length", 140.0f);
         result.push_back(hazard);
     }
     return result;
@@ -593,6 +687,13 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
             def.physics.maxSpeed = readFloat(physics, "maxSpeed", 1800.0f);
             def.physics.damageScale = readFloat(physics, "damageScale", 1.0f);
             def.physics.refSpeed = readFloat(physics, "refSpeed", 400.0f);
+        if (physics.contains("escape") && physics["escape"].is_object()) {
+            const json& escape = physics["escape"];
+            def.physics.escapeSpeed = readFloat(escape, "speed", 120.0f);
+            def.physics.escapeSeconds = readFloat(escape, "seconds", 2.0f);
+            def.physics.escapeBoost = readFloat(escape, "boost", 500.0f);
+            def.physics.escapeCooldown = readFloat(escape, "cooldown", 5.0f);
+        }
         }
 
         if (root.contains("shrink") && root["shrink"].is_object()) {

@@ -24,10 +24,11 @@ namespace orbduel {
 class Menu {
 public:
     enum class Page {
-        Main,    // 主菜单：标题 + START GAME + CHARACTERS + MAPS + QUIT GAME + 右上角语言按钮
+        Main,    // 主菜单：标题 + START GAME + CHARACTERS + MAPS + EVENTS + QUIT GAME + 右上角语言按钮
         Select,  // 选角页：上方左右当前所选 + 下方左右网格 + BACK / FIGHT
         Roster,  // 图鉴页：左边网格列表 + 右边当前角色的球体 / 属性 / 技能说明
         Maps,    // 地图页：左边网格列表 + 右边缩略图 / 尺寸 / 缩圈节奏
+        Events,  // 随机事件页：按 kind 开关 + 每局生成数量
     };
 
     // 用当前对战角色打开菜单；id 找不到就退回 pack 里第 0 / 第 1 个角色。
@@ -48,6 +49,7 @@ public:
     bool wantsStart() const;   // 主菜单点了 START GAME：Game 切到选角页
     bool wantsRoster() const;  // 主菜单点了 CHARACTERS：Game 切到图鉴页
     bool wantsMaps() const;    // 主菜单点了 MAPS：Game 切到地图页
+    bool wantsEvents() const;  // 主菜单点了 EVENTS：Game 切到随机事件页
     bool wantsBegin() const;   // 选角页点了 FIGHT：Game 按当前选择开局
     bool wantsBack() const;    // 选角页 / 图鉴页 / 地图页点了 BACK（或按 ESC）：Game 切回主菜单
     bool wantsQuit() const;
@@ -66,6 +68,14 @@ public:
     // 保存完新图后让地图页直接停在那张图上（找不到就忽略）。
     void selectMap(const std::string& id);
 
+    // ---- 随机事件页 ----
+    // 设置的所有权在 Game（读盘 / 存盘都在那边），Menu 只拿一份副本改，
+    // 改完置 wantsHazardChange()，由 Game 取走并落盘。
+    void setHazardSettings(const HazardSettings& settings);
+    const HazardSettings& hazardSettings() const;
+    bool wantsHazardChange() const;
+    void clearHazardChange();
+
 private:
     const ContentPack* pack_ = nullptr;
     int leftIndex_ = 0;
@@ -82,6 +92,9 @@ private:
     bool mapsRequested_ = false;
     bool newMapRequested_ = false;
     bool editMapRequested_ = false;
+    bool eventsRequested_ = false;
+    bool hazardChanged_ = false;
+    HazardSettings hazardSettings_{};
     bool cjkFontAvailable_ = true;
 };
 

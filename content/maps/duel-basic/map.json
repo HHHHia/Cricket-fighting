@@ -21,7 +21,13 @@
     "bounceJitterDeg": 1.5,
     "maxSpeed": 1800,
     "damageScale": 0.0,
-    "refSpeed": 400
+    "refSpeed": 400,
+    "escape": {
+      "speed": 120.0,
+      "seconds": 2.0,
+      "boost": 500.0,
+      "cooldown": 5.0
+    }
   },
   "shrink": {
     "firstAt": 25.0,

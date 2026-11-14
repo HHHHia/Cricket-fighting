@@ -210,6 +210,7 @@ target  目标矩形（缩圈时被设置）
 | 限时/多局模式 | `match/MatchRule.hpp` 新增实现 | 否 |
 | 像素级伤害掩码 | `content/HitMask` + `match` 的伤害判定 | 是，`Body` 加 `HitMask*` |
 | 新技能原语 | `match/Skill.cpp` 的 `op` 分派 + `CONTENT_FORMAT.md` | 是，但只有一处 |
+| 新的场地实体（会留在场上、有生命期） | 参照 `match/Trail.hpp`：只回答问题，不改 `Body`，由 `Match` 施加效果 | 否 |
 | 换渲染后端 | `render/` 整个目录 | 是（有意为之，见 ADR-002） |
 | 游戏内编辑器 | 新增 `editor/`，复用 `content` 模型 | 否 |
 
@@ -228,7 +229,7 @@ orbduel/
 │   ├── physics/    Body Arena World Collision
 │   ├── render/     Renderer Fx DebugDraw AssetCache
 │   ├── content/    DataModel ContentLoader MapWriter
-│   ├── match/      Match MatchRule StallGuard Zone Skill
+│   ├── match/      Match MatchRule StallGuard Zone Skill Hazard Trail
 │   └── game/       Game Menu MapEditor BackgroundBalls Input
 ├── src/                        实现（各模块 .cpp，共 24 个）
 ├── content/                    数据包 + schema

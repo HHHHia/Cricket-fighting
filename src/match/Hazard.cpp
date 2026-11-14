@@ -14,6 +14,29 @@ namespace {
 // 拒绝采样次数：太少会经常放弃（等于事件不出），太多会每步白跑。
 constexpr int kPlacementTries = 48;
 
+// 名额模式下抽到「只出现一次」（interval = 0）的模板时的兜底间隔（秒）。
+// 内容里几乎每条都有 interval，这里只是不让下一拍变成 0。
+constexpr float kBudgetGap = 12.0f;
+
+// 日志里用的 kind 名（和内容里写的字符串一致，方便和 content/*.json 对着看）。
+const char* kindName(HazardKind kind) {
+    switch (kind) {
+    case HazardKind::ZoneDamage:
+        return "zone_damage";
+    case HazardKind::ZoneSlow:
+        return "zone_slow";
+    case HazardKind::Portal:
+        return "portal";
+    case HazardKind::Pickup:
+        return "pickup";
+    case HazardKind::Launcher:
+        return "launcher";
+    case HazardKind::Spike:
+        return "spike";
+    }
+    return "unknown";
+}
+
 // 生成位置是否压到障碍：用障碍自己的几何定义判断，和物理/绘制共用一套。
 bool overlapsObstacle(const Arena& arena, Vec2 point, float radius) {
     for (const Obstacle& obstacle : arena.obstacles()) {
@@ -60,6 +83,7 @@ void HazardSystem::configure(const std::vector<HazardDef>& defs) {
     nextAt_.assign(defs_.size(), 0.0f);
     instances_.clear();
     effects_.clear();
+    resetBudget();
 }
 
 void HazardSystem::reset(std::uint32_t seed) {
@@ -72,6 +96,7 @@ void HazardSystem::reset(std::uint32_t seed) {
     for (std::size_t i = 0; i < defs_.size(); ++i) {
         nextAt_[i] = defs_[i].firstAt;
     }
+    resetBudget();
 }
 
 bool HazardSystem::pickSpot(const Arena& arena, float radius, const HazardTarget targets[2],
@@ -95,36 +120,176 @@ bool HazardSystem::pickSpot(const Arena& arena, float radius, const HazardTarget
 
 bool HazardSystem::pickPortalPartner(const Arena& arena, const HazardDef& def,
                                      const HazardTarget targets[2], Vec2 entrance, Vec2& out) {
-    const float base = std::max(def.pairDist, def.radius * 2.5f);
+    // 先按内容里的 pairDist 找；场地缩到放不下这么远时依次退到 70% / 45%，
+    // 而不是直接放弃整对门 —— 否则缩圈之后传送门就再也不会出现了。
+    const float minDist = def.radius * 2.5f;
+    const float scales[3] = {1.0f, 0.7f, 0.45f};
+    for (float scale : scales) {
+        const float base = std::max(def.pairDist * scale, minDist);
+        for (int attempt = 0; attempt < kPlacementTries; ++attempt) {
+            const float angle = rng_.range(0.0f, 2.0f * kPi);
+            const float dist = base * rng_.range(0.85f, 1.15f);
+            const Vec2 point = entrance + fromAngle(angle) * dist;
+            if (!spotFree(arena, point, def.radius, targets, 0.0f)) {
+                continue;
+            }
+            out = point;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HazardSystem::pickEdgeSpot(const Arena& arena, const HazardDef& def,
+                                const HazardTarget targets[2], Vec2& out, Vec2& inward) {
+    const Rect field = arena.bounds();
+    const float radius = def.radius;
+    // 场地缩到装不下一根刺的深度：放弃。
+    if (field.w < radius * 2.5f || field.h < radius * 2.5f) {
+        return false;
+    }
     for (int attempt = 0; attempt < kPlacementTries; ++attempt) {
-        const float angle = rng_.range(0.0f, 2.0f * kPi);
-        const float dist = base * rng_.range(0.85f, 1.15f);
-        const Vec2 point = entrance + fromAngle(angle) * dist;
-        if (!spotFree(arena, point, def.radius, targets, 0.0f)) {
+        // 0=上边 1=右边 2=下边 3=左边。刺尖朝向场地中心，位置贴墙往里缩进一个半径，
+        // 这样判定圆正好和墙相切：贴着墙跑的球一定会蹭到。
+        // 注意必须整圆在场地内（arena.contains 要求含半径），缩进不到一个半径会被判「出界」。
+        const int side = rng_.rangeInt(0, 4);
+        Vec2 point{};
+        Vec2 dir{};
+        const float inset = radius;
+        if (side == 0) {
+            point = Vec2{rng_.range(field.left() + radius, field.right() - radius),
+                         field.top() + inset};
+            dir = Vec2{0.0f, 1.0f};
+        } else if (side == 1) {
+            point = Vec2{field.right() - inset,
+                         rng_.range(field.top() + radius, field.bottom() - radius)};
+            dir = Vec2{-1.0f, 0.0f};
+        } else if (side == 2) {
+            point = Vec2{rng_.range(field.left() + radius, field.right() - radius),
+                         field.bottom() - inset};
+            dir = Vec2{0.0f, -1.0f};
+        } else {
+            point = Vec2{field.left() + inset,
+                         rng_.range(field.top() + radius, field.bottom() - radius)};
+            dir = Vec2{1.0f, 0.0f};
+        }
+        if (!arena.contains(point, radius) || overlapsObstacle(arena, point, radius)) {
+            continue;
+        }
+        bool blocked = false;
+        for (int i = 0; i < 2; ++i) {
+            if (!targets[i].alive) {
+                continue;
+            }
+            if (lengthOf(point - targets[i].pos) <
+                def.minPlayerDist + radius + targets[i].radius) {
+                blocked = true;
+                break;
+            }
+        }
+        if (blocked) {
             continue;
         }
         out = point;
+        inward = dir;
         return true;
     }
     return false;
 }
 
+void HazardSystem::setSettings(const HazardSettings& settings) {
+    settings_ = settings;
+    if (settings_.maxPerMatch < 0) {
+        settings_.maxPerMatch = 0;
+    }
+    resetBudget();
+}
+
+int HazardSystem::spawnsLeft() const {
+    return settings_.maxPerMatch > 0 ? budgetLeft_ : -1;
+}
+
+void HazardSystem::resetBudget() {
+    budgetLeft_ = settings_.maxPerMatch;
+    nextBudgetAt_ = 0.0f;
+    if (settings_.maxPerMatch <= 0) {
+        return;
+    }
+    // 第一次出现沿用「启用模板里最早的那个 firstAt」，免得设置一开所有事件都 0 秒开始刷。
+    bool found = false;
+    for (const HazardDef& def : defs_) {
+        if (!def.enabled || !kindEnabled(def.kind)) {
+            continue;
+        }
+        if (!found || def.firstAt < nextBudgetAt_) {
+            nextBudgetAt_ = def.firstAt;
+            found = true;
+        }
+    }
+    if (!found) {
+        budgetLeft_ = 0;
+    }
+}
+
+int HazardSystem::pickBudgetDef() {
+    // 先按 kind 均匀抽（否则同一种拾取物写三条，抽中它的概率就是别的三倍），
+    // 再在该 kind 的模板里均匀抽一条。
+    int kinds[kHazardKindCount];
+    int kindCount = 0;
+    for (std::size_t k = 0; k < kHazardKindCount; ++k) {
+        if (!settings_.kindEnabled[k]) {
+            continue;
+        }
+        for (const HazardDef& def : defs_) {
+            if (def.enabled && static_cast<std::size_t>(def.kind) == k) {
+                kinds[kindCount++] = static_cast<int>(k);
+                break;
+            }
+        }
+    }
+    if (kindCount == 0) {
+        return -1;
+    }
+    const int kind = kinds[rng_.rangeInt(0, kindCount)];
+
+    int matches = 0;
+    for (const HazardDef& def : defs_) {
+        if (def.enabled && static_cast<int>(def.kind) == kind) {
+            ++matches;
+        }
+    }
+    if (matches == 0) {
+        return -1;
+    }
+    int pick = rng_.rangeInt(0, matches);
+    for (std::size_t i = 0; i < defs_.size(); ++i) {
+        if (!defs_[i].enabled || static_cast<int>(defs_[i].kind) != kind) {
+            continue;
+        }
+        if (pick == 0) {
+            return static_cast<int>(i);
+        }
+        --pick;
+    }
+    return -1;
+}
+
 void HazardSystem::setKindEnabled(HazardKind kind, bool enabled) {
     const std::size_t index = static_cast<std::size_t>(kind);
-    if (index < std::size(kindEnabled_)) {
-        kindEnabled_[index] = enabled;
+    if (index < kHazardKindCount) {
+        settings_.kindEnabled[index] = enabled;
     }
 }
 
 bool HazardSystem::kindEnabled(HazardKind kind) const {
     const std::size_t index = static_cast<std::size_t>(kind);
-    return index < std::size(kindEnabled_) ? kindEnabled_[index] : false;
+    return index < kHazardKindCount ? settings_.kindEnabled[index] : false;
 }
 
-void HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget targets[2]) {
+bool HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget targets[2]) {
     const HazardDef& def = defs_[static_cast<std::size_t>(defIndex)];
     if (!def.enabled || !kindEnabled(def.kind)) {
-        return;
+        return false;
     }
 
     HazardInstance instance;
@@ -132,16 +297,24 @@ void HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget ta
     instance.phase = HazardPhase::Warning;
     instance.timer = def.warnTime;
 
+    if (def.kind == HazardKind::Spike) {
+        if (!pickEdgeSpot(arena, def, targets, instance.pos, instance.inward)) {
+            return false;
+        }
+        instances_.push_back(instance);
+        return true;
+    }
+
     if (!pickSpot(arena, def.radius, targets, def.minPlayerDist, instance.pos)) {
         // 抽不到就跳过这一拍，不硬塞。缩圈缩到一定程度以后这是常态。
-        return;
+        return false;
     }
 
     if (def.kind == HazardKind::Portal) {
         Vec2 partner{};
         if (!pickPortalPartner(arena, def, targets, instance.pos, partner)) {
             // 成对的门缺一半没有意义，两个一起放弃。
-            return;
+            return false;
         }
         instance.partner = partner;
         instance.hasPartner = true;
@@ -158,6 +331,7 @@ void HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget ta
     }
 
     instances_.push_back(instance);
+    return true;
 }
 
 void HazardSystem::update(float dt, float elapsed, const Arena& arena,
@@ -172,25 +346,57 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
         return;
     }
 
-    // 1) 到点生成。抽不到位置也算「这一拍用掉了」，等下一个 interval。
-    for (std::size_t i = 0; i < defs_.size(); ++i) {
-        const HazardDef& def = defs_[i];
-        if (elapsed + 1e-4f < nextAt_[i]) {
-            continue;
-        }
-
-        int aliveCount = 0;
-        for (const HazardInstance& instance : instances_) {
-            if (instance.defIndex == static_cast<int>(i)) {
-                ++aliveCount;
+    // 1) 到点生成。
+    if (settings_.maxPerMatch > 0) {
+        // 名额模式：整局只放这么多个，抽到哪条由 Rng 决定（kind 间均匀，同 kind 的模板内均匀）。
+        // 抽不到合法位置时不占名额，1 秒后再试 —— 否则缩圈后期一个抽不到的拍子会白白吃掉名额。
+        if (budgetLeft_ > 0 && elapsed + 1e-4f >= nextBudgetAt_) {
+            const int pick = pickBudgetDef();
+            if (pick < 0) {
+                budgetLeft_ = 0;
+            } else {
+                const HazardDef& def = defs_[static_cast<std::size_t>(pick)];
+                int aliveCount = 0;
+                for (const HazardInstance& instance : instances_) {
+                    if (instance.defIndex == pick) {
+                        ++aliveCount;
+                    }
+                }
+                const bool placed =
+                    aliveCount < def.maxAlive && spawn(pick, arena, targets);
+                if (placed) {
+                    --budgetLeft_;
+                    nextBudgetAt_ = elapsed + (def.interval > 0.0f ? def.interval : kBudgetGap);
+                    log::info("hazard spawn: " + std::string(kindName(def.kind)) + " at " +
+                              std::to_string(static_cast<int>(elapsed)) + "s (" +
+                              std::to_string(budgetLeft_) + " left)");
+                } else {
+                    nextBudgetAt_ = elapsed + 1.0f;
+                }
             }
         }
-        if (aliveCount < def.maxAlive) {
-            spawn(static_cast<int>(i), arena, targets);
-        }
+    } else {
+        // 时间轴模式：每条模板各走各的 firstAt / interval。
+        // 抽不到位置也算「这一拍用掉了」，等下一个 interval。
+        for (std::size_t i = 0; i < defs_.size(); ++i) {
+            const HazardDef& def = defs_[i];
+            if (elapsed + 1e-4f < nextAt_[i]) {
+                continue;
+            }
 
-        // 按时间轴推进，不累积：8x 倍速下一帧跨过好几拍也只补一个。
-        nextAt_[i] = def.interval > 0.0f ? elapsed + def.interval : 1.0e9f;
+            int aliveCount = 0;
+            for (const HazardInstance& instance : instances_) {
+                if (instance.defIndex == static_cast<int>(i)) {
+                    ++aliveCount;
+                }
+            }
+            if (aliveCount < def.maxAlive) {
+                spawn(static_cast<int>(i), arena, targets);
+            }
+
+            // 按时间轴推进，不累积：8x 倍速下一帧跨过好几拍也只补一个。
+            nextAt_[i] = def.interval > 0.0f ? elapsed + def.interval : 1.0e9f;
+        }
     }
 
     // 2) 推进阶段 + 结算 + 回收。
@@ -317,6 +523,24 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
                 effect.vel = dir * def.speed;
                 effect.replaceVel = true;
                 effects_.push_back(effect);
+            }
+        } else if (def.kind == HazardKind::Spike) {
+            // 地刺：扎到一次就整排消失（consumed），伤害在 Match 那边按固定值扣。
+            for (int t = 0; t < 2; ++t) {
+                if (!targets[t].alive) {
+                    continue;
+                }
+                if (lengthOf(targets[t].pos - instance.pos) > def.radius + targets[t].radius) {
+                    continue;
+                }
+                HazardEffect effect;
+                effect.kind = HazardKind::Spike;
+                effect.defIndex = defIndex;
+                effect.target = t;
+                effect.amount = def.value;
+                effects_.push_back(effect);
+                consumed = true;
+                break;
             }
         } else {
             for (int t = 0; t < 2; ++t) {

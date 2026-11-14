@@ -46,6 +46,19 @@ enum class UiKey {
     StatSize,     // SIZE / 尺寸
     StatShrink,   // SHRINK / 缩圈
 
+    // ---- 随机事件页 ----
+    ViewEvents,      // EVENTS / 随机事件（主菜单第五个按钮）
+    EventsTitle,     // EVENT SETTINGS / 随机事件设置
+    PerMatch,        // PER MATCH / 每局数量
+    Unlimited,       // UNLIMITED / 不限
+    EventsHint,      // 0 = UNLIMITED; ALL OFF = NO EVENTS / 0 = 不限 · 全关 = 本局没有随机物
+    KindZoneDamage,  // ARTILLERY / 炮击
+    KindZoneSlow,    // MUD / 泥沼
+    KindPortal,      // PORTAL / 传送门
+    KindPickup,      // PICKUP / 拾取物
+    KindLauncher,    // LAUNCHER / 弹射板
+    KindSpike,       // SPIKE / 尖刺
+
     // ---- 地图编辑器 ----
     NewMap,          // NEW MAP / 新建地图
     EditMap,         // EDIT / 编辑（地图页选中自建图时出现）
@@ -122,6 +135,17 @@ constexpr UiEntry kUiEntries[] = {
     {"ARENAS", "地图一览"},
     {"SIZE", "尺寸"},
     {"SHRINK", "缩圈"},
+    {"EVENTS", "随机事件"},
+    {"EVENT SETTINGS", "随机事件设置"},
+    {"PER MATCH", "每局数量"},
+    {"UNLIMITED", "不限"},
+    {"0 = UNLIMITED, ALL OFF = NO EVENTS", "0 = 不限 · 全关 = 本局没有随机物"},
+    {"ARTILLERY", "炮击"},
+    {"MUD", "泥沼"},
+    {"PORTAL", "传送门"},
+    {"PICKUP", "拾取物"},
+    {"LAUNCHER", "弹射板"},
+    {"SPIKE", "尖刺"},
     {"NEW MAP", "新建地图"},
     {"EDIT", "编辑"},
     {"CUSTOM", "自建"},

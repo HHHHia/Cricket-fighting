@@ -37,11 +37,13 @@ void SkillSystem::reset() {
     states_.clear();
     bodyId_ = -1;
     elapsed_ = 0.0f;
+    trailCastPending_ = nullptr;
 }
 
 void SkillSystem::attach(int bodyId, const std::vector<const SkillDef*>& skills) {
     bodyId_ = bodyId;
     elapsed_ = 0.0f;
+    trailCastPending_ = nullptr;
     states_.clear();
     for (const SkillDef* def : skills) {
         if (def == nullptr) {
@@ -286,6 +288,15 @@ bool SkillSystem::consumeBlast(float& radius, float& damage) {
     return false;
 }
 
+bool SkillSystem::consumeTrailCast(const SkillDef*& out) {
+    if (trailCastPending_ == nullptr) {
+        return false;
+    }
+    out = trailCastPending_;
+    trailCastPending_ = nullptr;
+    return true;
+}
+
 void SkillSystem::resetCooldowns() {
     for (SkillState& state : states_) {
         state.cooldownLeft = 0.0f;
@@ -319,6 +330,11 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     state.active = true;
     state.activeLeft = 0.25f;
 
+    // 铺痕技能：把定义挂起来，等 Match 在场上铺一块（不在这里改世界）
+    if (state.def->trail.enabled) {
+        trailCastPending_ = state.def;
+    }
+
     Event event;
     event.type = EventType::SkillCast;
     event.a = bodyId_;
@@ -326,7 +342,7 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     event.value = static_cast<float>(slot);
     events.publish(event);
 
-    if (!appliedAny && !state.def->charge.enabled) {
+    if (!appliedAny && !state.def->charge.enabled && !state.def->trail.enabled) {
         static std::set<std::string> warned;
         if (warned.insert(state.def->id).second) {
             log::warn("skill '" + state.def->id + "' 的原语在 MVP 里还没实现");

@@ -17,6 +17,7 @@
 #include "orbduel/match/MatchRule.hpp"
 #include "orbduel/match/Skill.hpp"
 #include "orbduel/match/StallGuard.hpp"
+#include "orbduel/match/Trail.hpp"
 #include "orbduel/match/Zone.hpp"
 
 namespace orbduel {
@@ -33,6 +34,14 @@ enum class MatchPhase {
     Idle = 0,
     Fighting,
     Finished
+};
+
+// 伤害来源：只有「撞击」和「技能」对冻住的目标翻倍；环境伤害（缩圈 / 随机事件 / 压碎）
+// 不翻倍，否则冰面 + 炮击会变成一套无解的连招（ADR-031）。
+enum class DamageSource {
+    Impact = 0,
+    Skill,
+    Environment
 };
 
 // 贯穿（被动技能）：撞上不弹开、直接穿过并刮一次伤害；速度不够时退回普通碰撞。
@@ -73,6 +82,23 @@ struct Fighter {
     float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
     float coreTick = 0.0f;    // 自己作为黑洞，距离下次核心伤害还要多久
     float coreGuard = 0.0f;   // 自己作为受害者，距离下次能被核心伤害/传送还要多久
+
+    // 地面痕迹（冰面）留下的状态
+    float chill = 0.0f;             // 冰冻累积（秒）：站在对手的痕迹上才涨
+    float chillDecay = 0.5f;        // 离开痕迹后每秒衰减掉当前累积值的比例
+    float frozenLeft = 0.0f;        // 冰冻剩余时间；> 0 就算「冻住」
+    float frozenScale = 0.05f;      // 冻住期间的速度倍率（生成那一刻从痕迹参数拷来）
+    float frozenDamageScale = 2.0f; // 攻击方对它造成的伤害倍率（撞击 / 技能）
+
+    // 超速自爆（「冰爆」这类被动，参数在 SkillDef::burst）
+    BurstDef burst{};
+    bool burstEnabled = false;
+    float burstNext = 0.0f;  // 当前阈值（每爆一次抬升，上限 burst.thresholdMax）
+    float burstCd = 0.0f;    // 内置 CD 剩余
+
+    // 低速脱困：所有球通用，参数在地图 physics.escape
+    float escapeAccum = 0.0f;  // 速度低于阈值的累计时长
+    float escapeCd = 0.0f;     // 脱困冷却剩余
 };
 
 class Match {
@@ -102,7 +128,9 @@ public:
     void onEvent(const Event& event);
 
     // 唯一扣血入口。countsForCombo=false 时用于缩圈等环境伤害。
-    void applyDamage(int victimBodyId, float amount, bool countsForCombo);
+    // source 决定冻住目标时要不要翻倍伤害（环境伤害不翻）。
+    void applyDamage(int victimBodyId, float amount, bool countsForCombo,
+                     DamageSource source = DamageSource::Skill);
 
     MatchPhase phase() const;
     int hitCount() const;
@@ -120,6 +148,12 @@ public:
     // 对外只暴露给渲染看；非 const 版本给设置页按 kind 开关用。
     HazardSystem& hazards();
     const HazardSystem& hazards() const;
+
+    // 地面痕迹（冰面）。只读：位置与寿命由 TrailField 自己推进，对外只暴露给渲染看。
+    const TrailField& trails() const;
+
+    // 低速脱困是否可用（HUD 上的白点：亮 = 可用，暗 = 冷却中）。
+    bool escapeReady(int index) const;
 
 private:
     // setup() 一定先于 update() 调用；这里只兜住「没给 rng」的情况，避免解空指针。
@@ -150,6 +184,7 @@ private:
     StallGuard stall_;
     ZoneController zone_;
     HazardSystem hazards_;
+    TrailField trails_;
     // 每个 hazard 模板只提示一次「这个 op 还没实现」，避免日志被刷屏
     std::vector<char> pickupOpWarned_;
     Rng* rng_ = nullptr;

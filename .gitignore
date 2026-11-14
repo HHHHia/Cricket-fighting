@@ -17,5 +17,8 @@ Thumbs.db
 # 玩家在地图编辑器里做出来的地图（content/maps/custom-1、custom-2……），不进仓库
 content/maps/custom-*/
 
+# 游戏写出来的运行时设置（EVENTS 页）：%LOCALAPPDATA% 写不进去时的退路
+user/
+
 # 临时留档：原 mindreader，之后会删
 legacy-mindreader/

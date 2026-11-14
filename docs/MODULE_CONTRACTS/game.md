@@ -7,7 +7,8 @@
 - 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--selftest`）
 - 装配：`ContentLoader` → `World` → `Match` → `Renderer` → `Fx`
 - 主循环：帧计时 → `Clock` → 固定步推进 → 渲染
-- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页（`Menu` 的四个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页
+- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 随机事件页（`Menu` 的五个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页
+- 随机事件设置的持有与落盘（`UserSettings.hpp`：`%LOCALAPPDATA%\OrbDuel\events.json`，写不进去退到 `<cwd>\user\events.json`）
 - 读 `hit_stop` 状态决定本帧是否跳过物理推进
 - 编辑器保存 / 删除后重新 `loadAll()`，并把所有指向 `ContentPack` 内部元素的指针重新绑定
 
@@ -23,7 +24,7 @@
 | 文件 | 内容 |
 |---|---|
 | `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen`） |
-| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Select` / `Roster` / `Maps`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsStart` / `wantsRoster` / `wantsMaps` / `wantsBegin` / `wantsBack` 是页面切换请求；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
+| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
 | `game/MapEditor.hpp` | `openNew` / `openExisting`（只吃 `custom-*`）/ `update` / `draw` / `requestBack` / `finish()`（`Saved` / `Canceled` / `Deleted`）/ `savedId()`；`Tool` 枚举（选择 / 圆 / 横条 / 竖条） |
 | `game/UiText.hpp` | `ui(UiKey, chinese)` 返回界面固定文案；`speedButtonText` / `returningText` 拼带数字的句子。角色名/技能名不在里面（走 content 的 `name.zh`） |
 | `game/BackgroundBalls.hpp` | `reset(seed)` / `ready()` / `update(seconds)` / `draw(renderer)` / `seed()`；两个纯物理球在 1280×720 空场里对撞，自带 `EventBus` / `Arena` / `World` / `Rng`，只给菜单当背景（ADR-020） |
@@ -37,7 +38,7 @@
 3. `--autotest` 不创建窗口，输出机器可读的一行汇总（碰撞数、最长静默、总伤害、用时）——**未实现**，现在用 `--headless --seconds N` + 日志回归。
 4. `Options::seed == 0` 时用地图 `seed`；地图也没有才用固定值 `20261124`（**不是时间戳**），并打印实际 seed。
 5. 退出码：`0` 正常，`2` 初始化失败，`3` 内容致命错误。
-6. 菜单帧**不推进**对局的 `Clock` 与物理：五个非对局页（主菜单 / 选角 / 图鉴 / 地图 / 编辑器）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 23 条），停留时间不计入对局。
+6. 菜单帧**不推进**对局的 `Clock` 与物理：六个非对局页（主菜单 / 选角 / 图鉴 / 地图 / 随机事件 / 编辑器）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 23 条），停留时间不计入对局。
 7. `ESC` 不退出进程：对局内回选角页，编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
 8. `--headless` 一律不进菜单（没有输入来源，停在菜单等于空转）；`--no-menu` 直接开局；`--char/--enemy` 只作为菜单的预选项。
 9. 左右两侧各自选角，允许同一个角色互打；同角色时右侧整体偏蓝以便区分。
@@ -54,8 +55,10 @@
 20. 保存 / 删除成功后必须 `loader.loadAll()`，并且**重新绑定** `left` / `right` / `map` 三个裸指针（它们指向 `ContentPack` 内部元素，`loadAll()` 之后全部悬空）。保存成功还要 `menu.selectMap(savedId)`，让地图页停在新图上。
 21. 地图选择在**选角页**（`Menu` 的 `Select` 页底部那条），和地图页共用 `Menu::mapIndex_`；`FIGHT` 时 `Game` 用 `menu.selectedMapId()` 找 `MapDef`，找不到就拒绝开局。没指定 `--map` 时默认取第一个非 `custom-*` 的地图（ADR-018）。
 22. 编辑器背景网格严格均分场地：横向 16 列，纵向行数 = `round(高/格宽)`（三档预设都是 16×9）。障碍物中心与两个出生点**吸附到最近的格线交点**，放置 / 拖动 / 改尺寸档 / 换场地尺寸之后都吸（ADR-019）；吸附先于 `clampObstacle` / `clampSpawn`，贴边时可能被夹出格点。
-23. 菜单背景球（`BackgroundBalls`）只画在**主菜单 / 选角 / 图鉴 / 地图**四页，编辑器和对局不画；它有自己的 `World` 与 `Rng`（固定 seed），**不消耗对局 Rng**，也不进 `Clock` 的对局时间。画在 `beginFrame()` 之后、`Menu::draw()` 之前，面板压在球上面（ADR-020）。
+23. 菜单背景球（`BackgroundBalls`）只画在**主菜单 / 选角 / 图鉴 / 地图 / 随机事件**五页，编辑器和对局不画；它有自己的 `World` 与 `Rng`（固定 seed），**不消耗对局 Rng**，也不进 `Clock` 的对局时间。画在 `beginFrame()` 之后、`Menu::draw()` 之前，面板压在球上面（ADR-020）。
 24. 所有卡片 / 面板 / 按钮统一用 `GlassCard.hpp` 的 `glass::drawCard` 画，不要再用 `drawRect + drawRectLines` 拼直角卡片。小格子（tile、工具栏胶囊）关掉阴影（`Style::shadowOn = false`），它们挨得近，阴影会糊到邻居上（ADR-021）。
+25. 随机事件设置（`HazardSettings`）归 `Game` 持有：`menu.setHazardSettings()` 给界面一份副本，界面改完置 `wantsHazardChange()`，`Game` 取回后 `usersettings::saveHazardSettings()` 落盘，并在下一次 `setupMatch()` 里 `match.hazards().setSettings()`。**不让 `Menu` 碰文件、也不让设置影响正在打的那一局**（下一局才生效）。
+26. 设置文件坏了 / 写不进去不能挡住游戏：读失败就退回默认（每局 3 个、全开），写失败只 `warn`。落盘位置按 `%LOCALAPPDATA%\OrbDuel\events.json` → `<cwd>\user\events.json` 的顺序找第一个能写的。
 
 ## 禁止
 
@@ -66,7 +69,7 @@
 ## 验收
 
 - 干净 clone + `build.ps1` + 双击 exe 能跑
-- 主菜单可点：开始游戏 / 查看角色 / 查看地图 / 退出（确认框）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；结算 5 秒自动回选角页
+- 主菜单可点：开始游戏 / 查看角色 / 查看地图 / 随机事件 / 退出（确认框）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；随机事件页点整行开关 + `[-]`/`[+]` 调每局数量，改完立刻落盘；结算 5 秒自动回选角页
 - 地图页右下角「新建地图」→ 编辑器：放圆 / 横条 / 竖条（中心吸到格线交点）、拖动、右键删、拖出生点与箭头、切尺寸/配色/缩圈 → 保存后回地图页，列表里多一张带 `CUSTOM` 角标的新图并自动选中
 - 选中自建图时地图页出现「编辑」；编辑器左上「删除此图」要过一次确认框
 - 同 seed 下 `--headless --seconds 60` 与 `--headless --seconds 60 --speed 8` 的日志 `elapsed` / `hits` / `hp0` / `hp1` 完全一致

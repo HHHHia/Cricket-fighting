@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "cryo-trail",
+  "name": { "en": "Frost Trail", "zh": "霜痕" },
+  "desc": {
+    "en": "Leaves ice while moving: fast on it, foes slow and can freeze",
+    "zh": "走过就留冰痕：自己加速，对手减速，待久了被冻住"
+  },
+  "trigger": { "kind": "passive" },
+  "trail": {
+    "radius": 78.0,
+    "life": 3.0,
+    "lifeMax": 6.5,
+    "growthSeconds": 90.0,
+    "spacing": 75.0,
+    "maxPatches": 6,
+    "selfScale": 1.15,
+    "foeScale": 0.7,
+    "foeSpeedFloor": 260.0,
+    "chillSeconds": 0.6,
+    "chillDecay": 0.5,
+    "dps": 2.5,
+    "burstDamage": 10.0,
+    "frozenSeconds": 0.45,
+    "frozenScale": 0.05,
+    "frozenDamageScale": 2.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 35
+}

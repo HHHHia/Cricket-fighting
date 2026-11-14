@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "id": "glacier",
+  "name": { "en": "Glacier", "zh": "冰封领域" },
+  "desc": {
+    "en": "Leaves a wide patch of ice under itself; it lingers longer as the match goes on",
+    "zh": "在脚下铺一大片冰痕，存续 2 秒起、随对局时间变长到 5 秒（最多 3 块）"
+  },
+  "trigger": { "kind": "cooldown", "cooldown": 9.0 },
+  "trail": {
+    "radius": 190.0,
+    "life": 2.0,
+    "lifeMax": 5.0,
+    "growthSeconds": 90.0,
+    "spacing": 0.0,
+    "maxPatches": 3,
+    "selfScale": 1.15,
+    "foeScale": 0.6,
+    "foeSpeedFloor": 260.0,
+    "chillSeconds": 0.6,
+    "chillDecay": 0.5,
+    "dps": 4.0,
+    "burstDamage": 15.0,
+    "frozenSeconds": 0.7,
+    "frozenScale": 0.05,
+    "frozenDamageScale": 2.0
+  },
+  "modifiers": [],
+  "vfx": [
+    { "on": "cast", "type": "ring", "color": [170, 235, 255, 255], "value": 190.0, "duration": 0.6 }
+  ],
+  "priority": 20
+}
