@@ -41,6 +41,12 @@ constexpr Rgba kHudText{235, 240, 255, 255};
 constexpr Rgba kHudDim{150, 160, 190, 255};
 // 技能冷却条：统一金色，和两侧血条的橙/蓝区分开
 constexpr Rgba kSkillFill{255, 210, 110, 255};
+constexpr Rgba kZoneWarn{255, 70, 70, 255};
+
+// HUD 的坐标系：固定 1280×720，不跟地图缩放。地图可以是 960 / 1280 / 1920，
+// 但血条、名字、倒计时、倍速按钮在任何地图上都一样大（8px 字缩到 5px 就看不清了）。
+constexpr float kHudWidth = 1280.0f;
+constexpr float kHudHeight = 720.0f;
 
 // 结算后多久自动回选角页（秒）
 constexpr float kReturnToSelectSeconds = 5.0f;
@@ -517,15 +523,6 @@ int Game::run(const Options& options) {
                 finishedSeconds = 0.0f;
             }
 
-            // 倍速按钮：只在对局进行中能点（结算后物理已停，点了没意义）
-            const Rect speedButton = speedButtonRect(static_cast<float>(renderer.width()),
-                                                     static_cast<float>(renderer.height()));
-            if (match.phase() == MatchPhase::Fighting && renderer.wasMouseClicked() &&
-                widgets::inside(speedButton, renderer.mousePosition())) {
-                speed = nextSpeed(speed);
-                log::info("speed -> " + speedButtonText(speed, false));
-            }
-
             // 倍速只改「每帧喂给时钟的模拟时间」，不改固定步长，物理序列因此保持可复现
             const float simSeconds = frameSeconds * speed;
 
@@ -585,7 +582,14 @@ int Game::run(const Options& options) {
                             castTexts.end());
 
             // ---- 绘制 ----
+            // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放。裁到场地内，贴边的技能范围圈
+            // 会在墙处断掉，而不是画到窗口黑边里。
+            renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
             renderer.beginFrame(map->theme.bgColor);
+            // 裁剪框比场地多放半个墙厚：墙是以边线为中心画的，裁在场地上会把墙削掉一半
+            const float clipPad = map->theme.wallThickness * 0.5f + 1.0f;
+            renderer.setClipRect(Rect{-clipPad, -clipPad, map->size.x + clipPad * 2.0f,
+                                      map->size.y + clipPad * 2.0f});
 
             const Rect bounds = arena.bounds();
             renderer.drawRectLines(bounds, map->theme.wallThickness, map->theme.wallColor);
@@ -744,14 +748,23 @@ int Game::run(const Options& options) {
                                   castSize, color);
             }
 
+            // 缩圈预警的场地红框画在世界层（和场地同尺寸），文字留到 HUD 层
+            if (match.zone().warningActive()) {
+                renderer.drawRectLines(bounds, 3.0f, kZoneWarn);
+            }
+
             // ---- HUD ----
+            // HUD 固定按 1280×720 屏幕像素画，不跟地图缩放：1920 的图上 8px 字只剩 5px。
+            renderer.clearClipRect();
+            renderer.setLogicalSize(static_cast<int>(kHudWidth), static_cast<int>(kHudHeight));
+
             const float barWidth = 340.0f;
             const float barHeight = 16.0f;
             const float margin = 20.0f;
             const float skillBarHeight = 4.0f;
 
             Rect leftBar{margin, margin, barWidth, barHeight};
-            Rect rightBar{map->size.x - margin - barWidth, margin, barWidth, barHeight};
+            Rect rightBar{kHudWidth - margin - barWidth, margin, barWidth, barHeight};
 
             drawBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
                       Rgba{255, 130, 60, 255}, false);
@@ -776,11 +789,17 @@ int Game::run(const Options& options) {
                               Vec2{rightBar.x + rightBar.w - 6.0f - 60.0f, rightBar.y + 3.0f}, 8, kHudText);
 
             renderer.drawText("T " + std::to_string(static_cast<int>(match.elapsed())),
-                              Vec2{map->size.x * 0.5f - 18.0f, margin}, 8, kHudDim);
+                              Vec2{kHudWidth * 0.5f - 18.0f, margin}, 8, kHudDim);
 
-            // 倍速按钮：只在对局进行中显示，结算遮罩一盖就收起来
+            // 倍速按钮：只在对局进行中能点 / 显示，结算遮罩一盖就收起来
+            const Rect speedButton = speedButtonRect(kHudWidth, kHudHeight);
             if (match.phase() == MatchPhase::Fighting) {
-                const bool hot = widgets::inside(speedButton, renderer.mousePosition());
+                const Vec2 hudMouse = renderer.mousePosition();
+                if (renderer.wasMouseClicked() && widgets::inside(speedButton, hudMouse)) {
+                    speed = nextSpeed(speed);
+                    log::info("speed -> " + speedButtonText(speed, false));
+                }
+                const bool hot = widgets::inside(speedButton, hudMouse);
                 renderer.drawRect(speedButton, hot ? kSpeedHot : kSpeedIdle);
                 renderer.drawRectLines(speedButton, 1.0f, kHudBorder);
                 const std::string label = speedButtonText(speed, chinese);
@@ -793,15 +812,13 @@ int Game::run(const Options& options) {
             }
 
             if (match.zone().warningActive()) {
-                const Rgba warn{255, 70, 70, 255};
-                renderer.drawRectLines(bounds, 3.0f, warn);
                 const std::string zoneLabel = ui(UiKey::ZoneClosing, chinese);
                 const int zoneSize = chinese ? 14 : 8;
                 const int zoneWidth = renderer.measureText(zoneLabel, zoneSize);
                 renderer.drawText(zoneLabel,
-                                  Vec2{map->size.x * 0.5f - static_cast<float>(zoneWidth) * 0.5f,
+                                  Vec2{kHudWidth * 0.5f - static_cast<float>(zoneWidth) * 0.5f,
                                        margin + 22.0f},
-                                  zoneSize, warn);
+                                  zoneSize, kZoneWarn);
             }
 
             if (match.phase() == MatchPhase::Finished) {
@@ -816,7 +833,7 @@ int Game::run(const Options& options) {
                         screen = Screen::Select;
                     }
                 } else {
-                    renderer.drawRect(Rect{0.0f, 0.0f, map->size.x, map->size.y}, Rgba{8, 9, 14, 190});
+                    renderer.drawRect(Rect{0.0f, 0.0f, kHudWidth, kHudHeight}, Rgba{8, 9, 14, 190});
 
                     const MatchResult& result = match.result();
                     std::string headline = ui(UiKey::Draw, chinese);
@@ -832,8 +849,8 @@ int Game::run(const Options& options) {
 
                     const int headlineWidth = renderer.measureText(headline, 16);
                     renderer.drawText(headline,
-                                      Vec2{(map->size.x - static_cast<float>(headlineWidth)) * 0.5f,
-                                           map->size.y * 0.42f},
+                                      Vec2{(kHudWidth - static_cast<float>(headlineWidth)) * 0.5f,
+                                           kHudHeight * 0.42f},
                                       16, kHudText);
 
                     const int remaining = static_cast<int>(kReturnToSelectSeconds - finishedSeconds);
@@ -841,8 +858,8 @@ int Game::run(const Options& options) {
                     const int hintSize = chinese ? 14 : 8;
                     const int hintWidth = renderer.measureText(hint, hintSize);
                     renderer.drawText(hint,
-                                      Vec2{(map->size.x - static_cast<float>(hintWidth)) * 0.5f,
-                                           map->size.y * 0.42f + 40.0f},
+                                      Vec2{(kHudWidth - static_cast<float>(hintWidth)) * 0.5f,
+                                           kHudHeight * 0.42f + 40.0f},
                                       hintSize, kHudDim);
                 }
             } else {

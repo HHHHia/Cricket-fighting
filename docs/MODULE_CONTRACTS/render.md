@@ -45,6 +45,10 @@
     - 系统 capture 了鼠标（拖动标题栏时 `SDL_WINDOW_MOUSE_CAPTURE`）。
     这是 2026-11-14 那次 `AppHangTransient`（Windows 判「未响应」后恢复）的直接修复：玩家在对局里和 cmd 来回切窗口，每次切走都卡在 `Present` 上。
     注意**拖动窗口时画面冻结仍是 Windows 固有行为**——阻塞发生在 `pumpEvents` 里的系统模态循环，跟渲染无关，代码修不掉。
+15. `setClipRect(Rect)` / `clearClipRect()` 把绘制裁到**逻辑坐标**里的一个矩形；裁剪框与 `draw*` 同一个坐标系
+    （不用自己乘缩放，SDL 会按当前缩放施加）。对局用它把球 / 障碍 / 特效关在场地内，
+    贴边的技能范围圈在墙处断掉而不是画到黑边里。**裁剪框不跨帧继承**：`beginFrame()` 每帧清掉，
+    想持续裁剪就每帧重新设。切逻辑分辨率时裁剪框不会自动重算，换层（世界层 → HUD 层）要先 `clearClipRect()`。
 
 ## 禁止
 

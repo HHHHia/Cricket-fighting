@@ -160,6 +160,27 @@ void Renderer::setLogicalSize(int width, int height) {
     updateViewport();
 }
 
+void Renderer::setClipRect(Rect rect) {
+    if (renderer_ == nullptr) {
+        return;
+    }
+    // SDL 的裁剪矩形和绘制坐标同一个坐标系（逻辑坐标，缩放由后端统一施加），
+    // 所以这里只要补上居中偏移，不要再乘 scale —— 乘了会被 SDL 再缩一次，裁到左上角。
+    const Vec2 at = device(Vec2{rect.x, rect.y});
+    SDL_Rect clip;
+    clip.x = static_cast<int>(std::lround(at.x));
+    clip.y = static_cast<int>(std::lround(at.y));
+    clip.w = static_cast<int>(std::lround(rect.w));
+    clip.h = static_cast<int>(std::lround(rect.h));
+    SDL_RenderSetClipRect(renderer_, &clip);
+}
+
+void Renderer::clearClipRect() {
+    if (renderer_ != nullptr) {
+        SDL_RenderSetClipRect(renderer_, nullptr);
+    }
+}
+
 void Renderer::shutdown() {
     closeFonts(fonts_);
     fontPath_.clear();
@@ -288,6 +309,8 @@ void Renderer::beginFrame(Rgba clearColor) {
     // 想要纯黑边只能在 updateViewport 之后自己画边框矩形。
     // 每帧按当前窗口尺寸重算居中 viewport：拖动窗口 / 切全屏都能立刻跟上
     updateViewport();
+    // 裁剪框不跨帧继承：对局会自己重新设置，切回菜单时不会把菜单裁成上一张地图的大小
+    SDL_RenderSetClipRect(renderer_, nullptr);
 
     const SDL_Color color = toSdl(clearColor);
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
