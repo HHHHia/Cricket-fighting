@@ -13,32 +13,14 @@
 #include "GlassCard.hpp"
 #include "Names.hpp"
 #include "UiText.hpp"
+#include "Widgets.hpp"
 #include "orbduel/content/MapWriter.hpp"
 
 namespace orbduel {
+
+using widgets::inside;
+
 namespace {
-
-constexpr Rgba kBackground{10, 11, 16, 255};
-constexpr Rgba kPanel{22, 25, 36, 235};
-constexpr Rgba kPanelEdge{70, 85, 130, 255};
-constexpr Rgba kText{235, 240, 255, 255};
-constexpr Rgba kDim{150, 160, 190, 255};
-constexpr Rgba kAccentLeft{255, 130, 60, 255};
-constexpr Rgba kAccentRight{90, 160, 255, 255};
-constexpr Rgba kButtonIdle{34, 39, 56, 255};
-constexpr Rgba kButtonHot{56, 66, 96, 255};
-// 危险按钮（QUIT GAME / 确认退出的 YES）悬停时用红色，和普通按钮区分开
-constexpr Rgba kDangerHot{158, 46, 52, 255};
-constexpr Rgba kDangerEdge{214, 92, 92, 255};
-constexpr Rgba kConfirmMask{6, 7, 12, 200};
-// 地图缩略图：障碍物用中性灰蓝，缩圈后范围用暗红，和场地墙色区分开
-constexpr Rgba kObstacleFill{74, 82, 112, 255};
-constexpr Rgba kShrinkRing{200, 110, 110, 180};
-
-bool inside(Rect rect, Vec2 point) {
-    return point.x >= rect.x && point.x <= rect.right() &&
-           point.y >= rect.y && point.y <= rect.bottom();
-}
 
 struct MainLayout {
     Rect startButton;
@@ -254,39 +236,50 @@ MapButtons mapButtonsFor(float width, float height) {
     return buttons;
 }
 
-void drawCentered(Renderer& renderer, const std::string& text, float centerX, float y,
-                  int fontSize, Rgba color) {
-    const int width = renderer.measureText(text, fontSize);
-    renderer.drawText(text, Vec2{centerX - static_cast<float>(width) * 0.5f, y}, fontSize, color);
-}
-
-// danger=true 的按钮悬停时变红底白字（退出类操作）；普通按钮只变亮，不换色系
-void drawButton(Renderer& renderer, Rect box, const std::string& label, Rgba textColor, bool hot,
-                bool danger = false) {
-    const bool dangerHot = danger && hot;
-
-    Rgba fill = kButtonIdle;
-    if (dangerHot) {
-        fill = kDangerHot;
-    } else if (hot) {
-        fill = kButtonHot;
-    }
-    glass::drawCardButton(renderer, box, fill, hot);
-
-    Rgba labelColor = textColor;
-    if (dangerHot) {
-        labelColor = kText;
-    }
-    const int width = renderer.measureText(label, 16);
-    renderer.drawText(label,
-                      Vec2{box.center().x - static_cast<float>(width) * 0.5f, box.center().y - 8.0f},
-                      16, labelColor);
-}
-
 std::string numberText(float value, int decimals) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, static_cast<double>(value));
     return std::string(buffer);
+}
+
+// 列表页左侧那一大块面板（选角网格 / 地图列表共用）
+glass::Style listPanelStyle() {
+    glass::Style style;
+    style.radius = 18.0f;
+    style.glossAlpha = 18;
+    style.glossHeight = 24.0f;
+    style.edge = Rgba{255, 255, 255, 40};
+    return style;
+}
+
+// 右侧详情面板的外框
+glass::Style detailPanelStyle() {
+    glass::Style style;
+    style.radius = 18.0f;
+    style.edgeThickness = 2.0f;
+    style.edge = glass::tint(kPanelEdge, 160);
+    style.glossAlpha = 24;
+    style.glossHeight = 34.0f;
+    return style;
+}
+
+// 格子：选中的描所属一侧的颜色，悬停提亮。小格子不叠阴影，否则会糊到隔壁。
+glass::Style tileStyle(bool selected, bool hot, Rgba accent) {
+    glass::Style style;
+    style.radius = 12.0f;
+    style.glossAlpha = hot ? 50 : 24;
+    style.glossHeight = 16.0f;
+    style.edgeThickness = selected ? 2.0f : 1.0f;
+    style.edge = selected ? glass::tint(accent, 180) : Rgba{255, 255, 255, 48};
+    style.topEdge = Rgba{255, 255, 255, 100};
+    style.shadowOn = false;
+    return style;
+}
+
+// 格子底部的名字条
+void drawTileLabel(Renderer& renderer, Rect tile, const std::string& name, bool cjk) {
+    widgets::textAtCenterX(renderer, name, tile.center().x, tile.bottom() - 16.0f, cjk ? 14 : 8,
+                           kText);
 }
 
 // 右上角语言按钮：显示「点一下会切到哪种语言」。没有中文字体时置灰并给提示。
@@ -299,25 +292,19 @@ void drawLanguageButton(Renderer& renderer, Rect box, Vec2 mouse, bool cjk, bool
     } else if (hot) {
         fill = kButtonHot;
     }
-    glass::drawCardButton(renderer, box, fill, hot);
+    widgets::buttonCard(renderer, box, fill, hot, false);
 
     if (!fontAvailable) {
-        const std::string hint = ui(UiKey::NoCjkFont, false);
-        const int hintWidth = renderer.measureText(hint, 8);
-        renderer.drawText(hint,
-                          Vec2{box.center().x - static_cast<float>(hintWidth) * 0.5f,
-                               box.center().y - 4.0f},
-                          8, kDim);
+        widgets::textAtCenterX(renderer, ui(UiKey::NoCjkFont, false), box.center().x,
+                               box.center().y - 4.0f, 8, kDim);
         return;
     }
 
     const std::string label = ui(UiKey::ToggleToZh, cjk);
     const int size = cjk ? 14 : 16;
-    const int labelWidth = renderer.measureText(label, size);
-    renderer.drawText(label,
-                      Vec2{box.center().x - static_cast<float>(labelWidth) * 0.5f,
-                           box.center().y - static_cast<float>(size) * 0.55f},
-                      size, kText);
+    // 垂直位置取 0.55 而不是 0.5：中文 TTF 的字形上重下轻，0.5 看起来偏低
+    widgets::textAtCenterX(renderer, label, box.center().x,
+                           box.center().y - static_cast<float>(size) * 0.55f, size, kText);
 }
 
 std::string skillLine(const ContentPack& pack, const CharacterDef& def, bool cjk) {
@@ -376,6 +363,18 @@ void drawFighterBody(Renderer& renderer, AssetCache& assets, const CharacterDef&
     renderer.drawSprite(texture, center, 0.0f, scale, def.skin.tint);
 }
 
+// 属性三行。选角页给的行距是 20/21，图鉴页固定 22，所以 step 由调用方给。
+void drawCoreStats(Renderer& renderer, float x, float y, float step, const CharacterDef& def,
+                   bool cjk) {
+    const int size = cjk ? 14 : 8;
+    renderer.drawText(statLine(UiKey::StatHp, numberText(def.stats.maxHp, 0), cjk), Vec2{x, y},
+                      size, kDim);
+    renderer.drawText(statLine(UiKey::StatMass, numberText(def.stats.mass, 2), cjk),
+                      Vec2{x, y + step}, size, kDim);
+    renderer.drawText(statLine(UiKey::StatSpeed, numberText(def.stats.startSpeed, 0), cjk),
+                      Vec2{x, y + step * 2.0f}, size, kDim);
+}
+
 // 选角页上方那块：当前所选的大头像 + 名字 + 属性 + 技能
 void drawPreviewPanel(Renderer& renderer, AssetCache& assets, const ContentPack& pack,
                       const CharacterDef& def, Rect panel, Vec2 avatar, float avatarRadius,
@@ -388,63 +387,39 @@ void drawPreviewPanel(Renderer& renderer, AssetCache& assets, const ContentPack&
     previewStyle.glossHeight = 34.0f;
     glass::drawCard(renderer, panel, glass::tint(kPanel, 200), previewStyle);
 
-    drawCentered(renderer, slot, panel.center().x, panel.y + 14.0f, cjk ? 14 : 8, accent);
+    widgets::textAtCenterX(renderer, slot, panel.center().x, panel.y + 14.0f, cjk ? 14 : 8, accent);
     drawFighterBody(renderer, assets, def, avatar, avatarRadius, contentRoot, accent);
-    drawCentered(renderer, characterLabel(def, cjk), panel.center().x, panel.y + 134.0f, 16, kText);
+    widgets::textAtCenterX(renderer, characterLabel(def, cjk), panel.center().x,
+                           panel.y + 134.0f, 16, kText);
 
     // 中文 14 号字的实际行高约 19px（换算进面），4 行要 80px，所以面板给到 272
     const float statY = panel.y + 162.0f;
     const float statX = panel.x + 24.0f;
-    const int statSize = cjk ? 14 : 8;
     const float statStep = cjk ? 21.0f : 20.0f;
-    renderer.drawText(statLine(UiKey::StatHp, numberText(def.stats.maxHp, 0), cjk),
-                      Vec2{statX, statY}, statSize, kDim);
-    renderer.drawText(statLine(UiKey::StatMass, numberText(def.stats.mass, 2), cjk),
-                      Vec2{statX, statY + statStep}, statSize, kDim);
-    renderer.drawText(statLine(UiKey::StatSpeed, numberText(def.stats.startSpeed, 0), cjk),
-                      Vec2{statX, statY + statStep * 2.0f}, statSize, kDim);
+    drawCoreStats(renderer, statX, statY, statStep, def, cjk);
     renderer.drawText(statLine(UiKey::StatSkill, skillLine(pack, def, cjk), cjk),
-                      Vec2{statX, statY + statStep * 3.0f + 4.0f}, statSize, kDim);
+                      Vec2{statX, statY + statStep * 3.0f + 4.0f}, cjk ? 14 : 8, kDim);
 }
 
 // 网格里的一格：小头像 + 名字；选中的那格描所属一侧的颜色
 void drawTile(Renderer& renderer, AssetCache& assets, const CharacterDef& def, Rect tile,
               Rgba accent, bool selected, bool hot, const std::string& contentRoot, bool cjk) {
-    glass::Style tileStyle;
-    tileStyle.radius = 12.0f;
-    tileStyle.glossAlpha = hot ? 50 : 24;
-    tileStyle.glossHeight = 16.0f;
-    tileStyle.edgeThickness = selected ? 2.0f : 1.0f;
-    tileStyle.edge = selected ? glass::tint(accent, 180) : Rgba{255, 255, 255, 48};
-    tileStyle.topEdge = Rgba{255, 255, 255, 100};
-    tileStyle.shadowOn = false;   // 小格子叠阴影会显脏，只在选中时靠亮边区分
     glass::drawCard(renderer, tile,
-                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195), tileStyle);
+                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195),
+                    tileStyle(selected, hot, accent));
 
     const float nameBand = 18.0f;
     const float bodyBand = tile.h - nameBand - 6.0f;
     const float radius = std::min(24.0f, bodyBand * 0.5f);
     const Vec2 center{tile.center().x, tile.y + 6.0f + bodyBand * 0.5f};
     drawFighterBody(renderer, assets, def, center, radius, contentRoot, accent);
-
-    const int nameSize = cjk ? 14 : 8;
-    const std::string name = characterLabel(def, cjk);
-    const int nameWidth = renderer.measureText(name, nameSize);
-    renderer.drawText(name,
-                      Vec2{tile.center().x - static_cast<float>(nameWidth) * 0.5f,
-                           tile.bottom() - nameBand + 2.0f},
-                      nameSize, kText);
+    drawTileLabel(renderer, tile, characterLabel(def, cjk), cjk);
 }
 
 void drawGrid(Renderer& renderer, AssetCache& assets, const ContentPack& pack, Rect grid,
               const SelectLayout& layout, int selected, Rgba accent, const std::string& contentRoot,
               bool cjk, Vec2 mouse) {
-    glass::Style gridStyle;
-    gridStyle.radius = 18.0f;
-    gridStyle.glossAlpha = 18;
-    gridStyle.glossHeight = 24.0f;
-    gridStyle.edge = Rgba{255, 255, 255, 40};
-    glass::drawCard(renderer, grid, glass::tint(kPanel, 170), gridStyle);
+    glass::drawCard(renderer, grid, glass::tint(kPanel, 170), listPanelStyle());
 
     const int count = static_cast<int>(pack.characters.size());
     for (int i = 0; i < count; ++i) {
@@ -490,28 +465,14 @@ float drawSkillRow(Renderer& renderer, const SkillDef& skill, float x, float y, 
 void drawRosterDetail(Renderer& renderer, AssetCache& assets, const ContentPack& pack,
                       const CharacterDef& def, Rect panel, const std::string& contentRoot,
                       bool cjk) {
-    glass::Style detailStyle;
-    detailStyle.radius = 18.0f;
-    detailStyle.edgeThickness = 2.0f;
-    detailStyle.edge = glass::tint(kPanelEdge, 160);
-    detailStyle.glossAlpha = 24;
-    detailStyle.glossHeight = 34.0f;
-    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailStyle);
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailPanelStyle());
 
     drawFighterBody(renderer, assets, def, Vec2{panel.x + 126.0f, panel.y + 132.0f}, 76.0f,
                     contentRoot, kPanelEdge);
 
     const float textX = panel.x + 280.0f;
     renderer.drawText(characterLabel(def, cjk), Vec2{textX, panel.y + 54.0f}, cjk ? 26 : 16, kText);
-
-    const int statSize = cjk ? 14 : 8;
-    const float statY = panel.y + 104.0f;
-    renderer.drawText(statLine(UiKey::StatHp, numberText(def.stats.maxHp, 0), cjk),
-                      Vec2{textX, statY}, statSize, kDim);
-    renderer.drawText(statLine(UiKey::StatMass, numberText(def.stats.mass, 2), cjk),
-                      Vec2{textX, statY + 22.0f}, statSize, kDim);
-    renderer.drawText(statLine(UiKey::StatSpeed, numberText(def.stats.startSpeed, 0), cjk),
-                      Vec2{textX, statY + 44.0f}, statSize, kDim);
+    drawCoreStats(renderer, textX, panel.y + 104.0f, 22.0f, def, cjk);
 
     renderer.drawRect(Rect{panel.x + 24.0f, panel.y + 236.0f, panel.w - 48.0f, 1.0f}, kPanelEdge);
 
@@ -599,46 +560,27 @@ void drawMapThumb(Renderer& renderer, const MapDef& map, Rect area, bool detail)
 
 void drawMapTile(Renderer& renderer, const MapDef& map, Rect tile, bool selected, bool hot,
                  bool cjk) {
-    glass::Style tileStyle;
-    tileStyle.radius = 12.0f;
-    tileStyle.glossAlpha = hot ? 50 : 24;
-    tileStyle.glossHeight = 16.0f;
-    tileStyle.edgeThickness = selected ? 2.0f : 1.0f;
-    tileStyle.edge = selected ? glass::tint(kAccentLeft, 180) : Rgba{255, 255, 255, 48};
-    tileStyle.topEdge = Rgba{255, 255, 255, 100};
-    tileStyle.shadowOn = false;   // 同 drawTile：小格子不叠阴影
     glass::drawCard(renderer, tile,
-                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195), tileStyle);
+                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195),
+                    tileStyle(selected, hot, kAccentLeft));
 
     const float nameBand = 18.0f;
     drawMapThumb(renderer, map, Rect{tile.x + 4.0f, tile.y + 4.0f, tile.w - 8.0f,
                                      tile.h - nameBand - 8.0f},
                  false);
 
-    const int nameSize = cjk ? 14 : 8;
-    const std::string name = mapLabel(map, cjk);
-    const int nameWidth = renderer.measureText(name, nameSize);
-    renderer.drawText(name,
-                      Vec2{tile.center().x - static_cast<float>(nameWidth) * 0.5f,
-                           tile.bottom() - nameBand + 2.0f},
-                      nameSize, kText);
+    drawTileLabel(renderer, tile, mapLabel(map, cjk), cjk);
 
     // 自建图给个角标，否则玩家分不清哪张是自己做的（内置图永远只读）
     if (isCustomMapId(map.id)) {
-        renderer.drawText(ui(UiKey::CustomTag, cjk), Vec2{tile.x + 6.0f, tile.y + 4.0f}, nameSize,
-                          kAccentLeft);
+        renderer.drawText(ui(UiKey::CustomTag, cjk), Vec2{tile.x + 6.0f, tile.y + 4.0f},
+                          cjk ? 14 : 8, kAccentLeft);
     }
 }
 
 // 地图页右边：名字 + 缩略图 + 尺寸 / 缩圈节奏
 void drawMapDetail(Renderer& renderer, const MapDef& map, Rect panel, bool cjk) {
-    glass::Style detailStyle;
-    detailStyle.radius = 18.0f;
-    detailStyle.edgeThickness = 2.0f;
-    detailStyle.edge = glass::tint(kPanelEdge, 160);
-    detailStyle.glossAlpha = 24;
-    detailStyle.glossHeight = 34.0f;
-    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailStyle);
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailPanelStyle());
 
     renderer.drawText(mapLabel(map, cjk), Vec2{panel.x + 24.0f, panel.y + 20.0f}, cjk ? 26 : 16,
                       kText);
@@ -852,8 +794,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         const SelectLayout layout =
             selectLayoutFor(width, height, static_cast<int>(pack_->characters.size()));
 
-        drawCentered(renderer, ui(UiKey::SelectTitle, cjk), width * 0.5f, 22.0f, cjk ? 20 : 16,
-                     kText);
+        widgets::textAtCenterX(renderer, ui(UiKey::SelectTitle, cjk), width * 0.5f, 22.0f,
+                               cjk ? 20 : 16, kText);
 
         drawPreviewPanel(renderer, assets, *pack_,
                          pack_->characters[static_cast<std::size_t>(leftIndex_)],
@@ -888,8 +830,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
             renderer.drawText(ui(UiKey::EditorArena, cjk),
                               Vec2{layout.arenaPanel.x + 16.0f, labelY}, labelSize, kDim);
 
-            drawButton(renderer, layout.arenaPrev, "<", kText, inside(layout.arenaPrev, mouse));
-            drawButton(renderer, layout.arenaNext, ">", kText, inside(layout.arenaNext, mouse));
+            widgets::button(renderer, layout.arenaPrev, "<", inside(layout.arenaPrev, mouse));
+            widgets::button(renderer, layout.arenaNext, ">", inside(layout.arenaNext, mouse));
 
             drawMapThumb(renderer, arena, layout.arenaThumb, false);
             renderer.drawRectLines(layout.arenaThumb, 1.0f, kPanelEdge);
@@ -911,10 +853,10 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
                               labelSize, kDim);
         }
 
-        drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
-                   inside(layout.backButton, mouse));
-        drawButton(renderer, layout.fightButton, ui(UiKey::Fight, cjk), kText,
-                   inside(layout.fightButton, mouse));
+        widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
+                        inside(layout.backButton, mouse));
+        widgets::button(renderer, layout.fightButton, ui(UiKey::Fight, cjk),
+                        inside(layout.fightButton, mouse));
         return;
     }
 
@@ -922,19 +864,14 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         const int count = static_cast<int>(pack_->maps.size());
         const ListLayout layout = listLayoutFor(width, height, count);
         if (count == 0) {
-            drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
-                       inside(layout.backButton, mouse));
+            widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
+                            inside(layout.backButton, mouse));
             return;
         }
-        drawCentered(renderer, ui(UiKey::MapsTitle, cjk), width * 0.5f, 22.0f, cjk ? 20 : 16,
-                     kText);
+        widgets::textAtCenterX(renderer, ui(UiKey::MapsTitle, cjk), width * 0.5f, 22.0f,
+                               cjk ? 20 : 16, kText);
 
-        glass::Style listStyle;
-        listStyle.radius = 18.0f;
-        listStyle.glossAlpha = 18;
-        listStyle.glossHeight = 26.0f;
-        listStyle.edge = Rgba{255, 255, 255, 40};
-        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listStyle);
+        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listPanelStyle());
         for (int i = 0; i < count; ++i) {
             const Rect tile = listTileRect(layout, i);
             drawMapTile(renderer, pack_->maps[static_cast<std::size_t>(i)], tile, i == mapIndex_,
@@ -946,31 +883,26 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
         // 右下角：新建地图；选中的是自建图时左边多一个编辑
         const MapButtons buttons = mapButtonsFor(width, height);
-        drawButton(renderer, buttons.newMap, ui(UiKey::NewMap, cjk), kText,
-                   inside(buttons.newMap, mouse));
+        widgets::button(renderer, buttons.newMap, ui(UiKey::NewMap, cjk),
+                        inside(buttons.newMap, mouse));
         const std::string& mapId = selectedMapId();
         if (!mapId.empty() && isCustomMapId(mapId)) {
-            drawButton(renderer, buttons.editMap, ui(UiKey::EditMap, cjk), kText,
-                       inside(buttons.editMap, mouse));
+            widgets::button(renderer, buttons.editMap, ui(UiKey::EditMap, cjk),
+                            inside(buttons.editMap, mouse));
         }
 
-        drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
-                   inside(layout.backButton, mouse));
+        widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
+                        inside(layout.backButton, mouse));
         return;
     }
 
     if (page == Page::Roster) {
         const int count = static_cast<int>(pack_->characters.size());
         const ListLayout layout = listLayoutFor(width, height, count);
-        drawCentered(renderer, ui(UiKey::RosterTitle, cjk), width * 0.5f, 22.0f, cjk ? 20 : 16,
-                     kText);
+        widgets::textAtCenterX(renderer, ui(UiKey::RosterTitle, cjk), width * 0.5f, 22.0f,
+                               cjk ? 20 : 16, kText);
 
-        glass::Style listStyle;
-        listStyle.radius = 18.0f;
-        listStyle.glossAlpha = 18;
-        listStyle.glossHeight = 26.0f;
-        listStyle.edge = Rgba{255, 255, 255, 40};
-        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listStyle);
+        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listPanelStyle());
         for (int i = 0; i < count; ++i) {
             const Rect tile = listTileRect(layout, i);
             drawTile(renderer, assets, pack_->characters[static_cast<std::size_t>(i)], tile,
@@ -981,42 +913,32 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
                          pack_->characters[static_cast<std::size_t>(rosterIndex_)], layout.detail,
                          contentRoot, cjk);
 
-        drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
-                   inside(layout.backButton, mouse));
+        widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
+                        inside(layout.backButton, mouse));
         return;
     }
 
     const MainLayout layout = mainLayoutFor(width, height);
     // 标题 4×8px、副标题 2×8px：像素字体按 8 的倍数设计，非整数倍（如 12）会被重采样发糊
-    drawCentered(renderer, ui(UiKey::Title, cjk), width * 0.5f, 34.0f, cjk ? 34 : 32, kText);
-    drawCentered(renderer, ui(UiKey::Subtitle, cjk), width * 0.5f, 98.0f, cjk ? 18 : 16, kDim);
+    widgets::textAtCenterX(renderer, ui(UiKey::Title, cjk), width * 0.5f, 34.0f, cjk ? 34 : 32,
+                           kText);
+    widgets::textAtCenterX(renderer, ui(UiKey::Subtitle, cjk), width * 0.5f, 98.0f,
+                           cjk ? 18 : 16, kDim);
 
-    drawButton(renderer, layout.startButton, ui(UiKey::StartGame, cjk), kText,
-               inside(layout.startButton, mouse));
-    drawButton(renderer, layout.rosterButton, ui(UiKey::ViewCharacters, cjk), kText,
-               inside(layout.rosterButton, mouse));
-    drawButton(renderer, layout.mapsButton, ui(UiKey::ViewMaps, cjk), kText,
-               inside(layout.mapsButton, mouse));
-    drawButton(renderer, layout.quitButton, ui(UiKey::QuitGame, cjk), kDim,
-               inside(layout.quitButton, mouse), true);
+    widgets::button(renderer, layout.startButton, ui(UiKey::StartGame, cjk),
+                    inside(layout.startButton, mouse));
+    widgets::button(renderer, layout.rosterButton, ui(UiKey::ViewCharacters, cjk),
+                    inside(layout.rosterButton, mouse));
+    widgets::button(renderer, layout.mapsButton, ui(UiKey::ViewMaps, cjk),
+                    inside(layout.mapsButton, mouse));
+    widgets::button(renderer, layout.quitButton, ui(UiKey::QuitGame, cjk),
+                    inside(layout.quitButton, mouse), true, kDim);
 
     drawLanguageButton(renderer, layout.languageButton, mouse, cjk, cjkFontAvailable_);
 
     if (confirmOpen_) {
-        renderer.drawRect(Rect{0.0f, 0.0f, width, height}, kConfirmMask);
-        glass::Style dialogStyle;
-        dialogStyle.radius = 16.0f;
-        dialogStyle.edgeThickness = 2.0f;
-        dialogStyle.glossAlpha = 30;
-        dialogStyle.edge = Rgba{255, 255, 255, 70};
-        glass::drawCard(renderer, layout.dialog, glass::tint(glass::lift(kPanel, 1.2f), 225),
-                        dialogStyle);
-        drawCentered(renderer, ui(UiKey::QuitConfirm, cjk), layout.dialog.center().x,
-                     layout.dialog.y + 34.0f, 16, kText);
-        drawButton(renderer, layout.yesButton, ui(UiKey::Yes, cjk), kText,
-                   inside(layout.yesButton, mouse), true);
-        drawButton(renderer, layout.noButton, ui(UiKey::No, cjk), kText,
-                   inside(layout.noButton, mouse));
+        widgets::confirmDialog(renderer, layout.dialog, layout.yesButton, layout.noButton,
+                               ui(UiKey::QuitConfirm, cjk), cjk, mouse);
     }
 }
 

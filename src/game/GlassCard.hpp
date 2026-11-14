@@ -149,18 +149,5 @@ inline void drawCard(Renderer& renderer, Rect box, Rgba fill, const Style& style
     }
 }
 
-// 按钮专用：半径小一点，悬停态换成更亮的玻璃。
-inline void drawCardButton(Renderer& renderer, Rect box, Rgba fill, bool hot) {
-    Style style;
-    style.radius = std::min(14.0f, box.h * 0.5f);
-    style.glossAlpha = hot ? 64 : 38;
-    style.glossHeight = 14.0f;
-    style.edge = hot ? Rgba{255, 255, 255, 110} : Rgba{255, 255, 255, 58};
-    style.topEdge = hot ? Rgba{255, 255, 255, 170} : Rgba{255, 255, 255, 110};
-    style.shadowColor.a = 44;
-    style.shadowOffset = 4.0f;
-    drawCard(renderer, box, tint(lift(fill, 1.55f), hot ? 214 : 198), style);
-}
-
 } // namespace glass
 } // namespace orbduel

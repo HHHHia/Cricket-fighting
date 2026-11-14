@@ -126,12 +126,11 @@ void resolveCircles(Body& a, Body& b, const Contact& contact) {
     b.vel += impulse * b.invMass;
 }
 
-void resolveCircleRect(Body& body, const Rect& rect, const Contact& contact, float restitution) {
-    (void)rect;
-    if (!contact.hit) {
-        return;
-    }
+namespace {
 
+// 球 vs 静态几何（墙 / 矩形障碍 / 圆形障碍）：先推出重叠，再沿法线反射。
+// 几何已经在 collide* 里算进 Contact，这里只吃东西，所以矩形和圆共用一份。
+void resolveStatic(Body& body, const Contact& contact, float restitution) {
     body.pos += contact.normal * contact.depth;
 
     const float velocityAlongNormal = dot(body.vel, contact.normal);
@@ -140,19 +139,23 @@ void resolveCircleRect(Body& body, const Rect& rect, const Contact& contact, flo
     }
 }
 
+} // namespace
+
+void resolveCircleRect(Body& body, const Rect& rect, const Contact& contact, float restitution) {
+    (void)rect;
+    if (!contact.hit) {
+        return;
+    }
+    resolveStatic(body, contact, restitution);
+}
+
 void resolveCircleStatic(Body& body, Vec2 center, float radius, const Contact& contact, float restitution) {
     (void)center;
     (void)radius;
     if (!contact.hit) {
         return;
     }
-
-    body.pos += contact.normal * contact.depth;
-
-    const float velocityAlongNormal = dot(body.vel, contact.normal);
-    if (velocityAlongNormal < 0.0f) {
-        body.vel -= contact.normal * ((1.0f + restitution) * velocityAlongNormal);
-    }
+    resolveStatic(body, contact, restitution);
 }
 
 } // namespace orbduel

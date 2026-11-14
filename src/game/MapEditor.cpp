@@ -9,46 +9,19 @@
 #include "orbduel/core/Log.hpp"
 #include "GlassCard.hpp"
 #include "UiText.hpp"
+#include "Widgets.hpp"
 
 namespace orbduel {
 
-namespace {
+using widgets::inside;
 
-constexpr Rgba kBackground{10, 11, 16, 255};
-constexpr Rgba kPanel{22, 25, 36, 235};
-constexpr Rgba kPanelEdge{70, 85, 130, 255};
-constexpr Rgba kText{235, 240, 255, 255};
-constexpr Rgba kDim{150, 160, 190, 255};
-constexpr Rgba kAccent{255, 130, 60, 255};
-constexpr Rgba kButtonIdle{34, 39, 56, 255};
-constexpr Rgba kButtonHot{56, 66, 96, 255};
-constexpr Rgba kActive{70, 52, 30, 255};
-constexpr Rgba kObstacleFill{74, 82, 112, 255};
-constexpr Rgba kWarn{255, 170, 90, 255};
-constexpr Rgba kDangerHot{158, 46, 52, 255};
-constexpr Rgba kConfirmMask{6, 7, 12, 200};
-constexpr Rgba kGrid{255, 255, 255, 22};
-constexpr Rgba kGridDot{255, 255, 255, 80};
-constexpr Rgba kSnapHint{255, 190, 120, 150};
+namespace {
 
 // 出生点箭头的屏幕长度与手柄半径（屏幕像素，不随地图缩放变化，否则小图上点不中）。
 constexpr float kArrowLength = 34.0f;
 constexpr float kSpawnHitRadius = 14.0f;
 constexpr float kHandleHitRadius = 12.0f;
 constexpr float kDirSnapDegrees = 15.0f;
-
-bool inside(Rect rect, Vec2 point) {
-    return point.x >= rect.x && point.x <= rect.right() && point.y >= rect.y &&
-           point.y <= rect.bottom();
-}
-
-void drawCenteredText(Renderer& renderer, Rect box, const std::string& text, int size, Rgba color) {
-    const int width = renderer.measureText(text, size);
-    renderer.drawText(text,
-                      Vec2{box.center().x - static_cast<float>(width) * 0.5f,
-                           box.center().y - static_cast<float>(size) * 0.5f},
-                      size, color);
-}
 
 // 超宽就从头往后截（错误信息是 ASCII，截断不会切坏中文）
 std::string elideText(Renderer& renderer, const std::string& text, int size, float maxWidth) {
@@ -83,26 +56,7 @@ void drawPill(Renderer& renderer, Rect box, const std::string& label, bool activ
     style.shadowOn = false;   // 工具栏一排挨得近，阴影会糊到下一个按钮上
     glass::drawCard(renderer, box, glass::tint(glass::lift(fill, active ? 1.3f : 1.35f), 200),
                     style);
-    drawCenteredText(renderer, box, label, labelSize(cjk), active ? kText : kDim);
-}
-
-// 底部的主按钮（保存 / 取消 / 删除），字号和主菜单按钮一致。
-void drawActionButton(Renderer& renderer, Rect box, const std::string& label, bool hot,
-                      bool danger) {
-    Rgba fill = kButtonIdle;
-    if (danger && hot) {
-        fill = kDangerHot;
-    } else if (hot) {
-        fill = kButtonHot;
-    }
-    glass::Style style;
-    style.radius = std::min(12.0f, box.h * 0.5f);
-    style.glossAlpha = hot ? 56 : 34;
-    style.glossHeight = 12.0f;
-    style.edge = (danger && hot) ? Rgba{255, 150, 150, 130} : Rgba{255, 255, 255, 52};
-    style.topEdge = Rgba{255, 255, 255, 110};
-    glass::drawCard(renderer, box, glass::tint(glass::lift(fill, 1.5f), hot ? 210 : 196), style);
-    drawCenteredText(renderer, box, label, 16, kText);
+    widgets::textIn(renderer, box, label, labelSize(cjk), active ? kText : kDim);
 }
 
 std::string obstacleCountText(int count, bool cjk) {
@@ -736,13 +690,13 @@ void MapEditor::draw(Renderer& renderer, bool chinese) const {
 
     // 底部按钮
     if (existing_) {
-        drawActionButton(renderer, layout.remove, ui(UiKey::EditorDelete, cjk),
-                         inside(layout.remove, mouse), true);
+        widgets::button(renderer, layout.remove, ui(UiKey::EditorDelete, cjk),
+                        inside(layout.remove, mouse), true);
     }
-    drawActionButton(renderer, layout.cancel, ui(UiKey::EditorCancel, cjk),
-                     inside(layout.cancel, mouse), false);
-    drawActionButton(renderer, layout.save, ui(UiKey::EditorSave, cjk), inside(layout.save, mouse),
-                     false);
+    widgets::button(renderer, layout.cancel, ui(UiKey::EditorCancel, cjk),
+                    inside(layout.cancel, mouse));
+    widgets::button(renderer, layout.save, ui(UiKey::EditorSave, cjk),
+                    inside(layout.save, mouse));
 
     // 错误 / 校验提示：夹在底部按钮中间，一直显示到下一次成功操作
     std::string problem;
@@ -770,23 +724,13 @@ void MapEditor::draw(Renderer& renderer, bool chinese) const {
     if (!problem.empty()) {
         const Rect slot{layout.cancel.right() + 12.0f, layout.cancel.y,
                         layout.save.x - layout.cancel.right() - 24.0f, 48.0f};
-        drawCenteredText(renderer, slot, elideText(renderer, problem, labelSize(cjk), slot.w),
-                         labelSize(cjk), kWarn);
+        widgets::textIn(renderer, slot, elideText(renderer, problem, labelSize(cjk), slot.w),
+                        labelSize(cjk), kWarn);
     }
 
     if (confirmDelete_) {
-        renderer.drawRect(Rect{0.0f, 0.0f, width, height}, kConfirmMask);
-        glass::Style dialogStyle;
-        dialogStyle.radius = 16.0f;
-        dialogStyle.edgeThickness = 2.0f;
-        dialogStyle.glossAlpha = 30;
-        dialogStyle.edge = Rgba{255, 255, 255, 70};
-        glass::drawCard(renderer, layout.dialog, glass::tint(glass::lift(kPanel, 1.2f), 225),
-                        dialogStyle);
-        drawCenteredText(renderer, Rect{layout.dialog.x, layout.dialog.y + 24.0f, layout.dialog.w, 30.0f},
-                         ui(UiKey::DeleteConfirm, cjk), 16, kText);
-        drawActionButton(renderer, layout.yes, ui(UiKey::Yes, cjk), inside(layout.yes, mouse), true);
-        drawActionButton(renderer, layout.no, ui(UiKey::No, cjk), inside(layout.no, mouse), false);
+        widgets::confirmDialog(renderer, layout.dialog, layout.yes, layout.no,
+                               ui(UiKey::DeleteConfirm, cjk), cjk, mouse);
     }
 }
 

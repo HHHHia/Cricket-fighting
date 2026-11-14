@@ -23,6 +23,30 @@ int buttonIndex(Uint8 button) {
     return -1;
 }
 
+// 字号缓存整表释放。正文字体和中文回退字体各有一张表，关闭逻辑是同一份。
+void closeFonts(std::unordered_map<int, TTF_Font*>& fonts) {
+    for (auto& entry : fonts) {
+        if (entry.second != nullptr) {
+            TTF_CloseFont(entry.second);
+        }
+    }
+    fonts.clear();
+}
+
+// 换字体：清掉旧的字号缓存，把 baseSize 这一档先打开。两张表共用。
+bool openFont(std::unordered_map<int, TTF_Font*>& fonts, const std::string& path, int baseSize) {
+    if (TTF_WasInit() == 0 && TTF_Init() != 0) {
+        return false;
+    }
+    closeFonts(fonts);
+    TTF_Font* font = TTF_OpenFont(path.c_str(), baseSize);
+    if (font == nullptr) {
+        return false;
+    }
+    fonts[baseSize] = font;
+    return true;
+}
+
 } // namespace
 
 Renderer::Renderer() = default;
@@ -137,19 +161,9 @@ void Renderer::setLogicalSize(int width, int height) {
 }
 
 void Renderer::shutdown() {
-    for (auto& entry : fonts_) {
-        if (entry.second != nullptr) {
-            TTF_CloseFont(entry.second);
-        }
-    }
-    fonts_.clear();
+    closeFonts(fonts_);
     fontPath_.clear();
-    for (auto& entry : fallbackFonts_) {
-        if (entry.second != nullptr) {
-            TTF_CloseFont(entry.second);
-        }
-    }
-    fallbackFonts_.clear();
+    closeFonts(fallbackFonts_);
     fallbackFontPath_.clear();
 
     if (renderer_ != nullptr) {
@@ -488,50 +502,20 @@ void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, 
 }
 
 bool Renderer::loadFont(const std::string& ttfPath, int baseSize) {
-    if (TTF_WasInit() == 0) {
-        if (TTF_Init() != 0) {
-            return false;
-        }
-    }
-    for (auto& entry : fonts_) {
-        if (entry.second != nullptr) {
-            TTF_CloseFont(entry.second);
-        }
-    }
-    fonts_.clear();
-
-    fontPath_ = ttfPath;
-    baseFontSize_ = baseSize;
-
-    TTF_Font* font = TTF_OpenFont(ttfPath.c_str(), baseSize);
-    if (font == nullptr) {
+    if (!openFont(fonts_, ttfPath, baseSize)) {
         return false;
     }
-    fonts_[baseSize] = font;
+    fontPath_ = ttfPath;
+    baseFontSize_ = baseSize;
     return true;
 }
 
 bool Renderer::loadFallbackFont(const std::string& ttfPath, int baseSize) {
-    if (TTF_WasInit() == 0) {
-        if (TTF_Init() != 0) {
-            return false;
-        }
-    }
-    for (auto& entry : fallbackFonts_) {
-        if (entry.second != nullptr) {
-            TTF_CloseFont(entry.second);
-        }
-    }
-    fallbackFonts_.clear();
-    fallbackFontPath_.clear();
-
-    TTF_Font* font = TTF_OpenFont(ttfPath.c_str(), baseSize);
-    if (font == nullptr) {
+    if (!openFont(fallbackFonts_, ttfPath, baseSize)) {
         return false;
     }
     fallbackFontPath_ = ttfPath;
     fallbackBaseFontSize_ = baseSize;
-    fallbackFonts_[baseSize] = font;
     return true;
 }
 

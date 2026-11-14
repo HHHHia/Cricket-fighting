@@ -184,6 +184,42 @@ void addIssue(std::vector<LoadIssue>& issues, IssueSeverity severity,
 
 // ---------- 各类内容 ----------
 
+// 读一个 JSON 文件；打不开就当这个文件不存在（不记 issue），解析失败记一条 Error。
+bool readJsonFile(const fs::path& file, const std::string& source, std::vector<LoadIssue>& issues,
+                  json& root) {
+    std::ifstream stream(file);
+    if (!stream) {
+        return false;
+    }
+    try {
+        stream >> root;
+    } catch (const std::exception& error) {
+        addIssue(issues, IssueSeverity::Error, source,
+                 std::string("JSON 解析失败: ") + error.what());
+        return false;
+    }
+    return true;
+}
+
+// 按路径排好序列出 dir 下的子目录（wantDirs）或 .json 文件。三种内容都用它。
+std::vector<fs::path> sortedEntries(const fs::path& dir, bool wantDirs) {
+    std::vector<fs::path> entries;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        bool match = false;
+        if (wantDirs) {
+            match = entry.is_directory(ec);
+        } else {
+            match = entry.is_regular_file(ec) && entry.path().extension() == ".json";
+        }
+        if (match) {
+            entries.push_back(entry.path());
+        }
+    }
+    std::sort(entries.begin(), entries.end());
+    return entries;
+}
+
 void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
@@ -191,26 +227,9 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         return;
     }
 
-    std::vector<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        if (entry.is_regular_file(ec) && entry.path().extension() == ".json") {
-            files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-
-    for (const fs::path& file : files) {
-        std::ifstream stream(file);
-        if (!stream) {
-            continue;
-        }
-
+    for (const fs::path& file : sortedEntries(dir, false)) {
         json root;
-        try {
-            stream >> root;
-        } catch (const std::exception& error) {
-            addIssue(issues, IssueSeverity::Error, "skills/" + file.stem().string(),
-                     std::string("JSON 解析失败: ") + error.what());
+        if (!readJsonFile(file, "skills/" + file.stem().string(), issues, root)) {
             continue;
         }
 
@@ -363,15 +382,7 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
         return;
     }
 
-    std::vector<fs::path> folders;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        if (entry.is_directory(ec)) {
-            folders.push_back(entry.path());
-        }
-    }
-    std::sort(folders.begin(), folders.end());
-
-    for (const fs::path& folder : folders) {
+    for (const fs::path& folder : sortedEntries(dir, true)) {
         const fs::path file = folder / "character.json";
         const std::string source = "characters/" + folder.filename().string();
         if (!fs::is_regular_file(file, ec)) {
@@ -379,17 +390,8 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
             continue;
         }
 
-        std::ifstream stream(file);
-        if (!stream) {
-            continue;
-        }
-
         json root;
-        try {
-            stream >> root;
-        } catch (const std::exception& error) {
-            addIssue(issues, IssueSeverity::Error, source,
-                     std::string("JSON 解析失败: ") + error.what());
+        if (!readJsonFile(file, source, issues, root)) {
             continue;
         }
 
@@ -458,15 +460,7 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
         return;
     }
 
-    std::vector<fs::path> folders;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        if (entry.is_directory(ec)) {
-            folders.push_back(entry.path());
-        }
-    }
-    std::sort(folders.begin(), folders.end());
-
-    for (const fs::path& folder : folders) {
+    for (const fs::path& folder : sortedEntries(dir, true)) {
         const fs::path file = folder / "map.json";
         const std::string source = "maps/" + folder.filename().string();
         if (!fs::is_regular_file(file, ec)) {
@@ -474,17 +468,8 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
             continue;
         }
 
-        std::ifstream stream(file);
-        if (!stream) {
-            continue;
-        }
-
         json root;
-        try {
-            stream >> root;
-        } catch (const std::exception& error) {
-            addIssue(issues, IssueSeverity::Error, source,
-                     std::string("JSON 解析失败: ") + error.what());
+        if (!readJsonFile(file, source, issues, root)) {
             continue;
         }
 

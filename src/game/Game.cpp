@@ -11,6 +11,7 @@
 #include "BodyShape.hpp"
 #include "Names.hpp"
 #include "UiText.hpp"
+#include "Widgets.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
@@ -53,16 +54,19 @@ constexpr float kFacingTurnRate = 20.0f;
 // 低于这个速度就不改朝向（atan2(0,0) 会把角度拽向 0）
 constexpr float kFacingSpeedThreshold = 40.0f;
 
-void drawHpBar(Renderer& renderer, Rect area, float ratio, Rgba fillColor, bool mirror) {
+// 血条 / 技能条同一个画法：背板 + 按比例填充（可镜像）+ 1px 描边。
+void drawBar(Renderer& renderer, Rect area, float ratio, Rgba fillColor, bool mirror) {
     renderer.drawRect(area, kHudBack);
 
     const float clamped = clampf(ratio, 0.0f, 1.0f);
-    Rect fill = area;
-    fill.w = area.w * clamped;
-    if (mirror) {
-        fill.x = area.x + area.w - fill.w;
+    if (clamped > 0.0f) {
+        Rect fill = area;
+        fill.w = area.w * clamped;
+        if (mirror) {
+            fill.x = area.x + area.w - fill.w;
+        }
+        renderer.drawRect(fill, fillColor);
     }
-    renderer.drawRect(fill, fillColor);
     renderer.drawRectLines(area, 1.0f, kHudBorder);
 }
 
@@ -97,16 +101,7 @@ SkillBarInfo skillBarInfo(const Match& match, int index) {
 
 // 没有主动技能（木人桩）只画空条，不画填充
 void drawSkillBar(Renderer& renderer, Rect area, const SkillBarInfo& info, bool mirror) {
-    renderer.drawRect(area, kHudBack);
-    if (info.hasActive && info.ratio > 0.0f) {
-        Rect fill = area;
-        fill.w = area.w * clampf(info.ratio, 0.0f, 1.0f);
-        if (mirror) {
-            fill.x = area.x + area.w - fill.w;
-        }
-        renderer.drawRect(fill, kSkillFill);
-    }
-    renderer.drawRectLines(area, 1.0f, kHudBorder);
+    drawBar(renderer, area, info.hasActive ? info.ratio : 0.0f, kSkillFill, mirror);
 }
 
 // 技能名飘字：施放瞬间弹在球上方，上浮 + 淡出
@@ -135,11 +130,6 @@ Rect speedButtonRect(float width, float height) {
     constexpr float w = 150.0f;
     constexpr float h = 40.0f;
     return Rect{(width - w) * 0.5f, height - 18.0f - h, w, h};
-}
-
-bool insideRect(Rect rect, Vec2 point) {
-    return point.x >= rect.x && point.x <= rect.right() &&
-           point.y >= rect.y && point.y <= rect.bottom();
 }
 
 // 按钮点击后进入下一档；已经到 8x 就绕回 1x。
@@ -531,7 +521,7 @@ int Game::run(const Options& options) {
             const Rect speedButton = speedButtonRect(static_cast<float>(renderer.width()),
                                                      static_cast<float>(renderer.height()));
             if (match.phase() == MatchPhase::Fighting && renderer.wasMouseClicked() &&
-                insideRect(speedButton, renderer.mousePosition())) {
+                widgets::inside(speedButton, renderer.mousePosition())) {
                 speed = nextSpeed(speed);
                 log::info("speed -> " + speedButtonText(speed, false));
             }
@@ -767,9 +757,9 @@ int Game::run(const Options& options) {
             Rect leftBar{margin, margin, barWidth, barHeight};
             Rect rightBar{map->size.x - margin - barWidth, margin, barWidth, barHeight};
 
-            drawHpBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
+            drawBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
                       Rgba{255, 130, 60, 255}, false);
-            drawHpBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
+            drawBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
                       Rgba{90, 160, 255, 255}, true);
 
             // 技能冷却条：紧贴血条下方，满格 = 下一发好了
@@ -794,7 +784,7 @@ int Game::run(const Options& options) {
 
             // 倍速按钮：只在对局进行中显示，结算遮罩一盖就收起来
             if (match.phase() == MatchPhase::Fighting) {
-                const bool hot = insideRect(speedButton, renderer.mousePosition());
+                const bool hot = widgets::inside(speedButton, renderer.mousePosition());
                 renderer.drawRect(speedButton, hot ? kSpeedHot : kSpeedIdle);
                 renderer.drawRectLines(speedButton, 1.0f, kHudBorder);
                 const std::string label = speedButtonText(speed, chinese);
