@@ -7,13 +7,15 @@
 - 定义数据模型（`CharacterDef` / `SkillDef` / `MapDef` 等）
 - 扫描 `content/` 目录，解析 JSON，做结构与交叉校验
 - 构建 `ContentPack`；提供 `LoadIssue` 错误列表
+- 把玩家在编辑器里画的地图写回 `content/maps/<id>/map.json`，以及删除自建地图（`MapWriter`）
 - 轮询文件修改时间，热重载变化的包（**未实现**，`poll()` 是空壳，见不变量 3）
 
 ## 不负责
 
 - 不创建 `Body`、不决定伤害（`match` 的活）
 - 不碰 SDL2、不加载贴图（只给出路径）
-- 不写文件
+- 不写角色 / 技能文件：写盘只限 `MapWriter` 写地图（且只写 `custom-` 前缀的图）
+- 不拼 UI 文案：草稿校验失败返回枚举（`DraftIssue`），中英文提示由 `game` 决定
 
 ## 公开接口
 
@@ -21,6 +23,7 @@
 |---|---|
 | `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `ShrinkDef` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动 |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
+| `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
 ## 不变量
 
@@ -38,6 +41,11 @@
 11. `loadAll()` 只在「至少一个角色 + 至少一个地图」且 `hasFatal() == false` 时返回 true；任何 `error`（含第 10 条）都会让 `Game` 打印错误并以退出码 3 拒绝启动。
 12. 枚举写错（kind / op / curve / vfx.type / vfx.on）记 **error**，不再静默回落成另一个枚举；角色引用不存在的技能也记 **error**。
 13. 数组元素类型错（`"pos": ["a","b"]`）记 **warn** 并退回默认值，不许让异常穿出 `loadAll()`（外层还有一层 `try/catch` 兜底）。
+14. `MapWriter` 的写盘顺序固定：先 `validateDraft()`，通过才落盘；失败只返回 `false` + 错误串（带系统错误码与**绝对路径**），不抛异常、不留下半截文件。
+15. 写盘先试 `<contentRoot>/maps/<id>`，**失败再退到** `%LOCALAPPDATA%/OrbDuel/maps/<id>`（`userMapsRoot()`）；`ContentLoader` 两处都扫，同 id 以 content 里的为准。`draft.savedTo` 记录实际落点。
+16. 只有 `custom-` 前缀的 id 能被写 / 删（`isCustomMapId`）；内置图永远只读——`validateDraft` 对内置 id 返回 `IdNotCustom`，`deleteCustomMap` 直接拒绝。删除时两处目录都会找。
+16. 写出的 `map.json` 只含 `format 1` 的字段，尺寸 / 配色 / 缩圈全部来自预设常量表（3 档尺寸 × 3 档缩圈 × 4 套配色），所以同一张图读回来再存是**字节稳定**的，不会再被 `draftFromMap()` 猜歪。
+17. 出生点与任何障碍物的距离不足 30 px（球半径 24 + 6）算 `SpawnBlocked`；出生点距墙不足 30 px 算 `SpawnOutOfBounds`——两者都禁止保存。
 
 ## 禁止
 
@@ -51,3 +59,4 @@
 - 故意写坏一个 JSON：加载报明确 error，游戏以退出码 3 拒绝启动（不崩、不带着半坏内容跑）
 - 给一个角色配 2 个 `cooldown` 技能：`validate_content.ps1` 和游戏加载都报同一条规则错误
 - 重命名一个角色目录：重启后列表自动更新
+- 编辑器存出来的图：`validate_content.ps1` 认（maps 计数 +1）、`--map custom-N` 能开局、删掉目录后列表里消失

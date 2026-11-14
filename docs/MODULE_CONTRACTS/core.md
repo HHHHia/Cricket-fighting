@@ -24,7 +24,7 @@
 | `core/Time.hpp` | `Clock::tick(double)`、`Clock::consumeSteps()`、`Clock::alpha()`、`Clock::fixedDt()` |
 | `core/Rng.hpp` | `Rng(seed)`、`nextU32()`、`nextFloat()`、`range(lo,hi)`、`unitVector()` |
 | `core/Event.hpp` | `EventType`、`Event`、`EventBus::subscribe/publish/dispatch` |
-| `core/Log.hpp` | `log::info/warn/error`、`log::clear()`、`log::recentLines()`（**目前没有消费者**，屏幕控制台未实现） |
+| `core/Log.hpp` | `log::info/warn/error`、`log::clear()`、`log::recentLines()`（**目前没有消费者**，屏幕控制台未实现）；每行同时写 `orbduel.log`，位置依次尝试 `%LOCALAPPDATA%/OrbDuel` → 临时目录 → 当前目录，全失败就只写控制台 |
 
 ## 不变量
 

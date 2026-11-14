@@ -10,8 +10,10 @@
 #include <string>
 
 #include "BodyShape.hpp"
+#include "GlassCard.hpp"
 #include "Names.hpp"
 #include "UiText.hpp"
+#include "orbduel/content/MapWriter.hpp"
 
 namespace orbduel {
 namespace {
@@ -49,7 +51,8 @@ struct MainLayout {
     Rect noButton;
 };
 
-// 选角页：上方左右两块预览、下方左右两个五列网格、左下 BACK、右下 FIGHT。
+// 选角页：上方左右两块预览、下方左右两个五列网格、左下 BACK、右下 FIGHT、
+// 网格下面再夹一条地图选择（缩略图 + 名字 + 左右箭头）。
 struct SelectLayout {
     Rect leftPreview;
     Rect rightPreview;
@@ -57,6 +60,10 @@ struct SelectLayout {
     Rect rightGrid;
     Rect backButton;
     Rect fightButton;
+    Rect arenaPanel;
+    Rect arenaPrev;
+    Rect arenaNext;
+    Rect arenaThumb;
     Vec2 leftAvatar;
     Vec2 rightAvatar;
     float avatarRadius = 40.0f;
@@ -145,6 +152,16 @@ SelectLayout selectLayoutFor(float width, float height, int characterCount) {
     const float rowsHeight = static_cast<float>(rows) * l.tileHeight +
                              static_cast<float>(rows - 1) * l.tileGap;
     l.tileTop = std::max(l.gridPad, (gridHeight - rowsHeight) * 0.5f);
+
+    // 地图选择条：夹在网格和底部按钮之间（1280×720 下有 94px 可用）
+    const float arenaY = gridY + gridHeight + 10.0f;
+    const float arenaHeight = 74.0f;
+    l.arenaPanel = Rect{margin, arenaY, width - margin * 2.0f, arenaHeight};
+    const float arrowSize = 36.0f;
+    const float arrowY = arenaY + (arenaHeight - arrowSize) * 0.5f;
+    l.arenaPrev = Rect{l.arenaPanel.x + 116.0f, arrowY, arrowSize, arrowSize};
+    l.arenaNext = Rect{l.arenaPanel.right() - 46.0f, arrowY, arrowSize, arrowSize};
+    l.arenaThumb = Rect{l.arenaPrev.right() + 14.0f, arenaY + 8.0f, 104.0f, arenaHeight - 16.0f};
     return l;
 }
 
@@ -221,6 +238,22 @@ Rect listTileRect(const ListLayout& layout, int index) {
                 layout.tileWidth, layout.tileHeight};
 }
 
+// 地图页右下角：常驻「新建地图」；选中的是自建图时它左边多出「编辑」。
+struct MapButtons {
+    Rect newMap;
+    Rect editMap;
+};
+
+MapButtons mapButtonsFor(float width, float height) {
+    const float margin = 40.0f;
+    const float buttonHeight = 48.0f;
+    const float buttonY = height - 24.0f - buttonHeight;
+    MapButtons buttons;
+    buttons.newMap = Rect{width - margin - 220.0f, buttonY, 220.0f, buttonHeight};
+    buttons.editMap = Rect{buttons.newMap.x - 12.0f - 150.0f, buttonY, 150.0f, buttonHeight};
+    return buttons;
+}
+
 void drawCentered(Renderer& renderer, const std::string& text, float centerX, float y,
                   int fontSize, Rgba color) {
     const int width = renderer.measureText(text, fontSize);
@@ -238,13 +271,7 @@ void drawButton(Renderer& renderer, Rect box, const std::string& label, Rgba tex
     } else if (hot) {
         fill = kButtonHot;
     }
-    renderer.drawRect(box, fill);
-
-    Rgba edge = kPanelEdge;
-    if (dangerHot) {
-        edge = kDangerEdge;
-    }
-    renderer.drawRectLines(box, 1.0f, edge);
+    glass::drawCardButton(renderer, box, fill, hot);
 
     Rgba labelColor = textColor;
     if (dangerHot) {
@@ -272,8 +299,7 @@ void drawLanguageButton(Renderer& renderer, Rect box, Vec2 mouse, bool cjk, bool
     } else if (hot) {
         fill = kButtonHot;
     }
-    renderer.drawRect(box, fill);
-    renderer.drawRectLines(box, 1.0f, kPanelEdge);
+    glass::drawCardButton(renderer, box, fill, hot);
 
     if (!fontAvailable) {
         const std::string hint = ui(UiKey::NoCjkFont, false);
@@ -354,8 +380,13 @@ void drawFighterBody(Renderer& renderer, AssetCache& assets, const CharacterDef&
 void drawPreviewPanel(Renderer& renderer, AssetCache& assets, const ContentPack& pack,
                       const CharacterDef& def, Rect panel, Vec2 avatar, float avatarRadius,
                       Rgba accent, const std::string& contentRoot, const std::string& slot, bool cjk) {
-    renderer.drawRect(panel, kPanel);
-    renderer.drawRectLines(panel, 2.0f, accent);
+    glass::Style previewStyle;
+    previewStyle.radius = 16.0f;
+    previewStyle.edgeThickness = 2.0f;
+    previewStyle.edge = glass::tint(accent, 175);
+    previewStyle.glossAlpha = 26;
+    previewStyle.glossHeight = 34.0f;
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), previewStyle);
 
     drawCentered(renderer, slot, panel.center().x, panel.y + 14.0f, cjk ? 14 : 8, accent);
     drawFighterBody(renderer, assets, def, avatar, avatarRadius, contentRoot, accent);
@@ -379,12 +410,16 @@ void drawPreviewPanel(Renderer& renderer, AssetCache& assets, const ContentPack&
 // 网格里的一格：小头像 + 名字；选中的那格描所属一侧的颜色
 void drawTile(Renderer& renderer, AssetCache& assets, const CharacterDef& def, Rect tile,
               Rgba accent, bool selected, bool hot, const std::string& contentRoot, bool cjk) {
-    renderer.drawRect(tile, hot ? kButtonHot : kButtonIdle);
-    if (selected) {
-        renderer.drawRectLines(tile, 2.0f, accent);
-    } else {
-        renderer.drawRectLines(tile, 1.0f, kPanelEdge);
-    }
+    glass::Style tileStyle;
+    tileStyle.radius = 12.0f;
+    tileStyle.glossAlpha = hot ? 50 : 24;
+    tileStyle.glossHeight = 16.0f;
+    tileStyle.edgeThickness = selected ? 2.0f : 1.0f;
+    tileStyle.edge = selected ? glass::tint(accent, 180) : Rgba{255, 255, 255, 48};
+    tileStyle.topEdge = Rgba{255, 255, 255, 100};
+    tileStyle.shadowOn = false;   // 小格子叠阴影会显脏，只在选中时靠亮边区分
+    glass::drawCard(renderer, tile,
+                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195), tileStyle);
 
     const float nameBand = 18.0f;
     const float bodyBand = tile.h - nameBand - 6.0f;
@@ -404,8 +439,12 @@ void drawTile(Renderer& renderer, AssetCache& assets, const CharacterDef& def, R
 void drawGrid(Renderer& renderer, AssetCache& assets, const ContentPack& pack, Rect grid,
               const SelectLayout& layout, int selected, Rgba accent, const std::string& contentRoot,
               bool cjk, Vec2 mouse) {
-    renderer.drawRect(grid, kPanel);
-    renderer.drawRectLines(grid, 1.0f, kPanelEdge);
+    glass::Style gridStyle;
+    gridStyle.radius = 18.0f;
+    gridStyle.glossAlpha = 18;
+    gridStyle.glossHeight = 24.0f;
+    gridStyle.edge = Rgba{255, 255, 255, 40};
+    glass::drawCard(renderer, grid, glass::tint(kPanel, 170), gridStyle);
 
     const int count = static_cast<int>(pack.characters.size());
     for (int i = 0; i < count; ++i) {
@@ -451,8 +490,13 @@ float drawSkillRow(Renderer& renderer, const SkillDef& skill, float x, float y, 
 void drawRosterDetail(Renderer& renderer, AssetCache& assets, const ContentPack& pack,
                       const CharacterDef& def, Rect panel, const std::string& contentRoot,
                       bool cjk) {
-    renderer.drawRect(panel, kPanel);
-    renderer.drawRectLines(panel, 2.0f, kPanelEdge);
+    glass::Style detailStyle;
+    detailStyle.radius = 18.0f;
+    detailStyle.edgeThickness = 2.0f;
+    detailStyle.edge = glass::tint(kPanelEdge, 160);
+    detailStyle.glossAlpha = 24;
+    detailStyle.glossHeight = 34.0f;
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailStyle);
 
     drawFighterBody(renderer, assets, def, Vec2{panel.x + 126.0f, panel.y + 132.0f}, 76.0f,
                     contentRoot, kPanelEdge);
@@ -555,12 +599,16 @@ void drawMapThumb(Renderer& renderer, const MapDef& map, Rect area, bool detail)
 
 void drawMapTile(Renderer& renderer, const MapDef& map, Rect tile, bool selected, bool hot,
                  bool cjk) {
-    renderer.drawRect(tile, hot ? kButtonHot : kButtonIdle);
-    if (selected) {
-        renderer.drawRectLines(tile, 2.0f, kAccentLeft);
-    } else {
-        renderer.drawRectLines(tile, 1.0f, kPanelEdge);
-    }
+    glass::Style tileStyle;
+    tileStyle.radius = 12.0f;
+    tileStyle.glossAlpha = hot ? 50 : 24;
+    tileStyle.glossHeight = 16.0f;
+    tileStyle.edgeThickness = selected ? 2.0f : 1.0f;
+    tileStyle.edge = selected ? glass::tint(kAccentLeft, 180) : Rgba{255, 255, 255, 48};
+    tileStyle.topEdge = Rgba{255, 255, 255, 100};
+    tileStyle.shadowOn = false;   // 同 drawTile：小格子不叠阴影
+    glass::drawCard(renderer, tile,
+                    glass::tint(glass::lift(hot ? kButtonHot : kButtonIdle, 1.35f), 195), tileStyle);
 
     const float nameBand = 18.0f;
     drawMapThumb(renderer, map, Rect{tile.x + 4.0f, tile.y + 4.0f, tile.w - 8.0f,
@@ -574,12 +622,23 @@ void drawMapTile(Renderer& renderer, const MapDef& map, Rect tile, bool selected
                       Vec2{tile.center().x - static_cast<float>(nameWidth) * 0.5f,
                            tile.bottom() - nameBand + 2.0f},
                       nameSize, kText);
+
+    // 自建图给个角标，否则玩家分不清哪张是自己做的（内置图永远只读）
+    if (isCustomMapId(map.id)) {
+        renderer.drawText(ui(UiKey::CustomTag, cjk), Vec2{tile.x + 6.0f, tile.y + 4.0f}, nameSize,
+                          kAccentLeft);
+    }
 }
 
 // 地图页右边：名字 + 缩略图 + 尺寸 / 缩圈节奏
 void drawMapDetail(Renderer& renderer, const MapDef& map, Rect panel, bool cjk) {
-    renderer.drawRect(panel, kPanel);
-    renderer.drawRectLines(panel, 2.0f, kPanelEdge);
+    glass::Style detailStyle;
+    detailStyle.radius = 18.0f;
+    detailStyle.edgeThickness = 2.0f;
+    detailStyle.edge = glass::tint(kPanelEdge, 160);
+    detailStyle.glossAlpha = 24;
+    detailStyle.glossHeight = 34.0f;
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailStyle);
 
     renderer.drawText(mapLabel(map, cjk), Vec2{panel.x + 24.0f, panel.y + 20.0f}, cjk ? 26 : 16,
                       kText);
@@ -616,6 +675,8 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     languageRequested_ = false;
     rosterRequested_ = false;
     mapsRequested_ = false;
+    newMapRequested_ = false;
+    editMapRequested_ = false;
     cjkFontAvailable_ = cjkFontAvailable;
 
     const int count = static_cast<int>(pack.characters.size());
@@ -658,6 +719,21 @@ void Menu::update(Renderer& renderer, Page page) {
             beginRequested_ = true;
             return;
         }
+        // 地图选择：左右循环，选中项和地图页共用同一个下标
+        const int mapCount = static_cast<int>(pack_->maps.size());
+        if (mapCount > 0) {
+            if (mapIndex_ >= mapCount) {
+                mapIndex_ = 0;
+            }
+            if (inside(layout.arenaPrev, mouse)) {
+                mapIndex_ = (mapIndex_ + mapCount - 1) % mapCount;
+                return;
+            }
+            if (inside(layout.arenaNext, mouse)) {
+                mapIndex_ = (mapIndex_ + 1) % mapCount;
+                return;
+            }
+        }
         for (int i = 0; i < count; ++i) {
             if (inside(tileRect(layout, layout.leftGrid, i), mouse)) {
                 leftIndex_ = i;
@@ -671,29 +747,49 @@ void Menu::update(Renderer& renderer, Page page) {
         return;
     }
 
-    if (page == Page::Roster || page == Page::Maps) {
+    if (page == Page::Maps) {
         if (!clicked) {
             return;
         }
-        int itemCount = static_cast<int>(pack_->maps.size());
-        if (page == Page::Roster) {
-            itemCount = count;
-        }
+        const int itemCount = static_cast<int>(pack_->maps.size());
         const ListLayout layout = listLayoutFor(width, height, itemCount);
+        const MapButtons buttons = mapButtonsFor(width, height);
         if (inside(layout.backButton, mouse)) {
             backRequested_ = true;
             return;
         }
-        for (int i = 0; i < itemCount; ++i) {
-            if (!inside(listTileRect(layout, i), mouse)) {
-                continue;
-            }
-            if (page == Page::Roster) {
-                rosterIndex_ = i;
-            } else {
-                mapIndex_ = i;
-            }
+        if (inside(buttons.newMap, mouse)) {
+            newMapRequested_ = true;
             return;
+        }
+        const std::string& mapId = selectedMapId();
+        if (!mapId.empty() && isCustomMapId(mapId) && inside(buttons.editMap, mouse)) {
+            editMapRequested_ = true;
+            return;
+        }
+        for (int i = 0; i < itemCount; ++i) {
+            if (inside(listTileRect(layout, i), mouse)) {
+                mapIndex_ = i;
+                return;
+            }
+        }
+        return;
+    }
+
+    if (page == Page::Roster) {
+        if (!clicked) {
+            return;
+        }
+        const ListLayout layout = listLayoutFor(width, height, count);
+        if (inside(layout.backButton, mouse)) {
+            backRequested_ = true;
+            return;
+        }
+        for (int i = 0; i < count; ++i) {
+            if (inside(listTileRect(layout, i), mouse)) {
+                rosterIndex_ = i;
+                return;
+            }
         }
         return;
     }
@@ -773,6 +869,48 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         drawGrid(renderer, assets, *pack_, layout.rightGrid, layout, rightIndex_, kAccentRight,
                  contentRoot, cjk, mouse);
 
+        // 地图选择条：缩略图 + 名字 + 尺寸/缩圈 + 左右箭头 + 序号
+        if (!pack_->maps.empty()) {
+            int arenaIndex = mapIndex_;
+            if (arenaIndex < 0 || arenaIndex >= static_cast<int>(pack_->maps.size())) {
+                arenaIndex = 0;
+            }
+            const MapDef& arena = pack_->maps[static_cast<std::size_t>(arenaIndex)];
+            const int labelSize = cjk ? 14 : 8;
+            const float labelY = layout.arenaPanel.center().y - (cjk ? 7.0f : 4.0f);
+
+            glass::Style barStyle;
+            barStyle.radius = 14.0f;
+            barStyle.glossAlpha = 22;
+            barStyle.glossHeight = 20.0f;
+            barStyle.edge = Rgba{255, 255, 255, 44};
+            glass::drawCard(renderer, layout.arenaPanel, glass::tint(kPanel, 185), barStyle);
+            renderer.drawText(ui(UiKey::EditorArena, cjk),
+                              Vec2{layout.arenaPanel.x + 16.0f, labelY}, labelSize, kDim);
+
+            drawButton(renderer, layout.arenaPrev, "<", kText, inside(layout.arenaPrev, mouse));
+            drawButton(renderer, layout.arenaNext, ">", kText, inside(layout.arenaNext, mouse));
+
+            drawMapThumb(renderer, arena, layout.arenaThumb, false);
+            renderer.drawRectLines(layout.arenaThumb, 1.0f, kPanelEdge);
+
+            const float textX = layout.arenaThumb.right() + 16.0f;
+            renderer.drawText(mapLabel(arena, cjk), Vec2{textX, layout.arenaPanel.y + 12.0f}, 16,
+                              kText);
+            const std::string detail =
+                numberText(arena.size.x, 0) + " x " + numberText(arena.size.y, 0) + "   " +
+                shrinkLine(arena.shrink, cjk);
+            renderer.drawText(detail, Vec2{textX, layout.arenaPanel.y + 40.0f}, labelSize, kDim);
+
+            const std::string position =
+                std::to_string(arenaIndex + 1) + " / " + std::to_string(pack_->maps.size());
+            const int positionWidth = renderer.measureText(position, labelSize);
+            renderer.drawText(position,
+                              Vec2{layout.arenaNext.x - 14.0f - static_cast<float>(positionWidth),
+                                   labelY},
+                              labelSize, kDim);
+        }
+
         drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
                    inside(layout.backButton, mouse));
         drawButton(renderer, layout.fightButton, ui(UiKey::Fight, cjk), kText,
@@ -783,11 +921,20 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
     if (page == Page::Maps) {
         const int count = static_cast<int>(pack_->maps.size());
         const ListLayout layout = listLayoutFor(width, height, count);
+        if (count == 0) {
+            drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
+                       inside(layout.backButton, mouse));
+            return;
+        }
         drawCentered(renderer, ui(UiKey::MapsTitle, cjk), width * 0.5f, 22.0f, cjk ? 20 : 16,
                      kText);
 
-        renderer.drawRect(layout.list, kPanel);
-        renderer.drawRectLines(layout.list, 1.0f, kPanelEdge);
+        glass::Style listStyle;
+        listStyle.radius = 18.0f;
+        listStyle.glossAlpha = 18;
+        listStyle.glossHeight = 26.0f;
+        listStyle.edge = Rgba{255, 255, 255, 40};
+        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listStyle);
         for (int i = 0; i < count; ++i) {
             const Rect tile = listTileRect(layout, i);
             drawMapTile(renderer, pack_->maps[static_cast<std::size_t>(i)], tile, i == mapIndex_,
@@ -796,6 +943,16 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
         drawMapDetail(renderer, pack_->maps[static_cast<std::size_t>(mapIndex_)], layout.detail,
                       cjk);
+
+        // 右下角：新建地图；选中的是自建图时左边多一个编辑
+        const MapButtons buttons = mapButtonsFor(width, height);
+        drawButton(renderer, buttons.newMap, ui(UiKey::NewMap, cjk), kText,
+                   inside(buttons.newMap, mouse));
+        const std::string& mapId = selectedMapId();
+        if (!mapId.empty() && isCustomMapId(mapId)) {
+            drawButton(renderer, buttons.editMap, ui(UiKey::EditMap, cjk), kText,
+                       inside(buttons.editMap, mouse));
+        }
 
         drawButton(renderer, layout.backButton, ui(UiKey::Back, cjk), kText,
                    inside(layout.backButton, mouse));
@@ -808,8 +965,12 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         drawCentered(renderer, ui(UiKey::RosterTitle, cjk), width * 0.5f, 22.0f, cjk ? 20 : 16,
                      kText);
 
-        renderer.drawRect(layout.list, kPanel);
-        renderer.drawRectLines(layout.list, 1.0f, kPanelEdge);
+        glass::Style listStyle;
+        listStyle.radius = 18.0f;
+        listStyle.glossAlpha = 18;
+        listStyle.glossHeight = 26.0f;
+        listStyle.edge = Rgba{255, 255, 255, 40};
+        glass::drawCard(renderer, layout.list, glass::tint(kPanel, 170), listStyle);
         for (int i = 0; i < count; ++i) {
             const Rect tile = listTileRect(layout, i);
             drawTile(renderer, assets, pack_->characters[static_cast<std::size_t>(i)], tile,
@@ -826,8 +987,9 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
     }
 
     const MainLayout layout = mainLayoutFor(width, height);
-    drawCentered(renderer, ui(UiKey::Title, cjk), width * 0.5f, 40.0f, cjk ? 28 : 24, kText);
-    drawCentered(renderer, ui(UiKey::Subtitle, cjk), width * 0.5f, 92.0f, cjk ? 14 : 8, kDim);
+    // 标题 4×8px、副标题 2×8px：像素字体按 8 的倍数设计，非整数倍（如 12）会被重采样发糊
+    drawCentered(renderer, ui(UiKey::Title, cjk), width * 0.5f, 34.0f, cjk ? 34 : 32, kText);
+    drawCentered(renderer, ui(UiKey::Subtitle, cjk), width * 0.5f, 98.0f, cjk ? 18 : 16, kDim);
 
     drawButton(renderer, layout.startButton, ui(UiKey::StartGame, cjk), kText,
                inside(layout.startButton, mouse));
@@ -842,8 +1004,13 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
     if (confirmOpen_) {
         renderer.drawRect(Rect{0.0f, 0.0f, width, height}, kConfirmMask);
-        renderer.drawRect(layout.dialog, kPanel);
-        renderer.drawRectLines(layout.dialog, 2.0f, kPanelEdge);
+        glass::Style dialogStyle;
+        dialogStyle.radius = 16.0f;
+        dialogStyle.edgeThickness = 2.0f;
+        dialogStyle.glossAlpha = 30;
+        dialogStyle.edge = Rgba{255, 255, 255, 70};
+        glass::drawCard(renderer, layout.dialog, glass::tint(glass::lift(kPanel, 1.2f), 225),
+                        dialogStyle);
         drawCentered(renderer, ui(UiKey::QuitConfirm, cjk), layout.dialog.center().x,
                      layout.dialog.y + 34.0f, 16, kText);
         drawButton(renderer, layout.yesButton, ui(UiKey::Yes, cjk), kText,
@@ -861,6 +1028,8 @@ bool Menu::wantsMaps() const { return mapsRequested_; }
 bool Menu::wantsBegin() const { return beginRequested_; }
 bool Menu::wantsBack() const { return backRequested_; }
 bool Menu::wantsQuit() const { return quitRequested_; }
+bool Menu::wantsNewMap() const { return newMapRequested_; }
+bool Menu::wantsEditMap() const { return editMapRequested_; }
 bool Menu::wantsLanguageToggle() const { return languageRequested_; }
 
 void Menu::clearRequests() {
@@ -871,6 +1040,8 @@ void Menu::clearRequests() {
     backRequested_ = false;
     quitRequested_ = false;
     languageRequested_ = false;
+    newMapRequested_ = false;
+    editMapRequested_ = false;
 }
 
 const std::string& Menu::leftId() const {
@@ -887,6 +1058,26 @@ const std::string& Menu::rightId() const {
         return empty;
     }
     return pack_->characters[static_cast<std::size_t>(rightIndex_)].id;
+}
+
+const std::string& Menu::selectedMapId() const {
+    static const std::string empty;
+    if (pack_ == nullptr || pack_->maps.empty()) {
+        return empty;
+    }
+    return pack_->maps[static_cast<std::size_t>(mapIndex_)].id;
+}
+
+void Menu::selectMap(const std::string& id) {
+    if (pack_ == nullptr) {
+        return;
+    }
+    for (std::size_t i = 0; i < pack_->maps.size(); ++i) {
+        if (pack_->maps[i].id == id) {
+            mapIndex_ = static_cast<int>(i);
+            return;
+        }
+    }
 }
 
 } // namespace orbduel

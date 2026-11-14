@@ -59,12 +59,15 @@ add_library(orbduel_engine STATIC
     src/render/Fx.cpp
     src/render/Renderer.cpp
     src/content/ContentLoader.cpp
+    src/content/MapWriter.cpp
     src/match/Match.cpp
     src/match/MatchRule.cpp
     src/match/Skill.cpp
     src/match/StallGuard.cpp
     src/match/Zone.cpp
     src/game/Menu.cpp
+    src/game/MapEditor.cpp
+    src/game/BackgroundBalls.cpp
     src/game/Game.cpp
 )
 

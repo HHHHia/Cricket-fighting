@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Log.hpp"
 
 namespace fs = std::filesystem;
@@ -603,6 +604,27 @@ bool ContentLoader::loadAll() {
         loadSkills(root / "skills", pack_, issues_);
         loadCharacters(root / "characters", pack_, issues_);
         loadMaps(root / "maps", pack_, issues_);
+        // 编辑器写不进 content 时会落到用户目录，这里一并扫；同 id 以 content 里的为准。
+        const std::string userMaps = userMapsRoot();
+        std::error_code userMapsEc;
+        if (!userMaps.empty() && fs::is_directory(userMaps, userMapsEc)) {
+            loadMaps(userMaps, pack_, issues_);
+            std::vector<MapDef> merged;
+            for (MapDef& def : pack_.maps) {
+                bool duplicate = false;
+                for (const MapDef& kept : merged) {
+                    if (kept.id == def.id) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) {
+                    continue;
+                }
+                merged.push_back(def);
+            }
+            pack_.maps = std::move(merged);
+        }
         validateCharacterSkills(pack_, issues_);
     } catch (const std::exception& error) {
         addIssue(issues_, IssueSeverity::Error, "content",

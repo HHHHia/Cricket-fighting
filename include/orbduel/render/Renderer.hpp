@@ -40,15 +40,33 @@ public:
     void setFullscreen(bool on);
     bool isFullscreen() const;
 
+    // 改逻辑分辨率（= 地图尺寸）。窗口大小不变，viewport 下一帧按新尺寸重算。
+    // 选角页换地图时用：大图会被缩放到窗口里显示，不重建窗口。
+    void setLogicalSize(int width, int height);
+
     // 每帧调用一次，清空 SDL 事件队列并记录本帧按下的键。返回 false 表示窗口被关闭。
     bool pumpEvents();
     bool wasKeyPressed(SDL_Scancode code) const;
     bool shouldClose() const;
     void requestClose();
 
+    // 本帧是否应该整帧跳过绘制。两种情况：
+    //   1. 窗口正在被拖动 / 缩放（本帧有 MOVED / SIZE_CHANGED，或系统 capture 了鼠标）
+    //   2. 窗口没有输入焦点（Alt+Tab 切走、被别的窗口盖住）
+    // 这两种情况下 D3D9 的 Present 会阻塞到窗口重新可见为止；来回快切几次就会累积成
+    // 好几秒不处理消息，Windows 5 秒判「未响应」（WER: AppHangTransient）。
+    bool shouldSkipDrawing() const;
+
     // 鼠标：逻辑坐标（窗口被缩放/全屏时已换算回来，和绘制坐标同一坐标系）。clicked = 本帧左键按下过一次。
     Vec2 mousePosition() const;
     bool wasMouseClicked() const;
+
+    // 鼠标键状态，参数用 SDL_BUTTON_LEFT / MIDDLE / RIGHT：
+    //   isMouseDown    = 现在是否按住（拖拽用，跨帧有效）
+    //   wasMousePressed / wasMouseReleased = 本帧的按下 / 松开边沿
+    bool isMouseDown(Uint8 button) const;
+    bool wasMousePressed(Uint8 button) const;
+    bool wasMouseReleased(Uint8 button) const;
 
     void beginFrame(Rgba clearColor);
     void endFrame();
@@ -89,8 +107,10 @@ private:
     TTF_Font* fontFor(int fontSize, bool fallback) const;
     // 窗口像素坐标 → 逻辑坐标（窗口被缩放/全屏时换算，未缩放时原样返回）。
     Vec2 toLogical(int windowX, int windowY) const;
-    // 按当前窗口尺寸重算等比缩放、居中的 viewport；逻辑分辨率固定为 width_×height_。
+    // 按当前输出像素尺寸重算缩放与居中偏移；逻辑分辨率固定为 width_×height_。
     void updateViewport();
+    // 逻辑坐标 → 加过 letterbox 偏移的绘制坐标。所有 draw* 内部都过这一层。
+    Vec2 device(Vec2 point) const;
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -106,13 +126,26 @@ private:
     std::vector<SDL_Scancode> pressedKeys_;
     Vec2 mousePosition_{};
     bool mouseClicked_ = false;
+    // 下标 0/1/2 = 左/中/右，对应 SDL_BUTTON_LEFT/MIDDLE/RIGHT
+    bool mouseDown_[3] = {false, false, false};
+    bool mousePressed_[3] = {false, false, false};
+    bool mouseReleased_[3] = {false, false, false};
     bool closed_ = false;
     bool initialized_ = false;
     bool fullscreen_ = false;
+    // 本帧有窗口移动 / 缩放事件 → 这一帧整帧不画（合并绘制命令也不发，避免 Present 阻塞）
+    bool windowMoving_ = false;
+    // 窗口当前有没有输入焦点。失去焦点时 present 会阻塞在 DWM 上，必须跳过绘制。
+    bool focused_ = true;
+    bool drawingSuppressed_ = false;
     int width_ = 0;
     int height_ = 0;
+    // 逻辑分辨率在窗口里实际占的像素矩形（居中，可能带黑边）
     SDL_Rect viewport_{0, 0, 0, 0};
     float viewportScale_ = 1.0f;
+    // 内容原点相对窗口原点的逻辑位移；SDL 的 viewport 平移在 D3D 后端不生效，
+    // 所以居中靠绘制时自己加（见 device()）。
+    Vec2 logicalOffset_{};
     std::uint32_t lastTickMs_ = 0;
 };
 

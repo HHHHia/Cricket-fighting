@@ -45,6 +45,40 @@ enum class UiKey {
     MapsTitle,    // ARENAS / 地图一览（地图页标题）
     StatSize,     // SIZE / 尺寸
     StatShrink,   // SHRINK / 缩圈
+
+    // ---- 地图编辑器 ----
+    NewMap,          // NEW MAP / 新建地图
+    EditMap,         // EDIT / 编辑（地图页选中自建图时出现）
+    CustomTag,       // CUSTOM / 自建
+    EditorTitle,     // MAP EDITOR / 地图编辑器
+    EditorHint,      // CLICK TO PLACE - DRAG TO MOVE - RIGHT CLICK TO DELETE - SNAP TO GRID / 点一下放置 · 拖动移动 · 右键删除 · 吸附网格
+    EditorTool,      // TOOL / 工具
+    ToolSelect,      // SELECT / 选择
+    ToolCircle,      // CIRCLE / 圆形
+    ToolBarH,        // BAR - / 横条
+    ToolBarV,        // BAR | / 竖条
+    EditorStyle,     // STYLE / 配色
+    StyleCyber,      // CYBER / 赛博
+    StyleLava,       // LAVA / 熔岩
+    StyleForest,     // FOREST / 森林
+    StyleMono,       // MONO / 灰白
+    PresetFast,      // FAST / 快
+    PresetNormal,    // NORMAL / 中
+    PresetSlow,      // SLOW / 慢
+    SizeSmall,       // SMALL / 小
+    SizeMedium,      // MED / 中
+    SizeLarge,       // LARGE / 大
+    EditorSave,      // SAVE / 保存
+    EditorCancel,    // CANCEL / 取消
+    EditorDelete,    // DELETE / 删除此图
+    DeleteConfirm,   // DELETE THIS MAP? / 删除这张地图？
+    IssueSpawnBlocked,   // SPAWN INSIDE OBSTACLE / 出生点被障碍物挡住
+    IssueSpawnBounds,    // SPAWN TOO CLOSE TO WALL / 出生点离墙太近
+    IssueObstacleBounds, // OBSTACLE OUTSIDE ARENA / 障碍物超出场地
+    IssueTooMany,        // MAX 12 OBSTACLES / 障碍物最多 12 个
+    IssueWrite,          // SAVE FAILED / 保存失败
+    EditorArena,         // ARENA / 场地
+    ObstacleCount,       // OBSTACLES / 障碍物
 };
 
 namespace detail {
@@ -88,6 +122,38 @@ constexpr UiEntry kUiEntries[] = {
     {"ARENAS", "地图一览"},
     {"SIZE", "尺寸"},
     {"SHRINK", "缩圈"},
+    {"NEW MAP", "新建地图"},
+    {"EDIT", "编辑"},
+    {"CUSTOM", "自建"},
+    {"MAP EDITOR", "地图编辑器"},
+    {"CLICK TO PLACE - DRAG TO MOVE - RIGHT CLICK TO DELETE - SNAP TO GRID", "点一下放置 · 拖动移动 · 右键删除 · 吸附网格"},
+    {"TOOL", "工具"},
+    {"SELECT", "选择"},
+    {"CIRCLE", "圆形"},
+    {"BAR -", "横条"},
+    {"BAR |", "竖条"},
+    {"STYLE", "配色"},
+    {"CYBER", "赛博"},
+    {"LAVA", "熔岩"},
+    {"FOREST", "森林"},
+    {"MONO", "灰白"},
+    {"FAST", "快"},
+    {"NORMAL", "中"},
+    {"SLOW", "慢"},
+    {"SMALL", "小"},
+    {"MED", "中"},
+    {"LARGE", "大"},
+    {"SAVE", "保存"},
+    {"CANCEL", "取消"},
+    {"DELETE", "删除此图"},
+    {"DELETE THIS MAP?", "删除这张地图？"},
+    {"SPAWN INSIDE OBSTACLE", "出生点被障碍物挡住"},
+    {"SPAWN TOO CLOSE TO WALL", "出生点离墙太近"},
+    {"OBSTACLE OUTSIDE ARENA", "障碍物超出场地"},
+    {"MAX 12 OBSTACLES", "障碍物最多 12 个"},
+    {"SAVE FAILED", "保存失败"},
+    {"ARENA", "场地"},
+    {"OBSTACLES", "障碍物"},
 };
 
 } // namespace detail

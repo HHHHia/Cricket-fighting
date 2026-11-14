@@ -7,6 +7,24 @@
 
 namespace orbduel {
 
+namespace {
+
+// SDL_BUTTON_LEFT/MIDDLE/RIGHT → 0/1/2；其他键（滚轮、侧键）返回 -1，不参与状态记录。
+int buttonIndex(Uint8 button) {
+    if (button == SDL_BUTTON_LEFT) {
+        return 0;
+    }
+    if (button == SDL_BUTTON_MIDDLE) {
+        return 1;
+    }
+    if (button == SDL_BUTTON_RIGHT) {
+        return 2;
+    }
+    return -1;
+}
+
+} // namespace
+
 Renderer::Renderer() = default;
 
 Renderer::~Renderer() { shutdown(); }
@@ -57,6 +75,7 @@ bool Renderer::init(int width, int height, const char* title, bool hidden, bool 
     width_ = width;
     height_ = height;
     fullscreen_ = fullscreen && !hidden;
+    focused_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS) != 0;
     updateViewport();
     lastTickMs_ = SDL_GetTicks();
     initialized_ = true;
@@ -64,24 +83,37 @@ bool Renderer::init(int width, int height, const char* title, bool hidden, bool 
 }
 
 void Renderer::updateViewport() {
-    int windowWidth = 0;
-    int windowHeight = 0;
-    SDL_GetWindowSize(window_, &windowWidth, &windowHeight);
-    if (windowWidth <= 0 || windowHeight <= 0 || width_ <= 0 || height_ <= 0) {
+    if (renderer_ == nullptr || window_ == nullptr) {
         return;
     }
-    const float scaleX = static_cast<float>(windowWidth) / static_cast<float>(width_);
-    const float scaleY = static_cast<float>(windowHeight) / static_cast<float>(height_);
+    // 输出像素尺寸才是绘制坐标真正落到的空间；高 DPI 下 window size 会小于它。
+    int outWidth = 0;
+    int outHeight = 0;
+    SDL_GetRendererOutputSize(renderer_, &outWidth, &outHeight);
+    if (outWidth <= 0 || outHeight <= 0 || width_ <= 0 || height_ <= 0) {
+        return;
+    }
+    const float scaleX = static_cast<float>(outWidth) / static_cast<float>(width_);
+    const float scaleY = static_cast<float>(outHeight) / static_cast<float>(height_);
     const float scale = scaleX < scaleY ? scaleX : scaleY;
 
     viewport_.w = static_cast<int>(std::lround(static_cast<float>(width_) * scale));
     viewport_.h = static_cast<int>(std::lround(static_cast<float>(height_) * scale));
-    viewport_.x = (windowWidth - viewport_.w) / 2;
-    viewport_.y = (windowHeight - viewport_.h) / 2;
+    viewport_.x = (outWidth - viewport_.w) / 2;
+    viewport_.y = (outHeight - viewport_.h) / 2;
     viewportScale_ = scale;
+    logicalOffset_ = Vec2{static_cast<float>(viewport_.x) / scale,
+                          static_cast<float>(viewport_.y) / scale};
 
-    SDL_RenderSetViewport(renderer_, &viewport_);
+    // 只用 SDL 的缩放功能；居中偏移由 device() 在绘制坐标上补。
+    // 不能指望 SDL_RenderSetViewport 做平移：D3D 后端（SDL 2.32）下 viewport 的
+    // x/y 不生效，只有 w/h 参与缩放计算，结果就是内容永远贴左上角。
+    SDL_RenderSetViewport(renderer_, nullptr);
     SDL_RenderSetScale(renderer_, scale, scale);
+}
+
+Vec2 Renderer::device(Vec2 point) const {
+    return Vec2{point.x + logicalOffset_.x, point.y + logicalOffset_.y};
 }
 
 void Renderer::setFullscreen(bool on) {
@@ -94,6 +126,15 @@ void Renderer::setFullscreen(bool on) {
 }
 
 bool Renderer::isFullscreen() const { return fullscreen_; }
+
+void Renderer::setLogicalSize(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    width_ = width;
+    height_ = height;
+    updateViewport();
+}
 
 void Renderer::shutdown() {
     for (auto& entry : fonts_) {
@@ -133,6 +174,11 @@ bool Renderer::isInitialized() const { return initialized_; }
 bool Renderer::pumpEvents() {
     pressedKeys_.clear();
     mouseClicked_ = false;
+    windowMoving_ = false;
+    for (int i = 0; i < 3; ++i) {
+        mousePressed_[i] = false;
+        mouseReleased_[i] = false;
+    }
     SDL_Event event;
     while (SDL_PollEvent(&event) != 0) {
         if (event.type == SDL_QUIT) {
@@ -141,13 +187,35 @@ bool Renderer::pumpEvents() {
             pressedKeys_.push_back(event.key.keysym.scancode);
         } else if (event.type == SDL_MOUSEMOTION) {
             mousePosition_ = toLogical(event.motion.x, event.motion.y);
-        } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+        } else if (event.type == SDL_MOUSEBUTTONDOWN) {
             mousePosition_ = toLogical(event.button.x, event.button.y);
-            mouseClicked_ = true;
-        } else if (event.type == SDL_WINDOWEVENT &&
-                   (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                    event.window.event == SDL_WINDOWEVENT_RESIZED)) {
-            updateViewport();
+            const int index = buttonIndex(event.button.button);
+            if (index >= 0) {
+                mouseDown_[index] = true;
+                mousePressed_[index] = true;
+            }
+            if (event.button.button == SDL_BUTTON_LEFT) {
+                mouseClicked_ = true;
+            }
+        } else if (event.type == SDL_MOUSEBUTTONUP) {
+            mousePosition_ = toLogical(event.button.x, event.button.y);
+            const int index = buttonIndex(event.button.button);
+            if (index >= 0) {
+                mouseDown_[index] = false;
+                mouseReleased_[index] = true;
+            }
+        } else if (event.type == SDL_WINDOWEVENT) {
+            if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+                focused_ = true;
+            } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                focused_ = false;
+            } else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                       event.window.event == SDL_WINDOWEVENT_RESIZED) {
+                windowMoving_ = true;
+                updateViewport();
+            } else if (event.window.event == SDL_WINDOWEVENT_MOVED) {
+                windowMoving_ = true;
+            }
         }
     }
     return !closed_;
@@ -176,7 +244,31 @@ void Renderer::requestClose() { closed_ = true; }
 Vec2 Renderer::mousePosition() const { return mousePosition_; }
 bool Renderer::wasMouseClicked() const { return mouseClicked_; }
 
+bool Renderer::isMouseDown(Uint8 button) const {
+    const int index = buttonIndex(button);
+    return index >= 0 && mouseDown_[index];
+}
+
+bool Renderer::wasMousePressed(Uint8 button) const {
+    const int index = buttonIndex(button);
+    return index >= 0 && mousePressed_[index];
+}
+
+bool Renderer::wasMouseReleased(Uint8 button) const {
+    const int index = buttonIndex(button);
+    return index >= 0 && mouseReleased_[index];
+}
+
 void Renderer::beginFrame(Rgba clearColor) {
+    // 拖动 / 缩放窗口时整帧跳过绘制：Windows 的窗口移动是模态循环，D3D9 的
+    // SDL_RenderPresent 会在里面阻塞好几秒，系统于是把这个进程标成「未响应」
+    // （WER: AppHangTransient）。这一帧什么都不发，画面停在上一次的内容，
+    // 拖动过程中本来也没人看画面。
+    drawingSuppressed_ = shouldSkipDrawing();
+    if (drawingSuppressed_) {
+        return;
+    }
+
     // SDL_RenderClear 会忽略 viewport、清整个窗口（SDL_render.h），所以 letterbox 区域
     // 拿到的是 clearColor 而不是纯黑——先清一次黑没有任何作用，只会被下面这次覆盖。
     // 想要纯黑边只能在 updateViewport 之后自己画边框矩形。
@@ -188,7 +280,33 @@ void Renderer::beginFrame(Rgba clearColor) {
     SDL_RenderClear(renderer_);
 }
 
-void Renderer::endFrame() { SDL_RenderPresent(renderer_); }
+void Renderer::endFrame() {
+    if (drawingSuppressed_) {
+        drawingSuppressed_ = false;
+        return;
+    }
+    SDL_RenderPresent(renderer_);
+}
+
+bool Renderer::shouldSkipDrawing() const {
+    // 失焦（Alt+Tab 切走 / 被盖住）：D3D9 的 Present 会阻塞到窗口重新可见，
+    // 来回快切就是在反复阻塞，系统会判「未响应」。
+    if (!focused_) {
+        return true;
+    }
+    if (windowMoving_) {
+        return true;
+    }
+    // 系统拖拽 / 缩放窗口时会 SetCapture，SDL 把它映射成 MOUSE_CAPTURE。
+    // 这期间 Present 会一直阻塞到松手（实测一次拖动卡了 3.4 秒）。
+    if (window_ != nullptr) {
+        const Uint32 flags = SDL_GetWindowFlags(window_);
+        if ((flags & SDL_WINDOW_MOUSE_CAPTURE) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 int Renderer::width() const { return width_; }
 int Renderer::height() const { return height_; }
@@ -203,12 +321,17 @@ float Renderer::fps() const {
 }
 
 void Renderer::drawCircle(Vec2 center, float radius, Rgba color) {
-    if (radius <= 0.5f) {
+    if (drawingSuppressed_ || radius <= 0.5f) {
         return;
+    }
+    // 防御：半径来自数据（障碍物 / 特效），异常的大值会让扫描线跑几百万次直接卡死
+    if (radius > 4096.0f) {
+        radius = 4096.0f;
     }
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
 
+    const Vec2 at = device(center);
     // 扫描线填充：每行画一条水平线
     const int r = static_cast<int>(radius + 0.5f);
     for (int dy = -r; dy <= r; ++dy) {
@@ -216,22 +339,26 @@ void Renderer::drawCircle(Vec2 center, float radius, Rgba color) {
         if (halfWidth <= 0.0f) {
             continue;
         }
-        const float y = center.y + static_cast<float>(dy);
-        SDL_RenderDrawLineF(renderer_, center.x - halfWidth, y, center.x + halfWidth, y);
+        const float y = at.y + static_cast<float>(dy);
+        SDL_RenderDrawLineF(renderer_, at.x - halfWidth, y, at.x + halfWidth, y);
     }
 }
 
 void Renderer::drawCircleLines(Vec2 center, float radius, Rgba color) {
+    if (drawingSuppressed_) {
+        return;
+    }
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
 
+    const Vec2 at = device(center);
     constexpr int kSegments = 48;
-    float prevX = center.x + radius;
-    float prevY = center.y;
+    float prevX = at.x + radius;
+    float prevY = at.y;
     for (int i = 1; i <= kSegments; ++i) {
         const float angle = (2.0f * kPi) * static_cast<float>(i) / static_cast<float>(kSegments);
-        const float x = center.x + std::cos(angle) * radius;
-        const float y = center.y + std::sin(angle) * radius;
+        const float x = at.x + std::cos(angle) * radius;
+        const float y = at.y + std::sin(angle) * radius;
         SDL_RenderDrawLineF(renderer_, prevX, prevY, x, y);
         prevX = x;
         prevY = y;
@@ -248,15 +375,20 @@ void Renderer::drawRing(Vec2 center, float radius, float thickness, Rgba color) 
 }
 
 void Renderer::drawLine(Vec2 from, Vec2 to, float thickness, Rgba color) {
+    if (drawingSuppressed_) {
+        return;
+    }
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
 
+    const Vec2 a = device(from);
+    const Vec2 b = device(to);
     if (thickness <= 1.0f) {
-        SDL_RenderDrawLineF(renderer_, from.x, from.y, to.x, to.y);
+        SDL_RenderDrawLineF(renderer_, a.x, a.y, b.x, b.y);
         return;
     }
 
-    const Vec2 delta = to - from;
+    const Vec2 delta = b - a;
     const float len = lengthOf(delta);
     if (len <= 0.0001f) {
         return;
@@ -264,31 +396,43 @@ void Renderer::drawLine(Vec2 from, Vec2 to, float thickness, Rgba color) {
     const Vec2 dir = delta / len;
     const Vec2 normal{-dir.y, dir.x};
 
-    const int layers = static_cast<int>(thickness);
+    int layers = static_cast<int>(thickness);
+    if (layers > 64) {
+        layers = 64;   // 防御：厚度来自数据，异常值会让循环爆掉
+    }
     const float half = (static_cast<float>(layers) - 1.0f) * 0.5f;
     for (int i = 0; i < layers; ++i) {
         const Vec2 offset = normal * (static_cast<float>(i) - half);
         SDL_RenderDrawLineF(renderer_,
-                            from.x + offset.x, from.y + offset.y,
-                            to.x + offset.x, to.y + offset.y);
+                            a.x + offset.x, a.y + offset.y,
+                            b.x + offset.x, b.y + offset.y);
     }
 }
 
 void Renderer::drawRect(Rect rect, Rgba color) {
+    if (drawingSuppressed_) {
+        return;
+    }
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-    SDL_FRect r{rect.x, rect.y, rect.w, rect.h};
+    const Vec2 at = device(Vec2{rect.x, rect.y});
+    SDL_FRect r{at.x, at.y, rect.w, rect.h};
     SDL_RenderFillRectF(renderer_, &r);
 }
 
 void Renderer::drawRectLines(Rect rect, float thickness, Rgba color) {
+    if (drawingSuppressed_) {
+        return;
+    }
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
     if (thickness <= 1.0f) {
-        SDL_FRect r{rect.x, rect.y, rect.w, rect.h};
+        const Vec2 at = device(Vec2{rect.x, rect.y});
+        SDL_FRect r{at.x, at.y, rect.w, rect.h};
         SDL_RenderDrawRectF(renderer_, &r);
         return;
     }
+    // 粗边框走 drawLine（它自己会加偏移），这里传未偏移的逻辑坐标
     const Vec2 topLeft{rect.x, rect.y};
     const Vec2 topRight{rect.x + rect.w, rect.y};
     const Vec2 bottomRight{rect.x + rect.w, rect.y + rect.h};
@@ -300,7 +444,7 @@ void Renderer::drawRectLines(Rect rect, float thickness, Rgba color) {
 }
 
 void Renderer::drawConvexPoly(const Vec2* points, int count, Rgba color) {
-    if (renderer_ == nullptr || points == nullptr || count < 3) {
+    if (drawingSuppressed_ || renderer_ == nullptr || points == nullptr || count < 3) {
         return;
     }
     // 凸多边形从 0 号顶点扇形三角化，正好 count-2 个三角形
@@ -310,7 +454,7 @@ void Renderer::drawConvexPoly(const Vec2* points, int count, Rgba color) {
     for (int i = 1; i + 1 < count; ++i) {
         for (const Vec2& p : {points[0], points[i], points[i + 1]}) {
             SDL_Vertex vertex{};
-            vertex.position = SDL_FPoint{p.x, p.y};
+            vertex.position = toSdl(device(p));
             vertex.color = c;
             vertices.push_back(vertex);
         }
@@ -320,7 +464,7 @@ void Renderer::drawConvexPoly(const Vec2* points, int count, Rgba color) {
 }
 
 void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, float scale, Rgba tint) {
-    if (texture == nullptr || scale <= 0.0f) {
+    if (drawingSuppressed_ || texture == nullptr || scale <= 0.0f) {
         return;
     }
 
@@ -333,7 +477,8 @@ void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, 
 
     const float w = static_cast<float>(texWidth) * scale;
     const float h = static_cast<float>(texHeight) * scale;
-    SDL_FRect dst{center.x - w * 0.5f, center.y - h * 0.5f, w, h};
+    const Vec2 at = device(center);
+    SDL_FRect dst{at.x - w * 0.5f, at.y - h * 0.5f, w, h};
 
     SDL_SetTextureColorMod(texture, tint.r, tint.g, tint.b);
     SDL_SetTextureAlphaMod(texture, tint.a);
@@ -430,7 +575,7 @@ bool needsFallbackFont(const std::string& text) {
 } // namespace
 
 void Renderer::drawText(const std::string& text, Vec2 position, int fontSize, Rgba color) {
-    if (text.empty()) {
+    if (drawingSuppressed_ || text.empty()) {
         return;
     }
     const bool fallback = hasFallbackFont() && needsFallbackFont(text);
@@ -458,7 +603,8 @@ void Renderer::drawText(const std::string& text, Vec2 position, int fontSize, Rg
     SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer_, surface);
     if (texture != nullptr) {
         // 落点取整：浮点坐标下每个字的边缘会被重采样一次，字距看上去一跳一跳
-        SDL_FRect dst{std::floor(position.x), std::floor(position.y),
+        const Vec2 at = device(position);
+        SDL_FRect dst{std::floor(at.x), std::floor(at.y),
                       static_cast<float>(surface->w), static_cast<float>(surface->h)};
         SDL_RenderCopyF(renderer_, texture, nullptr, &dst);
         SDL_DestroyTexture(texture);

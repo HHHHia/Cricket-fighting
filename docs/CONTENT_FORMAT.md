@@ -321,6 +321,12 @@ content/
 > 两个「只解析、不生效」的字段：`theme.bgTexture`（背景目前只有 `bgColor`，图不会加载）和
 > `spawns[].character`（出生点固定角色，`Match` 不读）。写它们不会报错，但也不会有任何效果。
 
+> **地图编辑器写出来的图**（ADR-017）只用本节这些字段：`size` 是 960×540 / 1280×720 / 1920×1080
+> 三档之一，`theme` 只写 `bgColor` / `wallColor` / `wallThickness`，`obstacles` 只有**轴对齐**的
+> `rect` 与 `circle`，`shrink` 来自「尺寸 × 节奏」预设表。文件落在 `content/maps/custom-N/`，
+> `id` 与显示名（`Custom Map N` / `自定地图 N`）自动生成——手改 `id` 会和目录名对不上，
+> `validate_content.ps1` 会拦。
+
 ---
 
 ## 4. 校验：两套规则 + 一份 schema

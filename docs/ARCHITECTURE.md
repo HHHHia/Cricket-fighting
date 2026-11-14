@@ -226,10 +226,10 @@ orbduel/
 │   ├── core/       Types Time Rng Event Log
 │   ├── physics/    Body Arena World Collision
 │   ├── render/     Renderer Fx DebugDraw AssetCache
-│   ├── content/    DataModel ContentLoader
+│   ├── content/    DataModel ContentLoader MapWriter
 │   ├── match/      Match MatchRule StallGuard Zone Skill
-│   └── game/       Game Menu Input
-├── src/                        实现（各模块 .cpp，共 21 个）
+│   └── game/       Game Menu MapEditor BackgroundBalls Input
+├── src/                        实现（各模块 .cpp，共 24 个）
 ├── content/                    数据包 + schema
 ├── docs/                       文档
 ├── tools/                      校验脚本

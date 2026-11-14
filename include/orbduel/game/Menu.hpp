@@ -51,6 +51,9 @@ public:
     bool wantsBegin() const;   // 选角页点了 FIGHT：Game 按当前选择开局
     bool wantsBack() const;    // 选角页 / 图鉴页 / 地图页点了 BACK（或按 ESC）：Game 切回主菜单
     bool wantsQuit() const;
+    // 地图页右下角「新建地图」/ 选中自建图时旁边的「编辑」：Game 打开编辑器
+    bool wantsNewMap() const;
+    bool wantsEditMap() const;
     // 点了语言按钮：Game 负责翻转语言并重新绘制
     bool wantsLanguageToggle() const;
     void clearRequests();
@@ -58,6 +61,10 @@ public:
     // 当前选中的角色 id；内容为空时返回空串。
     const std::string& leftId() const;
     const std::string& rightId() const;
+    // 地图页当前选中的地图 id；内容为空时返回空串。
+    const std::string& selectedMapId() const;
+    // 保存完新图后让地图页直接停在那张图上（找不到就忽略）。
+    void selectMap(const std::string& id);
 
 private:
     const ContentPack* pack_ = nullptr;
@@ -73,6 +80,8 @@ private:
     bool languageRequested_ = false;
     bool rosterRequested_ = false;
     bool mapsRequested_ = false;
+    bool newMapRequested_ = false;
+    bool editMapRequested_ = false;
     bool cjkFontAvailable_ = true;
 };
 

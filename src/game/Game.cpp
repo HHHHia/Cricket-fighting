@@ -12,10 +12,13 @@
 #include "Names.hpp"
 #include "UiText.hpp"
 #include "orbduel/content/ContentLoader.hpp"
+#include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
 #include "orbduel/core/Log.hpp"
 #include "orbduel/core/Rng.hpp"
 #include "orbduel/core/Time.hpp"
+#include "orbduel/game/BackgroundBalls.hpp"
+#include "orbduel/game/MapEditor.hpp"
 #include "orbduel/game/Menu.hpp"
 #include "orbduel/match/Match.hpp"
 #include "orbduel/physics/Arena.hpp"
@@ -40,6 +43,10 @@ constexpr Rgba kSkillFill{255, 210, 110, 255};
 
 // 结算后多久自动回选角页（秒）
 constexpr float kReturnToSelectSeconds = 5.0f;
+
+// 菜单背景球的随机种子：固定值 = 每次启动都长同一对球，方便截图和复现。
+// 它有自己的 Rng，跟对局用的 `--seed` 完全无关（不会改变对局结果）。
+constexpr std::uint64_t kBackgroundSeed = 0x0BADC0DE5EEDULL;
 
 // 朝向平滑：每秒最多转这么多弧度，撞墙反弹时才不会 180° 瞬闪
 constexpr float kFacingTurnRate = 20.0f;
@@ -158,7 +165,16 @@ int Game::run(const Options& options) {
 
     const MapDef* map = nullptr;
     if (options.mapId.empty()) {
-        map = &pack.maps.front();
+        // 没指定就用内置图：玩家自建图（custom-*）多了以后，默认开局不能变成他自己的图
+        for (const MapDef& candidate : pack.maps) {
+            if (!isCustomMapId(candidate.id)) {
+                map = &candidate;
+                break;
+            }
+        }
+        if (map == nullptr) {
+            map = &pack.maps.front();
+        }
     } else {
         map = pack.findMap(options.mapId);
     }
@@ -197,8 +213,9 @@ int Game::run(const Options& options) {
     log::info("seed = " + std::to_string(seed));
 
     Renderer renderer;
-    if (!renderer.init(static_cast<int>(map->size.x), static_cast<int>(map->size.y),
-                       "OrbDuel", options.headless, options.fullscreen)) {
+    // 菜单固定按 1280×720 设计（所有页面布局都按这个尺寸写死）；
+    // 对局里再切成地图自己的逻辑分辨率，进出对局时切换（见 Screen 初始化处与 startChosenMatch）。
+    if (!renderer.init(1280, 720, "OrbDuel", options.headless, options.fullscreen)) {
         log::error(std::string("SDL 初始化失败: ") + SDL_GetError());
         return 2;
     }
@@ -279,23 +296,39 @@ int Game::run(const Options& options) {
 
     Menu menu;
     menu.open(pack, left->id, right->id, cjkFontAvailable);
-    // 五态：主菜单 / 选角页 / 图鉴页 / 地图页 / 对局。headless 没有任何输入来源，停在菜单等于什么都不做，所以直接开局。
-    enum class Screen { MainMenu, Select, Roster, Maps, Match };
+    menu.selectMap(map->id);
+    MapEditor editor;
+    // 菜单背景球：两球纯物理对撞，只给非对局 / 非编辑器的页面当背景（ADR-020）。
+    // 迟初始化：--headless / --no-menu 直接开局，压根不会生成背景球。
+    BackgroundBalls background;
+    // 六态：主菜单 / 选角页 / 图鉴页 / 地图页 / 地图编辑器 / 对局。headless 没有任何输入来源，
+    // 停在菜单等于什么都不做，所以直接开局。
+    enum class Screen { MainMenu, Select, Roster, Maps, Editor, Match };
     Screen screen = Screen::Match;
     if (options.startInMenu && !options.headless) {
         screen = Screen::MainMenu;
     }
+    if (screen == Screen::Match) {
+        // 跳过菜单直接开局：逻辑分辨率立刻对齐地图尺寸
+        renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+    }
 
-    // 选角页点了 FIGHT：换角色 → 换贴图 → 重新开局。
+    // 选角页点了 FIGHT：换角色 / 换地图 → 换贴图 → 重新开局。
     auto startChosenMatch = [&]() -> bool {
         const CharacterDef* chosenLeft = pack.findCharacter(menu.leftId());
         const CharacterDef* chosenRight = pack.findCharacter(menu.rightId());
-        if (chosenLeft == nullptr || chosenRight == nullptr) {
+        const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
+        if (chosenLeft == nullptr || chosenRight == nullptr || chosenMap == nullptr) {
             return false;
         }
         left = chosenLeft;
         right = chosenRight;
-        log::info("match: " + left->id + " vs " + right->id);
+        if (chosenMap != map) {
+            map = chosenMap;
+        }
+        // 每次开局都把逻辑分辨率对齐当前地图（回菜单时会切回 1280×720，所以不能只在换图时设）
+        renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+        log::info("match: " + left->id + " vs " + right->id + " on " + map->id);
         leftTexture = loader.root() + "/" + left->sourceDir + "/" + left->skin.texture;
         rightTexture = loader.root() + "/" + right->sourceDir + "/" + right->skin.texture;
         assets.get(leftTexture);
@@ -308,6 +341,7 @@ int Game::run(const Options& options) {
     Clock clock(1.0f / 120.0f, kMaxStepsPerFrame);
     log::info("speed = " + speedButtonText(speed, false));
     std::uint32_t lastTicks = SDL_GetTicks();
+    std::uint32_t lastFrameEndMs = 0;
     float fpsTimer = 0.0f;
     float fpsValue = 0.0f;
     int fpsFrames = 0;
@@ -346,8 +380,13 @@ int Game::run(const Options& options) {
         // 页面切换只在 Game 做一次，避免同一帧里 Menu 把这次 ESC 又当成一次 BACK。
         if (renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
             if (screen == Screen::Match) {
+                renderer.setLogicalSize(1280, 720);   // 菜单按 1280×720 布局
                 menu.open(pack, left->id, right->id, cjkFontAvailable);
+                menu.selectMap(map->id);
                 screen = Screen::Select;
+            } else if (screen == Screen::Editor) {
+                // 编辑器自己决定：确认框开着就只关确认框，否则取消本次编辑回地图页
+                editor.requestBack();
             } else if (screen == Screen::Select || screen == Screen::Roster ||
                        screen == Screen::Maps) {
                 screen = Screen::MainMenu;
@@ -369,7 +408,57 @@ int Game::run(const Options& options) {
             }
         };
 
-        if (screen != Screen::Match) {
+        if (screen == Screen::Editor) {
+            editor.update(renderer, chinese);
+            if (editor.finish() != MapEditor::Finish::None) {
+                // 地图文件已经变了：重新读盘，再把所有指向 pack 的指针重新绑一遍。
+                // left / right / map 都是裸指针，loadAll() 之后全部悬空，这里不重绑就一定崩。
+                const MapEditor::Finish finish = editor.finish();
+                const std::string savedId = editor.savedId();
+                if (finish != MapEditor::Finish::Canceled) {
+                    const std::string leftKeep = left->id;
+                    const std::string rightKeep = right->id;
+                    const std::string mapKeep = map->id;
+                    if (!loader.loadAll() || pack.maps.empty() || pack.characters.empty()) {
+                        log::error("重新加载内容失败，退出");
+                        renderer.requestClose();
+                        break;
+                    }
+                    map = pack.findMap(mapKeep);
+                    if (map == nullptr) {
+                        map = &pack.maps.front();
+                    }
+                    left = pack.findCharacter(leftKeep);
+                    if (left == nullptr) {
+                        left = &pack.characters.front();
+                    }
+                    right = pack.findCharacter(rightKeep);
+                    if (right == nullptr) {
+                        right = &pack.characters.front();
+                    }
+                    menu.open(pack, left->id, right->id, cjkFontAvailable);
+                    if (finish == MapEditor::Finish::Saved) {
+                        menu.selectMap(savedId);
+                    } else {
+                        menu.selectMap(mapKeep);
+                    }
+                }
+                screen = Screen::Maps;
+                continue;   // 本帧不画编辑器，跳过去画下一页
+            }
+
+            renderer.beginFrame(editor.background());
+            editor.draw(renderer, chinese);
+            captureIfDue();
+            renderer.endFrame();
+        } else if (screen != Screen::Match) {
+            // 背景球只在菜单类页面活（主菜单 / 选角 / 图鉴 / 地图）；编辑器那支分支在上面，见不到它
+            if (!background.ready()) {
+                background.reset(kBackgroundSeed);
+                log::info("background balls: seed=" + std::to_string(background.seed()));
+            }
+            background.update(static_cast<double>(frameSeconds));
+
             // 本帧用哪一页，以进来时为准；请求改了 screen 从下一帧生效
             Menu::Page page = Menu::Page::Main;
             if (screen == Screen::Select) {
@@ -396,6 +485,19 @@ int Game::run(const Options& options) {
                 menu.clearRequests();
                 screen = Screen::Maps;
             }
+            if (menu.wantsNewMap()) {
+                menu.clearRequests();
+                editor.openNew(pack, loader.root());
+                screen = Screen::Editor;
+            }
+            if (menu.wantsEditMap()) {
+                menu.clearRequests();
+                const MapDef* editing = pack.findMap(menu.selectedMapId());
+                if (editing != nullptr) {
+                    editor.openExisting(*editing, loader.root());
+                    screen = Screen::Editor;
+                }
+            }
             if (menu.wantsBack()) {
                 menu.clearRequests();
                 screen = Screen::MainMenu;
@@ -414,6 +516,8 @@ int Game::run(const Options& options) {
             }
 
             renderer.beginFrame(menu.background());
+            // 先画背景球，菜单面板压在它上面：球只在面板缝隙和空白处露出来
+            background.draw(renderer);
             menu.draw(renderer, assets, loader.root(), chinese, page);
             captureIfDue();
             renderer.endFrame();
@@ -720,7 +824,9 @@ int Game::run(const Options& options) {
                     if (options.runSeconds > 0.0f) {
                         renderer.requestClose();   // 自动化模式：一局打完就退，不空等到 --seconds
                     } else {
+                        renderer.setLogicalSize(1280, 720);
                         menu.open(pack, left->id, right->id, cjkFontAvailable);
+                        menu.selectMap(map->id);
                         screen = Screen::Select;
                     }
                 } else {
@@ -774,6 +880,16 @@ int Game::run(const Options& options) {
             fpsTimer = 0.0f;
         }
         (void)fpsValue;
+
+        // 长时间卡顿留痕：一帧超过 1 秒就写进日志，事后能知道卡在哪一帧、多久。
+        // Windows 判「未响应」的阈值是 5 秒，所以这里能抓到 1~4 秒的毛刺。
+        const std::uint32_t frameEndMs = SDL_GetTicks();
+        if (lastFrameEndMs != 0 && frameEndMs - lastFrameEndMs > 1000) {
+            log::warn("frame gap " + std::to_string(frameEndMs - lastFrameEndMs) + "ms (screen " +
+                      std::to_string(static_cast<int>(screen)) + ", t=" +
+                      std::to_string(static_cast<int>(gameSeconds)) + "s)");
+        }
+        lastFrameEndMs = frameEndMs;
     }
 
     log::info("run finished: phase=" + std::to_string(static_cast<int>(match.phase())) +
