@@ -1130,7 +1130,14 @@ int Game::run(const Options& options) {
                 const float scale = (body->radius * 2.0f * fighter.def->skin.scale) /
                                     static_cast<float>(std::max(1, texWidth));
 
-                renderer.drawSprite(texture, body->pos, radToDeg(bodyAngle[slot]), scale, tint);
+                // 通用假光晕：同一张图放大两层叠在身后，任何贴图角色都自动生效。
+                // 和 ADR-026 同一个思路 —— SDL_Renderer 没有 shader / 模糊，只能靠半透明叠加。
+                const float angleDeg = radToDeg(bodyAngle[slot]);
+                renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.38f,
+                                    Rgba{tint.r, tint.g, tint.b, 50});
+                renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.18f,
+                                    Rgba{tint.r, tint.g, tint.b, 86});
+                renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
             }
 
             fx.draw(renderer);
