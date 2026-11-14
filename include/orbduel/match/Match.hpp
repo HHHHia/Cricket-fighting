@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "orbduel/core/Types.hpp"
+#include "orbduel/match/Hazard.hpp"
 #include "orbduel/match/MatchRule.hpp"
 #include "orbduel/match/Skill.hpp"
 #include "orbduel/match/StallGuard.hpp"
@@ -68,6 +69,8 @@ struct Fighter {
     bool alive = true;
     PierceMod pierce{};
     GravityMod gravity{};
+    float wallBounceBoost = 0.0f;  // 反弹糖：额外的墙恢复系数 [0,1]，写进 Body
+    float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
     float coreTick = 0.0f;    // 自己作为黑洞，距离下次核心伤害还要多久
     float coreGuard = 0.0f;   // 自己作为受害者，距离下次能被核心伤害/传送还要多久
 };
@@ -110,7 +113,13 @@ public:
     StallGuard& stallGuard();
     ZoneController& zone();
     const StallGuard& stallGuard() const;
+    SkillSystem& skills(int index);
     const SkillSystem& skills(int index) const;
+
+    // 地图随机事件（威胁区域 / 传送门 / 拾取物）。只读：位置与阶段由 HazardSystem 自己推进，
+    // 对外只暴露给渲染看；非 const 版本给设置页按 kind 开关用。
+    HazardSystem& hazards();
+    const HazardSystem& hazards() const;
 
 private:
     // setup() 一定先于 update() 调用；这里只兜住「没给 rng」的情况，避免解空指针。
@@ -123,6 +132,14 @@ private:
     // minDist。找不到就原地不动（宁可没传送，也不能塞进墙里）。
     void teleportRandom(int victimIndex, Vec2 awayFrom, float minDist);
 
+    // 拾取物的效果：复用技能那套 ModifierOp。目前只有 heal / shield / add_speed /
+    // bounce_boost / cooldown_reset 有「到点立刻生效」的实现，其余 op 只解析不生效
+    // （和技能那边一致，日志里提示一次）。
+    void applyPickup(const HazardEffect& effect);
+
+    // 障碍被缩圈压碎：以障碍位置为圆心做一次范围伤害（地图配了 crush 才生效）。
+    void applyCrushBlast(const Event& event);
+
     EventBus& events_;
     World& world_;
     Arena& arena_;
@@ -132,6 +149,9 @@ private:
     SkillSystem skills_[2];
     StallGuard stall_;
     ZoneController zone_;
+    HazardSystem hazards_;
+    // 每个 hazard 模板只提示一次「这个 op 还没实现」，避免日志被刷屏
+    std::vector<char> pickupOpWarned_;
     Rng* rng_ = nullptr;
 
     MatchPhase phase_ = MatchPhase::Idle;

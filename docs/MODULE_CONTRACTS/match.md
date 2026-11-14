@@ -8,6 +8,8 @@
 - 伤害结算、连击倍率、胜负判定
 - 技能冷却与修饰器生效
 - 缩圈调度（`Zone`）与防僵局（`StallGuard`）
+- 地图随机事件（`Hazard`）：什么时候在哪生成威胁区域 / 泥沼 / 传送门 / 拾取物
+- 缩圈压碎障碍的爆伤（地图配了 `crush` 才生效）
 
 ## 不负责
 
@@ -24,6 +26,7 @@
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
 | `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState` |
+| `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`reset(seed)`、`update(dt, elapsed, arena, targets[2])`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, inside[2] }`、`HazardEffect{ kind, defIndex, target, amount, to }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 
 ## 不变量
 
@@ -53,6 +56,26 @@
 19. 质量成长：`stats.massMax > stats.mass` 时每步把 `body.mass` 从 `mass` 线性改到 `massMax`（`massRamp` 秒），并同步 `invMass`。
 20. 传送、爆炸都必须走 `applyDamage()`；传送只改 `Body.pos`（并清 `force`），不改速度。
 21. 角色 `skills[]` 引用了不存在的技能时，**内容加载就失败**（`content` 报 error、游戏退出码 3）；`setup()` 里的 warn 只是防御。
+22. 地图随机事件（`Hazard`）的位置**不在数据里**：`HazardSystem` 用自己的 `Rng` 抽样，种子在 `setup()` / `reset()`
+    时从 `rngRef().state()` 派生（所以 `--seed` 也决定位置），重排时清空实例。**不许用 `Match::rngRef()` 那条流抽样**
+    ——那会改掉物理/技能的随机序列，`--headless --seed N` 的回归数字全部作废（ADR-023）。
+23. `HazardSystem` 只输出 `HazardEffect`，不直接扣血、不直接改 `Body`：伤害照旧走 `applyDamage(amount, countsForCombo=false)`，
+    传送只改 `Body.pos` 并清 `force`（不改速度），拾取走 `ModifierOp`。
+24. 生成点必须完整落在当前 `Arena::bounds()` 内、不压障碍、离活着的球 ≥ `minPlayerDist + 半径和`；
+    抽不到就跳过这一拍，**不许**为了「一定要出」而塞进场外或墙角。
+25. 所有事件先 `Warning` 再 `Active`：预警期间不掉血、不传送、不能拾取。
+26. `portal` 只在「从门外刚走进来」那一下触发（`HazardInstance::inside[2]` 记上一帧在不在里面），
+    `portalGuard` 是第二道保险；出口被缩圈压到场地外时夹回场地内，不许把球塞进墙里。
+27. `zone_slow`（泥沼）每步把速度乘 `1 − (1 − factor) × dt`，**速度低于 80 px/s 就不再减**：
+    没有摩擦的物理里，纯指数衰减会把球永久粘在泥里。
+28. 拾取物复用的 op 里只有 `heal` / `shield` / `add_speed` / `bounce_boost` / `cooldown_reset` 生效，
+    其余 5 个只解析并 warning 一次（和技能那边同一个缺口）。
+    `bounce_boost` 写进 `Fighter.wallBounceBoost / wallBounceLeft`，`Match` 每步把剩余加成写进
+    `Body.wallBounceBoost`，到点清零（物理只读 `Body` 那个字段）。
+29. 压碎爆伤（`MapDef::crush`）：`Match::onEvent()` 接 `ObstacleCrushed`，以事件位置为圆心、
+    `radius` 内按 `1 − 距离/radius` 线性衰减，走 `applyDamage(..., countsForCombo = false)`。
+    `crush.enabled == false` 时整段跳过；障碍位置必须由 `Arena::update()` 的副本带出来
+    （障碍那时已经被 erase，只有 id 是没用的）。
 
 ## 禁止
 

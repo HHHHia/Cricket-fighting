@@ -286,6 +286,12 @@ bool SkillSystem::consumeBlast(float& radius, float& damage) {
     return false;
 }
 
+void SkillSystem::resetCooldowns() {
+    for (SkillState& state : states_) {
+        state.cooldownLeft = 0.0f;
+    }
+}
+
 void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     if (slot < 0 || slot >= static_cast<int>(states_.size())) {
         return;

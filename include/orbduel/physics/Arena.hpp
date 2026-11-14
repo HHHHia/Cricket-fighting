@@ -56,9 +56,10 @@ public:
     bool isShrinking() const;
     float inset01() const;
 
-    // 每步调用，推进缩圈插值；返回本步被压出边界的障碍 id。
-    // 调用方（Zone / World）负责把这些 id 转成 ObstacleCrushed 事件。
-    std::vector<int> update(float dt);
+    // 每步调用，推进缩圈插值；返回本步被压出边界的障碍**副本**（已经从场地移除）。
+    // 副本里带 id 与位置 —— 调用方要用它发 ObstacleCrushed（压碎爆伤需要爆炸中心）。
+    // 调用方（Zone / World / Game）负责把副本转成 ObstacleCrushed 事件。
+    std::vector<Obstacle> update(float dt);
 
     // 球是否完整落在当前边界内。
     bool contains(Vec2 point, float radius) const;

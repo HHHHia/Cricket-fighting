@@ -61,8 +61,8 @@ void Arena::setShrinkTarget(float inset01, float duration) {
     }
 }
 
-std::vector<int> Arena::update(float dt) {
-    std::vector<int> crushed;
+std::vector<Obstacle> Arena::update(float dt) {
+    std::vector<Obstacle> crushed;
 
     if (shrinking_) {
         shrinkTime_ += dt;
@@ -103,7 +103,7 @@ std::vector<int> Arena::update(float dt) {
             continue;
         }
 
-        crushed.push_back(obstacle.id);
+        crushed.push_back(obstacle);
         obstacles_.erase(obstacles_.begin() + static_cast<std::ptrdiff_t>(i));
     }
 

@@ -24,6 +24,10 @@ struct Body {
     // 恢复系数 [0,1]。球球碰撞取两者较小值。
     float restitution = 0.95f;
 
+    // 墙反弹的额外恢复系数：World 用 min(1, wallRestitution + 本值)。0 = 不加成。
+    // 谁开这个开关由 match 每步决定（反弹糖是游戏规则，物理不认识「糖」）。
+    float wallBounceBoost = 0.0f;
+
     // > 0 时不做球-球分离：直接穿过对方，并沿碰撞法线把对方推开这么多速度（px/s）。
     // 谁生效由 match 每步决定（速度阈值是游戏规则，物理不认识技能）。
     float phasePush = 0.0f;

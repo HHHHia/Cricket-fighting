@@ -22,6 +22,26 @@ float growthOf(float elapsed, float seconds) {
     return clampf(elapsed / seconds, 0.0f, 1.0f);
 }
 
+// 泥沼的减速地板：低于这个速度就不再减，避免球被粘死在泥潭中央出不来。
+constexpr float kSlowFloor = 80.0f;
+
+// 日志用：拾取物吃到的 op 名字（内容调试时一眼能看出哪条事件在起作用）
+const char* opName(ModifierOp op) {
+    switch (op) {
+        case ModifierOp::AddSpeed: return "add_speed";
+        case ModifierOp::Shield: return "shield";
+        case ModifierOp::Lifesteal: return "lifesteal";
+        case ModifierOp::SlowField: return "slow_field";
+        case ModifierOp::Teleport: return "teleport";
+        case ModifierOp::Resize: return "resize";
+        case ModifierOp::BounceBoost: return "bounce_boost";
+        case ModifierOp::Heal: return "heal";
+        case ModifierOp::Pierce: return "pierce";
+        case ModifierOp::CooldownReset: return "cooldown_reset";
+    }
+    return "?";
+}
+
 } // namespace
 
 Match::Match(EventBus& events, World& world, Arena& arena)
@@ -57,6 +77,16 @@ void Match::setup(const CharacterDef& left,
     zone_.configure(map.shrink);
 
     map_ = &map;
+
+    // 地图随机事件：位置用独立 Rng 抽样，**种子取自本局随机源的状态** —— 这样 --seed
+    // 也决定事件位置，而抽样本身不消耗那条流，物理/技能的随机序列不受影响（ADR-023）。
+    const std::uint64_t matchSeed = rng.state();
+    hazards_.configure(map.hazards);
+    hazards_.reset(static_cast<std::uint32_t>(matchSeed ^ (matchSeed >> 32)));
+    pickupOpWarned_.assign(map.hazards.size(), 0);
+    if (!map.hazards.empty()) {
+        log::info("hazards: " + std::to_string(map.hazards.size()) + " templates");
+    }
 
     const float wall = map.theme.wallThickness;
     Rect bounds;
@@ -184,6 +214,10 @@ void Match::reset() {
     skills_[0].reset();
     skills_[1].reset();
     stall_.reset();
+    if (map_ != nullptr) {
+        const std::uint64_t matchSeed = rngRef().state();
+        hazards_.reset(static_cast<std::uint32_t>(matchSeed ^ (matchSeed >> 32)));
+    }
     elapsed_ = 0.0f;
     phase_ = MatchPhase::Idle;
     result_ = MatchResult{};
@@ -359,6 +393,18 @@ void Match::update(float dt) {
         bodies[i]->phasePush = phase ? fighter.pierce.push : 0.0f;
     }
 
+    // 反弹糖：只在墙反弹里生效，所以每步把「还剩多少加成」写进 Body（World 读它）。
+    for (int i = 0; i < 2; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.wallBounceLeft > 0.0f) {
+            fighter.wallBounceLeft = std::max(0.0f, fighter.wallBounceLeft - dt);
+            if (fighter.wallBounceLeft <= 0.0f) {
+                fighter.wallBounceBoost = 0.0f;
+            }
+        }
+        bodies[i]->wallBounceBoost = fighter.wallBounceLeft > 0.0f ? fighter.wallBounceBoost : 0.0f;
+    }
+
     zone_.update(dt, stall_.lullSeconds());
     // 场地缩到装不下两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
     // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
@@ -367,6 +413,39 @@ void Match::update(float dt) {
     if (field.w < need || field.h < need) {
         finishByHp();
         return;
+    }
+
+    // 地图随机事件：位置抽样和阶段推进都在 HazardSystem 里，效果在这里统一结算。
+    // 伤害照样走 applyDamage()（环境伤害，不计连击），传送只改 Body.pos，拾取走修饰器。
+    HazardTarget hazardTargets[2];
+    for (int i = 0; i < 2; ++i) {
+        hazardTargets[i].pos = bodies[i]->pos;
+        hazardTargets[i].radius = bodies[i]->radius;
+        hazardTargets[i].alive = fighters_[i].alive;
+    }
+    hazards_.update(dt, elapsed_, arena_, hazardTargets);
+    for (const HazardEffect& effect : hazards_.effects()) {
+        if (effect.target < 0 || effect.target > 1) {
+            continue;
+        }
+        if (effect.kind == HazardKind::ZoneDamage) {
+            applyDamage(fighters_[effect.target].bodyId, effect.amount, false);
+        } else if (effect.kind == HazardKind::ZoneSlow) {
+            // 泥沼：每秒把速度缩到 factor 比例（按步积分），到底速度就不再减
+            if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
+                if (lengthOf(body->vel) > kSlowFloor) {
+                    const float keep = 1.0f - (1.0f - clampf(effect.amount, 0.0f, 1.0f)) * dt;
+                    body->vel = body->vel * keep;
+                }
+            }
+        } else if (effect.kind == HazardKind::Portal) {
+            if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
+                body->pos = effect.to;
+                body->force = Vec2{0.0f, 0.0f};
+            }
+        } else {
+            applyPickup(effect);
+        }
     }
 
     FightStatus status[2];
@@ -393,7 +472,14 @@ void Match::update(float dt) {
 }
 
 void Match::onEvent(const Event& event) {
-    if (event.type != EventType::Hit || phase_ != MatchPhase::Fighting) {
+    if (phase_ != MatchPhase::Fighting) {
+        return;
+    }
+    if (event.type == EventType::ObstacleCrushed) {
+        applyCrushBlast(event);
+        return;
+    }
+    if (event.type != EventType::Hit) {
         return;
     }
 
@@ -629,6 +715,111 @@ const SkillSystem& Match::skills(int index) const {
         return kEmpty;
     }
     return skills_[index];
+}
+
+const HazardSystem& Match::hazards() const { return hazards_; }
+HazardSystem& Match::hazards() { return hazards_; }
+
+SkillSystem& Match::skills(int index) {
+    static SkillSystem kEmpty{};
+    if (index < 0 || index > 1) {
+        return kEmpty;
+    }
+    return skills_[index];
+}
+
+void Match::applyCrushBlast(const Event& event) {
+    if (map_ == nullptr || !map_->crush.enabled) {
+        return;
+    }
+    const float radius = map_->crush.radius;
+    const float damage = map_->crush.damage;
+    if (radius <= 0.0f || damage <= 0.0f) {
+        return;
+    }
+
+    // 以障碍原来的位置为圆心，按距离线性衰减。环境伤害：不计连击。
+    log::info("obstacle crushed: blast r=" + std::to_string(static_cast<int>(radius)) +
+              " at " + std::to_string(static_cast<int>(event.pos.x)) + "," +
+              std::to_string(static_cast<int>(event.pos.y)));
+    for (int i = 0; i < 2; ++i) {
+        if (!fighters_[i].alive) {
+            continue;
+        }
+        const Body* body = world_.body(fighters_[i].bodyId);
+        if (body == nullptr) {
+            continue;
+        }
+        const float dist = lengthOf(body->pos - event.pos);
+        if (dist > radius) {
+            continue;
+        }
+        const float falloff = 1.0f - dist / radius;
+        applyDamage(fighters_[i].bodyId, damage * falloff, false);
+    }
+}
+
+void Match::applyPickup(const HazardEffect& effect) {
+    const std::vector<HazardDef>& defs = hazards_.defs();
+    if (effect.defIndex < 0 || effect.defIndex >= static_cast<int>(defs.size())) {
+        return;
+    }
+    if (effect.target < 0 || effect.target > 1) {
+        return;
+    }
+
+    Fighter& fighter = fighters_[effect.target];
+    Body* body = world_.body(fighter.bodyId);
+    if (!fighter.alive || body == nullptr) {
+        return;
+    }
+
+    const HazardDef& def = defs[static_cast<std::size_t>(effect.defIndex)];
+    log::info("pickup: fighter " + std::to_string(effect.target) + " got " + opName(def.op) +
+              " (" + std::to_string(static_cast<int>(effect.amount)) + ")");
+    switch (def.op) {
+        case ModifierOp::Heal:
+            fighter.hp = std::min(fighter.maxHp, fighter.hp + effect.amount);
+            break;
+        case ModifierOp::Shield:
+            fighter.shield += effect.amount;
+            break;
+        case ModifierOp::AddSpeed: {
+            // 沿当前速度方向加脉冲；停住的时候朝对手冲，否则这个拾取白吃
+            Vec2 dir = normalized(body->vel);
+            if (lengthSq(dir) < 0.5f) {
+                const Body* foe = world_.body(fighters_[1 - effect.target].bodyId);
+                dir = foe != nullptr ? normalized(foe->pos - body->pos) : Vec2{1.0f, 0.0f};
+            }
+            body->vel += dir * effect.amount;
+            break;
+        }
+        case ModifierOp::CooldownReset:
+            // 减 CD 球：主动技能的冷却直接清零，下一帧就能放
+            skills_[effect.target].resetCooldowns();
+            break;
+        case ModifierOp::BounceBoost: {
+            // 反弹糖：墙恢复系数加这么多（钳到 1），持续 def.duration
+            fighter.wallBounceBoost = clampf(effect.amount, 0.0f, 1.0f);
+            if (def.duration > 0.0f) {
+                fighter.wallBounceLeft = def.duration;
+            } else {
+                fighter.wallBounceLeft = 5.0f;
+            }
+            break;
+        }
+        default: {
+            // 其余 op 需要「持续一段时间」的状态（lifesteal / slow_field / resize / teleport …），
+            // 技能那边也还没实现；这里只提示一次，不假装生效。
+            const std::size_t slot = static_cast<std::size_t>(effect.defIndex);
+            if (slot < pickupOpWarned_.size() && pickupOpWarned_[slot] == 0) {
+                pickupOpWarned_[slot] = 1;
+                log::warn("hazards[" + std::to_string(effect.defIndex) +
+                          "] 的 op 还没有「拾取即生效」的实现，本次未生效");
+            }
+            break;
+        }
+    }
 }
 
 } // namespace orbduel

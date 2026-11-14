@@ -138,6 +138,7 @@ content/
 | `bounce_boost` | `value` 0–1, `duration` | 撞墙额外恢复系数 | 反弹强化 |
 | `heal` | `value` HP | 直接回血 | 兜底原语 |
 | `pierce` | `value` HP, `minSpeed` px/s, `push` px/s | 撞到对手**不弹开、直接穿过**；速度 ≥ `minSpeed` 时每次穿过扣对手 `value` 血，并沿法线给对方加 `push` 速度 | 只有 `passive` 用；速度不够就退回普通碰撞 |
+| `cooldown_reset` | — | 把主动技能的冷却清零 | 目前只有地图拾取物在用；写进技能的 `modifiers` 里**不生效** |
 
 `curve`：`linear`（默认）/ `ease_out` / `ease_in_out`。只影响数值随时间的变化曲线。
 
@@ -316,6 +317,8 @@ content/
 | `shrink.minInset` | float | ✘ | 0–1，默认 0.40 | 缩到多少停；`1` = 缩到 0，场地消失即结算 |
 | `shrink.damagePerSec` | float | ✘ | 0–50，默认 4 | 压到球的持续伤害；**未实现**（目前只推回，不持续扣血，见 ADR-010 / STATUS） |
 | `shrink.lullTrigger` | float | ✘ | 0–60，默认 8 | 静默超过它就提前缩 |
+| `crush` | object | ✘ | 见 §3.2 | 缩圈压碎障碍时的爆伤；不写 = 关闭 |
+| `hazards[]` | array | ✘ | 0–8 条，见 §3.1 | 随机事件模板；不写 = 没有随机事件 |
 | `seed` | int | ✘ | 任意 | 不给则用地图的 `seed`；地图也没有就用固定的 `20261124`——**不是时间戳**，同一份内容每次都是同一局。想要不同局请显式给 |
 
 > 两个「只解析、不生效」的字段：`theme.bgTexture`（背景目前只有 `bgColor`，图不会加载）和
@@ -326,6 +329,90 @@ content/
 > `rect` 与 `circle`，`shrink` 来自「尺寸 × 节奏」预设表。文件落在 `content/maps/custom-N/`，
 > `id` 与显示名（`Custom Map N` / `自定地图 N`）自动生成——手改 `id` 会和目录名对不上，
 > `validate_content.ps1` 会拦。
+
+### 3.1 hazards（随机事件模板）
+
+> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。四种 `kind` 都能跑：
+> `zone_damage` / `zone_slow` / `portal` / `pickup`。
+
+位置**不写进数据**——运行时才抽。抽样用一条**独立的 `Rng`**，种子从本局随机源派生
+（所以 `--seed` 也决定位置），但抽样本身不吃物理/技能那条流：同 seed 每局位置一致，
+`--headless` 回归也可复现。
+
+```json
+"hazards": [
+  { "kind": "zone_damage", "firstAt": 12, "interval": 9, "warnTime": 1.5,
+    "activeTime": 2.0, "radius": 110, "value": 18, "maxAlive": 2 },
+  { "kind": "zone_slow", "firstAt": 10, "interval": 12, "radius": 130, "factor": 0.45 },
+  { "kind": "portal", "firstAt": 20, "interval": 15, "radius": 70,
+    "pairDist": 340, "activeTime": 3, "portalGuard": 0.8 },
+  { "kind": "pickup", "op": "heal", "firstAt": 8, "interval": 10,
+    "radius": 36, "activeTime": 2.5, "value": 30 },
+  { "kind": "pickup", "op": "bounce_boost", "firstAt": 24, "radius": 30,
+    "value": 0.12, "duration": 5 }
+]
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `enabled` | bool | `true` | **内容级开关**：`false` = 这条彻底不生成（设置页将来按它逐条开关） |
+| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` |
+| `firstAt` | float | 12 | 第一次出现的对局时间（0–600） |
+| `interval` | float | 0 | 之后每隔多久再出一次（0–120）；`0` = 只出一次 |
+| `maxAlive` | int | 1 | 同时最多存在几个（1–8）；`interval` 比存活时间短时会叠加 |
+| `warnTime` | float | 1.5 | 预警时长：只画轮廓、不生效（0.1–8） |
+| `activeTime` | float | 2.0 | 生效 / 存在时长（0.2–30） |
+| `radius` | float | 90 | 圆半径（20–600） |
+| `value` | float | 0 | `zone_damage`：每秒伤害；`pickup`：数值（回血量 / 护盾点数 / 额外恢复系数） |
+| `factor` | float | 0.6 | **仅 zone_slow**：区域内每秒把速度缩到这个比例（必须在 0 和 1 之间） |
+| `op` | string | `heal` | **仅 pickup**：复用的 `modifiers[].op`（见 §2.2） |
+| `duration` | float | 0 | **仅 pickup**：`bounce_boost` 必需且 > 0；立刻结算的 op 忽略它 |
+| `pairDist` | float | 320 | **仅 portal**：两个门的间距（必须 ≥ 2 × `radius`） |
+| `minPlayerDist` | float | 120 | 生成时离球至少多远（防止脸贴脸） |
+| `portalGuard` | float | 0.8 | **仅 portal**：传完之后的免疫时长 |
+
+**硬规则**（`validate_content.ps1` 和加载器都会拦 kind / op 写错，数值范围只有校验器查）：
+
+- 生成点必须**完整在当前场地内**、不压障碍、离活着的球 ≥ `minPlayerDist + 半径和`。
+  抽 48 次都不行就**跳过这一拍**（缩圈缩到后期这是常态，不是 bug）。
+  所以 `radius` 别超过场地短边的一半减球半径 —— 太大了根本放不下，事件等于没配。
+- 一切事件都有预警期：`Warning` 期间不掉血、不减速、不传送、不能拾取。
+- `zone_damage` 的伤害走 `Match::applyDamage(..., countsForCombo = false)`，**不计连击**；
+  `zone_slow` 每步把速度乘 `1 − (1 − factor) × dt`，**速度低于 80 px/s 就停止减速**（否则球会粘死在泥里）；
+  `portal` 只改 `Body.pos`（并清 `force`），不动速度；
+  `pickup` 复用的 op 里目前 **`heal` / `shield` / `add_speed` / `bounce_boost` / `cooldown_reset` 生效**，
+  其余 5 个只解析（日志提示一次）。
+- `bounce_boost` 只影响**吃到糖的那个球**的墙反弹（`min(1, wallRestitution + value)`），不影响球-球碰撞；
+  它需要改 `Body.wallBounceBoost`，`match` 每步写、到点清零。
+- `cooldown_reset` 把该角色**所有主动技能**的冷却清零，下一帧就会重放。
+- `portal` 只在「从门外刚走进来」那一下触发，`portalGuard` 是第二道保险——
+  只有 guard 的话，停在门口不动的球会被两门无限来回弹。
+- 按 kind 的群开关在运行时：`HazardSystem::setKindEnabled(kind, bool)`（给以后的设置页用）；
+  单条开关是 `enabled`。两层都关掉才算真关。
+
+### 3.2 crush（缩圈压碎障碍的爆伤）
+
+不写这个块 = 关闭，老地图行为不变。
+
+```json
+"crush": { "enabled": true, "radius": 110, "damage": 22 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `enabled` | 关掉就只是障碍消失、不炸 |
+| `radius` | 爆炸半径（20–600） |
+| `damage` | **圆心处**的伤害；按距离线性衰减到 0 |
+
+**硬规则**：障碍被缩圈压出边界时，以它**原来的位置**为圆心结算一次范围伤害，
+走 `applyDamage(..., countsForCombo = false)`（环境伤害、不计连击）。
+`Arena::update()` 返回被压碎障碍的副本（带 id 与位置），`Game` 转成 `ObstacleCrushed` 事件，
+`Match::onEvent()` 接住才结算。
+
+> 时机取决于缩圈节奏：`duel-basic` 的两个障碍分别在第 1 档和第 3 档被压碎（约 25 s / 45 s），
+> 一局若在 30 s 内结束就只会看到一次。想早点看到就把障碍摆得贴墙一点。
+
+
 
 ---
 
@@ -343,6 +430,9 @@ content/
 | 角色引用的技能存在 | error | error |
 | 每个角色最多 1 个主动技能 | error | error |
 | 未知的 kind / op / curve / vfx.type / vfx.on | error | error |
+| `hazards[]` 的 `kind` / `op` | error | error |
+| `hazards[]` 的数值范围（radius / warnTime / factor / pairDist …） | error | 不查（解析时只保默认值） |
+| `crush` 的 `radius` / `damage` | error | 不查 |
 | 数值范围（radius 6–120、size 640–3840 × 480–2160 等） | error | 部分（如 `radius < 6`、`spawns ≠ 2`） |
 | `characters/` 或 `maps/` 为空 | error | error |
 | 数组元素类型错（如 `"pos": ["a","b"]`） | 可能漏（依赖 PowerShell 强转） | warn + 退回默认值，不崩 |

@@ -60,6 +60,7 @@ add_library(orbduel_engine STATIC
     src/render/Renderer.cpp
     src/content/ContentLoader.cpp
     src/content/MapWriter.cpp
+    src/match/Hazard.cpp
     src/match/Match.cpp
     src/match/MatchRule.cpp
     src/match/Skill.cpp

@@ -89,6 +89,9 @@ public:
     // 吸力结束的那一步取走爆炸参数；只返回一次。
     bool consumeBlast(float& radius, float& damage);
 
+    // 清空所有技能的冷却（减 CD 拾取物用）。只清 cooldownLeft，正在进行的施放不动。
+    void resetCooldowns();
+
     const std::vector<SkillState>& states() const;
     int bodyId() const;
 

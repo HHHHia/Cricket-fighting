@@ -128,7 +128,8 @@ TriggerKind parseTriggerKind(const std::string& text, std::vector<LoadIssue>& is
 }
 
 ModifierOp parseModifierOp(const std::string& text, std::vector<LoadIssue>& issues,
-                           const std::string& source) {
+                           const std::string& source,
+                           const char* field = "modifiers[].op") {
     if (text == "add_speed") { return ModifierOp::AddSpeed; }
     if (text == "shield") { return ModifierOp::Shield; }
     if (text == "lifesteal") { return ModifierOp::Lifesteal; }
@@ -138,8 +139,20 @@ ModifierOp parseModifierOp(const std::string& text, std::vector<LoadIssue>& issu
     if (text == "bounce_boost") { return ModifierOp::BounceBoost; }
     if (text == "heal") { return ModifierOp::Heal; }
     if (text == "pierce") { return ModifierOp::Pierce; }
-    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("modifiers[].op", text));
+    if (text == "cooldown_reset") { return ModifierOp::CooldownReset; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage(field, text));
     return ModifierOp::AddSpeed;
+}
+
+// 地图随机事件的 kind。位置不写：运行时用独立 Rng 抽样（ADR-023）。
+HazardKind parseHazardKind(const std::string& text, std::vector<LoadIssue>& issues,
+                           const std::string& source) {
+    if (text == "zone_damage") { return HazardKind::ZoneDamage; }
+    if (text == "zone_slow") { return HazardKind::ZoneSlow; }
+    if (text == "portal") { return HazardKind::Portal; }
+    if (text == "pickup") { return HazardKind::Pickup; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("hazards[].kind", text));
+    return HazardKind::ZoneDamage;
 }
 
 Curve parseCurve(const std::string& text, std::vector<LoadIssue>& issues,
@@ -529,6 +542,37 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
             def.shrink.animTime = readFloat(shrink, "animTime", 1.5f);
             def.shrink.damagePerSec = readFloat(shrink, "damagePerSec", 4.0f);
             def.shrink.lullTrigger = readFloat(shrink, "lullTrigger", 8.0f);
+        }
+
+        if (root.contains("crush") && root["crush"].is_object()) {
+            const json& crush = root["crush"];
+            def.crush.enabled = readBool(crush, "enabled", false);
+            def.crush.radius = readFloat(crush, "radius", 110.0f);
+            def.crush.damage = readFloat(crush, "damage", 25.0f);
+        }
+
+        if (root.contains("hazards") && root["hazards"].is_array()) {
+            for (const json& item : root["hazards"]) {
+                HazardDef hazard;
+                hazard.enabled = readBool(item, "enabled", true);
+                hazard.kind = parseHazardKind(readString(item, "kind", "zone_damage"),
+                                              issues, source);
+                hazard.firstAt = readFloat(item, "firstAt", 12.0f);
+                hazard.interval = readFloat(item, "interval", 0.0f);
+                hazard.maxAlive = readInt(item, "maxAlive", 1);
+                hazard.warnTime = readFloat(item, "warnTime", 1.5f);
+                hazard.activeTime = readFloat(item, "activeTime", 2.0f);
+                hazard.radius = readFloat(item, "radius", 90.0f);
+                hazard.value = readFloat(item, "value", 0.0f);
+                hazard.factor = readFloat(item, "factor", 0.6f);
+                hazard.op = parseModifierOp(readString(item, "op", "heal"), issues, source,
+                                            "hazards[].op");
+                hazard.duration = readFloat(item, "duration", 0.0f);
+                hazard.pairDist = readFloat(item, "pairDist", 320.0f);
+                hazard.minPlayerDist = readFloat(item, "minPlayerDist", 120.0f);
+                hazard.portalGuard = readFloat(item, "portalGuard", 0.8f);
+                def.hazards.push_back(hazard);
+            }
         }
 
         def.seed = static_cast<std::uint32_t>(readInt(root, "seed", 0));

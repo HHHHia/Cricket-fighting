@@ -1,7 +1,7 @@
 # 实现状态 / Status
 
 > **每次改动后更新这张表。** AI 开工第一件事是读这里，别猜哪些已经能跑。
-> 最后更新：2026-11-14（转为个人项目；`docs/ROADMAP.md` 并入本文件）
+> 最后更新：2026-11-15（地图随机事件 + 4 种拾取物 + 压碎爆伤，ADR-023/024/025）
 
 ## 总览
 
@@ -28,6 +28,7 @@
 | `match/StallGuard` | ✅ | ✅ | L2 静默吸引（L1 抖动在 physics） |
 | `match/Zone` | ✅ | ✅ | 缩圈调度（时间触发，带预警）；缩到 0 时由 `Match` 结算 |
 | `match/Skill` | ✅ | 🟡 | `charge` / `pierce` / `add_speed` / `gravity` / `omnipull` 生效；其余原语待接 |
+| `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage` / `zone_slow` / `portal` / `pickup` 四种 kind 生效，两层开关（`enabled` / `setKindEnabled`） |
 | `game/Game` | ✅ | ✅ | 主循环、装配、HUD（血条 + 技能冷却条）、结算、菜单/选角↔对局切换、蓄力虚线、技能名飘字 |
 | `game/Menu` | ✅ | ✅ | 主菜单（开始 / 查看角色 / 查看地图 / 退出）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」），读 `content/` 不写死 |
 | `game/MapEditor` | ✅ | ✅ | 第五页：全屏画布 + 左侧工具栏；放圆 / 横条 / 竖条、拖动、右键删、拖出生点与朝向；3 档尺寸 × 4 套配色 × 3 档缩圈；保存 / 取消 / 删除 |
@@ -77,6 +78,10 @@
 - 黑洞大招「万向天引」（`content/skills/omnipull.json`）：冷却固定 8 s，吸 2 → 5 s、半径 220 → 420、爆炸 22 → 60（都按对局时间 90 s 长满）；
   吸的过程中场内每秒掉 1~3 血，自己无敌、被动失效、整对不吃撞击伤害；炸完才进冷却；
 - **Wooden Dummy（木人桩）**：1000 血、没有任何技能，纯陪练；
+- **随机事件（只有 `duel-basic` 配了，ADR-023）**：回血球 / 护盾球 / 减 CD 球 / 反弹糖 / 泥沼按对局时间从场地上随机点冒出来，
+  每种都有 0.8–1.2 s 预警（外圈 + 一圈往里收的内圈 = 剩余时间）；泥沼把圈里的球减速，拾取物碰到即生效，
+  反弹糖让吃到它的球墙反弹变成 1.0（只对它自己）；缩圈压碎障碍时会炸一次范围伤害（`crush`），
+  `duel-basic` 的两个障碍大约在 25 s / 45 s 被压碎；日志里 `pickup:` / `obstacle crushed:` 就是这两类事件；
 - **内容规则**：每个角色**最多 1 个主动技能**（`trigger.kind` 是 `cooldown` / `manual`），被动技能不限个数；
   违反时 `validate_content.ps1` 报 error、游戏加载直接失败（退出码 3）。现有 3 个角色都合规：lancer 1 主 1 被、singularity 1 主 1 被、木人桩 0 主 0 被；
 - 任何技能施放时球上方弹出技能名，0.9 s 上浮淡出；大招吸力期间画一圈紫色吸力环；
@@ -173,6 +178,8 @@
 |---|---|---|---|
 | P0 | 热重载：`ContentLoader::poll()` + `AssetCache` 重载 + 屏幕报错 | 无 | 演示「拖文件夹」的核心动作 |
 | P0 | 技能剩余原语：`lifesteal` / `shield` / `slow_field` | `Match` 上下文 | 三个占位包 |
+| P1 | 给 `custom-*` 地图也配 hazards | 无 | 编辑器建的图默认没有；`MapWriter` 已保证保存不丢已有的事件 |
+| P1 | 设置页：把 `HazardSystem::setKindEnabled()` 和 `HazardDef.enabled` 接到 UI | 无 | 两层开关已留好，**只差 UI** |
 | P0 | 缩圈压到球的持续伤害（`damagePerSec`，不计连击） | 无 | ADR-010 |
 | P1 | `DebugDraw`（F1 碰撞箱 / F2 场地 / F3 事件）+ `--autotest <seconds>` | 无 | 没有单元测试，靠它们回归 |
 | P1 | 碰撞箱偏移 `hitbox.offset` 接进物理 | 无 | 现在只按半径算 |
@@ -193,7 +200,32 @@
 - 像素伤害掩码（`Body` 上预留接口，等玩法定了再接）；
 - 联网对战。
 
+## 2026-11-15 地图随机事件 + 拾取物 + 压碎爆伤（ADR-023 / 024 / 025）
+
+`duel-basic` 现在带 5 条 hazards（回血 / 护盾 / 减 CD / 反弹糖 / 泥沼）+ 一段 `crush` 爆伤。
+其余地图（`custom-*` 是编辑器管的、不进仓库）没有 hazards，行为完全不变。
+
+| 项 | 结果 |
+|---|---|
+| 构建（`-Wall -Wextra`） | ✅ 0 警告 |
+| `validate_content.ps1` | ✅ `3 characters, 7 skills, 2 maps` |
+| **新基准** `--headless 120 --seed 42` | `35s hits=7 hp0=70 hp1=0`，中途 1 次压碎爆伤（旧基准 `38s hits=16 hp0=14 hp1=0` 已作废） |
+| 种子分布（1–5，120 s） | 54 / 60 / 61 / 34 / 55 s 结算，每局吃到 1–7 次拾取物；seed 42 那一局一个都没吃到（拾取物半径 30–34 在 1268×708 的场地里不是必中的） |
+| 探针 `build-verify/hazard_probe.exe`（不进仓库） | ✅ **38 项全过**：预警先于生效 / 区内掉血 / 区外不掉血 / 传送门落点在场地内 / 停在门口不被来回弹 / 拾取后实例消失 / heal / shield / cooldown_reset 冷却归零并立刻重放 / bounce_boost 写进 Body 且到期归零 / 泥沼减速且不粘死 / 压碎爆伤按距离衰减且圈外不掉血 / `crush.enabled=false` 不炸 / `enabled=false` 与 `setKindEnabled(false)` 都不生成 / 同 seed 位置一致 / 无 hazards 时零影响 |
+| 坏 kind 门禁 | ✅ `zone_fire`：`validate` 退出码 1，游戏加载退出码 3 |
+| 编辑器保存不丢事件 | ✅ `MapWriter` 保存前把旧 `map.json` 的 `hazards` 原样搬回（代码改动，未跑编辑器实测） |
+| 画面 | ⚠️ **未人工看过**：本机 `--screenshot` 出来是全白（不带 hazards 的基线也一样），是环境问题。图标（十字 / 盾 / 沙漏 / 双箭头 / 横纹）是 `Game.cpp` 里程序化画的，没有引入外部素材 |
+
 ## 已知缺口
+
+- 地图随机事件只有四种 kind，只有圆形区域；移动障碍、开局随机（出生点 / 障碍布局）、
+  每局随机 seed 都没做（ADR-023 末尾列了原因）。
+- `pickup` 的 op 只有 `heal` / `shield` / `add_speed` / `bounce_boost` / `cooldown_reset` 生效；
+  `lifesteal` / `slow_field` / `resize` / `teleport` / `pierce` 配了只解析、日志提示一次。
+- 随机事件的绘制（含程序化图标）没有人工确认过（本机截图全白，见上一节）。
+- `crush` 只看地图配置的半径，不看障碍大小；要「大障碍炸得远」得再加按尺寸缩放的系数。
+- 拾取物半径 30 出头，在 1268×708 的场地里**不是必中**：seed 42 那一局 35 秒一个都没吃到。
+  嫌太少就调大 `radius` 或 `activeTime` —— `validate` 不会替你算这个。
 
 - 技能只有「蓄力冲刺」「贯穿」「引力井」「万向天引」和 `add_speed` 真的生效，`lifesteal` / `shield` / `slow_field` 三个包是占位（会在日志里提示一次）。
 - **木人桩没有任何伤害来源**（本来就是陪练）：没技能、不会主动打人，撞击伤害又被 `damageScale = 0` 关掉，实际为 0。

@@ -148,6 +148,88 @@ float nextSpeed(float speed) {
     return kSpeedSteps[0];
 }
 
+// 随机事件圆里的图标：程序化画，不用外部素材（也就没有版权与风格统一问题）。
+// 预警期也画，观众才知道「待会儿会冒出什么东西」。
+void drawHazardGlyph(Renderer& renderer, const HazardDef& def, Vec2 center, float radius,
+                     Rgba color) {
+    const Rgba ink{color.r, color.g, color.b, 235};
+    const float r = radius * 0.45f;
+
+    if (def.kind == HazardKind::ZoneDamage) {
+        for (int i = 0; i < 3; ++i) {
+            const float angle = degToRad(-90.0f + 45.0f * static_cast<float>(i));
+            renderer.drawLine(center, center + fromAngle(angle) * r, 2.0f, ink);
+        }
+        renderer.drawCircle(center, r * 0.22f, ink);
+        return;
+    }
+    if (def.kind == HazardKind::ZoneSlow) {
+        for (int i = -1; i <= 1; ++i) {
+            const float y = center.y + static_cast<float>(i) * r * 0.55f;
+            renderer.drawLine(Vec2{center.x - r, y}, Vec2{center.x + r, y}, 3.0f, ink);
+        }
+        return;
+    }
+    if (def.kind == HazardKind::Portal) {
+        renderer.drawCircleLines(center, r, ink);
+        renderer.drawCircleLines(center, r * 0.55f, ink);
+        return;
+    }
+
+    if (def.op == ModifierOp::Heal) {
+        renderer.drawLine(Vec2{center.x - r, center.y}, Vec2{center.x + r, center.y}, 4.0f, ink);
+        renderer.drawLine(Vec2{center.x, center.y - r}, Vec2{center.x, center.y + r}, 4.0f, ink);
+        return;
+    }
+    if (def.op == ModifierOp::Shield) {
+        Vec2 shield[5];
+        shield[0] = Vec2{center.x - r, center.y - r * 0.85f};
+        shield[1] = Vec2{center.x + r, center.y - r * 0.85f};
+        shield[2] = Vec2{center.x + r * 0.9f, center.y + r * 0.25f};
+        shield[3] = Vec2{center.x, center.y + r};
+        shield[4] = Vec2{center.x - r * 0.9f, center.y + r * 0.25f};
+        renderer.drawConvexPoly(shield, 5, ink);
+        return;
+    }
+    if (def.op == ModifierOp::CooldownReset) {
+        // 沙漏：上下两个三角
+        Vec2 upper[3] = {Vec2{center.x - r, center.y - r}, Vec2{center.x + r, center.y - r},
+                         Vec2{center.x, center.y}};
+        Vec2 lower[3] = {Vec2{center.x - r, center.y + r}, Vec2{center.x + r, center.y + r},
+                         Vec2{center.x, center.y}};
+        renderer.drawConvexPoly(upper, 3, ink);
+        renderer.drawConvexPoly(lower, 3, ink);
+        return;
+    }
+    if (def.op == ModifierOp::BounceBoost) {
+        // 两道斜出去的箭头
+        renderer.drawLine(Vec2{center.x - r * 0.15f, center.y + r * 0.15f},
+                          Vec2{center.x + r * 0.9f, center.y - r * 0.9f}, 3.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y - r * 0.9f},
+                          Vec2{center.x + r * 0.3f, center.y - r * 0.9f}, 3.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y - r * 0.9f},
+                          Vec2{center.x + r * 0.9f, center.y - r * 0.3f}, 3.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.15f, center.y - r * 0.15f},
+                          Vec2{center.x - r * 0.9f, center.y + r * 0.9f}, 3.0f, ink);
+        renderer.drawLine(Vec2{center.x - r * 0.9f, center.y + r * 0.9f},
+                          Vec2{center.x - r * 0.3f, center.y + r * 0.9f}, 3.0f, ink);
+        renderer.drawLine(Vec2{center.x - r * 0.9f, center.y + r * 0.9f},
+                          Vec2{center.x - r * 0.9f, center.y + r * 0.3f}, 3.0f, ink);
+        return;
+    }
+    if (def.op == ModifierOp::AddSpeed) {
+        renderer.drawLine(Vec2{center.x - r * 0.8f, center.y},
+                          Vec2{center.x + r * 0.9f, center.y}, 4.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y},
+                          Vec2{center.x + r * 0.2f, center.y - r * 0.55f}, 4.0f, ink);
+        renderer.drawLine(Vec2{center.x + r * 0.9f, center.y},
+                          Vec2{center.x + r * 0.2f, center.y + r * 0.55f}, 4.0f, ink);
+        return;
+    }
+
+    renderer.drawCircle(center, r * 0.5f, ink);
+}
+
 } // namespace
 
 int Game::run(const Options& options) {
@@ -248,6 +330,9 @@ int Game::run(const Options& options) {
 
     // 命中事件 → 结算伤害（Match 不是事件源，必须显式订阅）
     events.subscribe(EventType::Hit, [&match](const Event& event) { match.onEvent(event); });
+    // 障碍被缩圈压碎 → 压碎爆伤（地图没配 crush 就什么都不做）
+    events.subscribe(EventType::ObstacleCrushed,
+                     [&match](const Event& event) { match.onEvent(event); });
 
     // 技能名飘字：Match 只发事件，文字内容在这里查（技能名在 SkillDef 里）
     std::vector<CastText> castTexts;
@@ -543,12 +628,16 @@ int Game::run(const Options& options) {
                     match.update(stepDt);
                     world.step(stepDt);
 
-                    const std::vector<int> crushed = arena.update(stepDt);
-                    for (int obstacleId : crushed) {
+                    // 压碎事件带障碍的真实位置：压碎爆伤要用它当爆炸中心
+                    const std::vector<Obstacle> crushed = arena.update(stepDt);
+                    for (const Obstacle& obstacle : crushed) {
                         Event event;
                         event.type = EventType::ObstacleCrushed;
-                        event.a = obstacleId;
-                        event.pos = arena.bounds().center();
+                        event.a = obstacle.id;
+                        event.pos = obstacle.pos;
+                        event.value = obstacle.shape == ObstacleShape::Circle
+                                          ? obstacle.radius
+                                          : std::max(obstacle.size.x, obstacle.size.y) * 0.5f;
                         events.publish(event);
                     }
 
@@ -582,14 +671,9 @@ int Game::run(const Options& options) {
                             castTexts.end());
 
             // ---- 绘制 ----
-            // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放。裁到场地内，贴边的技能范围圈
-            // 会在墙处断掉，而不是画到窗口黑边里。
+            // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放
             renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
             renderer.beginFrame(map->theme.bgColor);
-            // 裁剪框比场地多放半个墙厚：墙是以边线为中心画的，裁在场地上会把墙削掉一半
-            const float clipPad = map->theme.wallThickness * 0.5f + 1.0f;
-            renderer.setClipRect(Rect{-clipPad, -clipPad, map->size.x + clipPad * 2.0f,
-                                      map->size.y + clipPad * 2.0f});
 
             const Rect bounds = arena.bounds();
             renderer.drawRectLines(bounds, map->theme.wallThickness, map->theme.wallColor);
@@ -603,6 +687,64 @@ int Game::run(const Options& options) {
                 } else {
                     renderer.drawCircle(obstacle.pos, obstacle.radius, color);
                     renderer.drawCircleLines(obstacle.pos, obstacle.radius, Rgba{80, 90, 130, 255});
+                }
+            }
+
+            // 地图随机事件（世界层，跟着地图缩放）：
+            // 预警期只画轮廓 + 一圈收缩的内圈 = 剩余预警时间；激活期才画实心。
+            // 传送门把两个门都画出来、中间连一条线，否则观众看不出「从哪到哪」。
+            const HazardSystem& hazards = match.hazards();
+            for (const HazardInstance& hazard : hazards.instances()) {
+                if (hazard.defIndex < 0 ||
+                    hazard.defIndex >= static_cast<int>(hazards.defs().size())) {
+                    continue;
+                }
+                const HazardDef& def = hazards.defs()[static_cast<std::size_t>(hazard.defIndex)];
+
+                Rgba color{255, 90, 90, 255};  // zone_damage
+                if (def.kind == HazardKind::ZoneSlow) {
+                    color = Rgba{160, 200, 90, 255};  // 泥沼：偏黄绿
+                } else if (def.kind == HazardKind::Portal) {
+                    color = Rgba{190, 120, 255, 255};
+                } else if (def.kind == HazardKind::Pickup) {
+                    color = Rgba{120, 240, 160, 255};
+                }
+
+                if (hazard.phase == HazardPhase::Warning) {
+                    const float ratio = def.warnTime > 0.01f
+                                            ? clampf(hazard.timer / def.warnTime, 0.0f, 1.0f)
+                                            : 0.0f;
+                    renderer.drawCircleLines(hazard.pos, def.radius,
+                                             Rgba{color.r, color.g, color.b, 120});
+                    // 内圈从满半径收到 0：不用文字也能读出「还有多久」
+                    renderer.drawCircleLines(hazard.pos, def.radius * ratio,
+                                             Rgba{color.r, color.g, color.b, 210});
+                    drawHazardGlyph(renderer, def, hazard.pos, def.radius, color);
+                    if (hazard.hasPartner) {
+                        renderer.drawLine(hazard.pos, hazard.partner, 1.0f,
+                                          Rgba{color.r, color.g, color.b, 60});
+                        renderer.drawCircleLines(hazard.partner, def.radius,
+                                                 Rgba{color.r, color.g, color.b, 120});
+                        drawHazardGlyph(renderer, def, hazard.partner, def.radius, color);
+                    }
+                    continue;
+                }
+
+                const unsigned char fill =
+                    def.kind == HazardKind::ZoneDamage ? 70u : 110u;
+                renderer.drawCircle(hazard.pos, def.radius,
+                                    Rgba{color.r, color.g, color.b, fill});
+                renderer.drawCircleLines(hazard.pos, def.radius,
+                                         Rgba{color.r, color.g, color.b, 235});
+                drawHazardGlyph(renderer, def, hazard.pos, def.radius, color);
+                if (hazard.hasPartner) {
+                    renderer.drawLine(hazard.pos, hazard.partner, 2.0f,
+                                      Rgba{color.r, color.g, color.b, 110});
+                    renderer.drawCircle(hazard.partner, def.radius,
+                                        Rgba{color.r, color.g, color.b, 110});
+                    renderer.drawCircleLines(hazard.partner, def.radius,
+                                             Rgba{color.r, color.g, color.b, 235});
+                    drawHazardGlyph(renderer, def, hazard.partner, def.radius, color);
                 }
             }
 
@@ -755,7 +897,6 @@ int Game::run(const Options& options) {
 
             // ---- HUD ----
             // HUD 固定按 1280×720 屏幕像素画，不跟地图缩放：1920 的图上 8px 字只剩 5px。
-            renderer.clearClipRect();
             renderer.setLogicalSize(static_cast<int>(kHudWidth), static_cast<int>(kHudHeight));
 
             const float barWidth = 340.0f;

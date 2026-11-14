@@ -44,11 +44,6 @@ public:
     // 选角页换地图时用：大图会被缩放到窗口里显示，不重建窗口。
     void setLogicalSize(int width, int height);
 
-    // 把绘制裁剪到逻辑坐标里的一个矩形。对局用它把球 / 障碍 / 特效关在场地内，
-    // 贴边的技能范围圈会在墙处整齐断掉，而不是画到窗口黑边里。clearClipRect 取消裁剪。
-    void setClipRect(Rect rect);
-    void clearClipRect();
-
     // 每帧调用一次，清空 SDL 事件队列并记录本帧按下的键。返回 false 表示窗口被关闭。
     bool pumpEvents();
     bool wasKeyPressed(SDL_Scancode code) const;
@@ -116,6 +111,8 @@ private:
     void updateViewport();
     // 逻辑坐标 → 加过 letterbox 偏移的绘制坐标。所有 draw* 内部都过这一层。
     Vec2 device(Vec2 point) const;
+    // 画一圈带宽度的圆环（一次 geometry 提交）。分成很多小段单独画会在弦接缝处露白点。
+    void drawRingBand(Vec2 center, float radius, float halfThickness, Rgba color);
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;

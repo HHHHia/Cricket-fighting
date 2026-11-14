@@ -342,6 +342,24 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
     };
     root["seed"] = map.seed;
 
+    // 随机事件（hazards）是手写内容，编辑器不认识：保存时把原文件里的这个字段原样搬回来，
+    // 否则在编辑器里改一次图就把随机事件弄丢了。新图没有旧文件，自然也没有 hazards。
+    {
+        const fs::path existing = dir / "map.json";
+        std::ifstream in(existing, std::ios::binary);
+        if (in) {
+            nlohmann::json old;
+            try {
+                in >> old;
+            } catch (const std::exception&) {
+                // 旧文件坏了就当没有，不阻止保存
+            }
+            if (old.is_object() && old.contains("hazards")) {
+                root["hazards"] = old["hazards"];
+            }
+        }
+    }
+
     const fs::path file = dir / "map.json";
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     if (!out) {

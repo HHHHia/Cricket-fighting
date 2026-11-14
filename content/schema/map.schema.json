@@ -114,6 +114,45 @@
         "lullTrigger": { "type": "number", "minimum": 0, "maximum": 60 }
       }
     },
-    "seed": { "type": "integer", "minimum": 0 }
+    "seed": { "type": "integer", "minimum": 0 },
+    "crush": {
+      "type": "object",
+      "description": "缩圈压碎障碍时的爆炸伤害；不写就是关的",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "radius": { "type": "number", "minimum": 20, "maximum": 600 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 }
+      }
+    },
+    "hazards": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "随机事件模板；位置不在数据里，运行时用独立 Rng 抽样（ADR-023）",
+      "items": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["zone_damage", "zone_slow", "portal", "pickup"] },
+          "enabled": { "type": "boolean", "description": "内容级开关，false = 这条完全不生成" },
+          "firstAt": { "type": "number", "minimum": 0, "maximum": 600 },
+          "interval": { "type": "number", "minimum": 0, "maximum": 120 },
+          "maxAlive": { "type": "integer", "minimum": 1, "maximum": 8 },
+          "warnTime": { "type": "number", "minimum": 0.1, "maximum": 8 },
+          "activeTime": { "type": "number", "minimum": 0.2, "maximum": 30 },
+          "radius": { "type": "number", "minimum": 20, "maximum": 600 },
+          "value": { "type": "number", "minimum": 0, "maximum": 5000 },
+          "factor": { "type": "number", "minimum": 0, "maximum": 1 },
+          "op": {
+            "enum": ["add_speed", "shield", "lifesteal", "slow_field", "teleport",
+                     "resize", "bounce_boost", "heal", "pierce", "cooldown_reset"],
+            "description": "仅 pickup：复用的修饰器 op"
+          },
+          "duration": { "type": "number", "minimum": 0, "maximum": 120 },
+          "pairDist": { "type": "number", "minimum": 50, "maximum": 3000 },
+          "minPlayerDist": { "type": "number", "minimum": 0, "maximum": 1000 },
+          "portalGuard": { "type": "number", "minimum": 0, "maximum": 10 }
+        }
+      }
+    }
   }
 }

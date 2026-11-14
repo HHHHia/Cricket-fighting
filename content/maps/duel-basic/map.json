@@ -14,7 +14,7 @@
   ],
   "obstacles": [
     { "shape": "rect", "pos": [640, 140], "size": [260, 24], "restitution": 0.9 },
-    { "shape": "circle", "pos": [640, 580], "radius": 40, "restitution": 1.0 }
+    { "shape": "circle", "pos": [640, 640], "radius": 40, "restitution": 1.0 }
   ],
   "physics": {
     "wallRestitution": 0.98,
@@ -33,5 +33,72 @@
     "damagePerSec": 4.0,
     "lullTrigger": 60.0
   },
+  "crush": {
+    "enabled": true,
+    "radius": 110,
+    "damage": 22
+  },
+  "hazards": [
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "heal",
+      "firstAt": 8,
+      "interval": 11,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 34,
+      "value": 35,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "zone_slow",
+      "firstAt": 10,
+      "interval": 12,
+      "warnTime": 1.2,
+      "activeTime": 3.0,
+      "radius": 130,
+      "factor": 0.45,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "shield",
+      "firstAt": 13,
+      "interval": 13,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 32,
+      "value": 30,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "cooldown_reset",
+      "firstAt": 18,
+      "interval": 16,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 30,
+      "value": 0,
+      "minPlayerDist": 100
+    },
+    {
+      "enabled": true,
+      "kind": "pickup",
+      "op": "bounce_boost",
+      "firstAt": 24,
+      "interval": 15,
+      "warnTime": 0.8,
+      "activeTime": 4.0,
+      "radius": 30,
+      "value": 0.12,
+      "duration": 5,
+      "minPlayerDist": 100
+    }
+  ],
   "seed": 20261124
 }

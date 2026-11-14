@@ -73,7 +73,8 @@ enum class ModifierOp {
     Resize,
     BounceBoost,
     Heal,
-    Pierce           // 贯穿：撞到对手不弹开、直接穿过，并按 value/minSpeed/push 结算
+    Pierce,           // 贯穿：撞到对手不弹开、直接穿过，并按 value/minSpeed/push 结算
+    CooldownReset     // 清空主动技能的冷却（目前只有拾取物在用）
 };
 
 enum class Curve {
@@ -240,6 +241,43 @@ struct ShrinkDef {
     float lullTrigger = 8.0f;
 };
 
+// 地图随机事件：数据里只写「模板」（什么时候、多大、多少伤害），
+// **位置不写**——运行时用一条独立的 Rng 抽样（ADR-023）。
+// 种子由 Match 从本局随机源派生，所以 --seed 也能决定位置，抽样却不消耗那条流。
+enum class HazardKind {
+    ZoneDamage = 0,   // 区域内持续掉血（威胁）
+    ZoneSlow,         // 区域内减速（泥沼）
+    Portal,           // 成对传送：踩到一个，从另一个出来
+    Pickup            // 拾取：碰到即生效并消失（回血 / 护盾 / 减 CD / 反弹糖）
+};
+
+// 缩圈压碎障碍时的爆炸伤害。地图级：不写就是关的。
+struct CrushDef {
+    bool enabled = false;
+    float radius = 110.0f;   // 爆炸半径
+    float damage = 25.0f;    // 边缘伤害；中心满值，按距离线性衰减到 0
+};
+
+struct HazardDef {
+    // 内容级开关：false = 这条事件完全不生成。将来的设置页可以按这里逐条开关，
+    // 引擎侧不用再改（运行时还有 HazardSystem::setKindEnabled() 可按 kind 群开关）。
+    bool enabled = true;
+    HazardKind kind = HazardKind::ZoneDamage;
+    float firstAt = 12.0f;       // 第一次出现的对局时间（秒）
+    float interval = 0.0f;       // 之后每隔多久再出现一次；0 = 只出现一次
+    int maxAlive = 1;            // 同时最多存在几个（1–8）
+    float warnTime = 1.5f;       // 预警时长：画得出轮廓，但不生效
+    float activeTime = 2.0f;     // 生效 / 存在时长
+    float radius = 90.0f;        // 圆半径
+    float value = 0.0f;          // zone_damage：每秒伤害；pickup：数值
+    float factor = 0.6f;         // 仅 zone_slow：区域内每秒把速度缩到这个比例
+    ModifierOp op = ModifierOp::Heal;   // 仅 pickup：生效的修饰器（复用技能那套 op）
+    float duration = 0.0f;       // 仅 pickup：bounce_boost 这类要持续一段时间的用
+    float pairDist = 320.0f;     // 仅 portal：两个门的间距
+    float minPlayerDist = 120.0f; // 生成时离球至少多远（防止脸贴脸偷袭）
+    float portalGuard = 0.8f;    // 仅 portal：传完之后的免疫时长（防止两门之间来回弹）
+};
+
 struct MapDef {
     int format = 1;
     std::string id;
@@ -250,6 +288,9 @@ struct MapDef {
     std::vector<ObstacleDef> obstacles;
     PhysicsDef physics;
     ShrinkDef shrink;
+    CrushDef crush;
+    // 随机事件模板（可选；老地图没有这个字段，行为完全不变）
+    std::vector<HazardDef> hazards;
     std::uint32_t seed = 0;
     std::string sourceDir;       // 例如 "maps/duel-basic"
 };

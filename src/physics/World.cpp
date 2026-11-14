@@ -173,13 +173,16 @@ void World::step(float dt) {
             continue;
         }
 
+        // 反弹糖：每个 Body 可以带一点额外恢复系数（钳到 1.0），所以墙反弹不能直接用全局值
+        const float wallRest = clampf(wallRestitution_ + b.wallBounceBoost, 0.0f, 1.0f);
+
         bool bounced = false;
         Vec2 normal{0.0f, 0.0f};
 
         if (b.pos.x - b.radius < bounds.left()) {
             b.pos.x = bounds.left() + b.radius;
             if (b.vel.x < 0.0f) {
-                b.vel.x = -b.vel.x * wallRestitution_;
+                b.vel.x = -b.vel.x * wallRest;
                 bounced = true;
                 normal = Vec2{1.0f, 0.0f};
             }
@@ -187,7 +190,7 @@ void World::step(float dt) {
         if (b.pos.x + b.radius > bounds.right()) {
             b.pos.x = bounds.right() - b.radius;
             if (b.vel.x > 0.0f) {
-                b.vel.x = -b.vel.x * wallRestitution_;
+                b.vel.x = -b.vel.x * wallRest;
                 bounced = true;
                 normal = Vec2{-1.0f, 0.0f};
             }
@@ -195,7 +198,7 @@ void World::step(float dt) {
         if (b.pos.y - b.radius < bounds.top()) {
             b.pos.y = bounds.top() + b.radius;
             if (b.vel.y < 0.0f) {
-                b.vel.y = -b.vel.y * wallRestitution_;
+                b.vel.y = -b.vel.y * wallRest;
                 bounced = true;
                 normal = Vec2{0.0f, 1.0f};
             }
@@ -203,7 +206,7 @@ void World::step(float dt) {
         if (b.pos.y + b.radius > bounds.bottom()) {
             b.pos.y = bounds.bottom() - b.radius;
             if (b.vel.y > 0.0f) {
-                b.vel.y = -b.vel.y * wallRestitution_;
+                b.vel.y = -b.vel.y * wallRest;
                 bounced = true;
                 normal = Vec2{0.0f, -1.0f};
             }

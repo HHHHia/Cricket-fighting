@@ -160,27 +160,6 @@ void Renderer::setLogicalSize(int width, int height) {
     updateViewport();
 }
 
-void Renderer::setClipRect(Rect rect) {
-    if (renderer_ == nullptr) {
-        return;
-    }
-    // SDL 的裁剪矩形和绘制坐标同一个坐标系（逻辑坐标，缩放由后端统一施加），
-    // 所以这里只要补上居中偏移，不要再乘 scale —— 乘了会被 SDL 再缩一次，裁到左上角。
-    const Vec2 at = device(Vec2{rect.x, rect.y});
-    SDL_Rect clip;
-    clip.x = static_cast<int>(std::lround(at.x));
-    clip.y = static_cast<int>(std::lround(at.y));
-    clip.w = static_cast<int>(std::lround(rect.w));
-    clip.h = static_cast<int>(std::lround(rect.h));
-    SDL_RenderSetClipRect(renderer_, &clip);
-}
-
-void Renderer::clearClipRect() {
-    if (renderer_ != nullptr) {
-        SDL_RenderSetClipRect(renderer_, nullptr);
-    }
-}
-
 void Renderer::shutdown() {
     closeFonts(fonts_);
     fontPath_.clear();
@@ -309,8 +288,6 @@ void Renderer::beginFrame(Rgba clearColor) {
     // 想要纯黑边只能在 updateViewport 之后自己画边框矩形。
     // 每帧按当前窗口尺寸重算居中 viewport：拖动窗口 / 切全屏都能立刻跟上
     updateViewport();
-    // 裁剪框不跨帧继承：对局会自己重新设置，切回菜单时不会把菜单裁成上一张地图的大小
-    SDL_RenderSetClipRect(renderer_, nullptr);
 
     const SDL_Color color = toSdl(clearColor);
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
@@ -361,89 +338,130 @@ void Renderer::drawCircle(Vec2 center, float radius, Rgba color) {
     if (drawingSuppressed_ || radius <= 0.5f) {
         return;
     }
-    // 防御：半径来自数据（障碍物 / 特效），异常的大值会让扫描线跑几百万次直接卡死
+    // 防御：半径来自数据（障碍物 / 特效），异常的大值会让顶点数爆炸
     if (radius > 4096.0f) {
         radius = 4096.0f;
     }
-    const SDL_Color c = toSdl(color);
-    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-
+    // 三角扇填充。不能用扫描线：SDL 在 SDL_RenderSetScale 生效时会把「线」裁到
+    // 窗口大小的矩形（填充矩形不裁），大地图上半径大的圆会被削掉一大块。
     const Vec2 at = device(center);
-    // 扫描线填充：每行画一条水平线
-    const int r = static_cast<int>(radius + 0.5f);
-    for (int dy = -r; dy <= r; ++dy) {
-        const float halfWidth = std::sqrt(std::max(0.0f, radius * radius - static_cast<float>(dy * dy)));
-        if (halfWidth <= 0.0f) {
-            continue;
-        }
-        const float y = at.y + static_cast<float>(dy);
-        SDL_RenderDrawLineF(renderer_, at.x - halfWidth, y, at.x + halfWidth, y);
+    const SDL_Color c = toSdl(color);
+    constexpr int kSegments = 48;
+    SDL_Vertex verts[kSegments + 2];   // 圆心 + 首尾重合的 48+1 个边缘点
+    verts[0].position = toSdl(at);
+    verts[0].color = c;
+    verts[0].tex_coord = SDL_FPoint{0.0f, 0.0f};
+    for (int i = 0; i <= kSegments; ++i) {
+        const float angle = (2.0f * kPi) * static_cast<float>(i) / static_cast<float>(kSegments);
+        verts[i + 1].position = toSdl(at + Vec2{std::cos(angle), std::sin(angle)} * radius);
+        verts[i + 1].color = c;
+        verts[i + 1].tex_coord = SDL_FPoint{0.0f, 0.0f};
     }
+    int indices[kSegments * 3];
+    for (int i = 0; i < kSegments; ++i) {
+        indices[i * 3 + 0] = 0;
+        indices[i * 3 + 1] = i + 1;
+        indices[i * 3 + 2] = i + 2;
+    }
+    SDL_RenderGeometry(renderer_, nullptr, verts, kSegments + 2, indices, kSegments * 3);
+}
+
+void Renderer::drawRingBand(Vec2 center, float radius, float halfThickness, Rgba color) {
+    if (drawingSuppressed_ || radius <= 0.0f || halfThickness <= 0.0f) {
+        return;
+    }
+    if (radius > 4096.0f) {
+        radius = 4096.0f;
+    }
+    const Vec2 at = device(center);
+    const SDL_Color c = toSdl(color);
+    constexpr int kSegments = 48;
+    // 最细也要占满 1 个输出像素：地图缩放 0.667 时，1 个逻辑像素只有 0.67 像素宽，
+    // 三角形覆盖不到整格，圆环会变成虚线。
+    const float minHalf = 0.75f / (viewportScale_ > 0.01f ? viewportScale_ : 1.0f);
+    const float half = halfThickness > minHalf ? halfThickness : minHalf;
+    float outerR = radius + half;
+    float innerR = radius - half;
+    if (innerR < 0.0f) {
+        innerR = 0.0f;
+    }
+    SDL_Vertex verts[(kSegments + 1) * 2];
+    for (int i = 0; i <= kSegments; ++i) {
+        const float angle = (2.0f * kPi) * static_cast<float>(i) / static_cast<float>(kSegments);
+        const Vec2 dir{std::cos(angle), std::sin(angle)};
+        SDL_Vertex& outer = verts[i * 2 + 0];
+        SDL_Vertex& inner = verts[i * 2 + 1];
+        outer.position = toSdl(at + dir * outerR);
+        outer.color = c;
+        outer.tex_coord = SDL_FPoint{0.0f, 0.0f};
+        inner.position = toSdl(at + dir * innerR);
+        inner.color = c;
+        inner.tex_coord = SDL_FPoint{0.0f, 0.0f};
+    }
+    int indices[kSegments * 6];
+    for (int i = 0; i < kSegments; ++i) {
+        const int o0 = i * 2 + 0;
+        const int i0 = i * 2 + 1;
+        const int o1 = (i + 1) * 2 + 0;
+        const int i1 = (i + 1) * 2 + 1;
+        indices[i * 6 + 0] = o0;
+        indices[i * 6 + 1] = o1;
+        indices[i * 6 + 2] = i1;
+        indices[i * 6 + 3] = o0;
+        indices[i * 6 + 4] = i1;
+        indices[i * 6 + 5] = i0;
+    }
+    SDL_RenderGeometry(renderer_, nullptr, verts, (kSegments + 1) * 2, indices,
+                       kSegments * 6);
 }
 
 void Renderer::drawCircleLines(Vec2 center, float radius, Rgba color) {
-    if (drawingSuppressed_) {
-        return;
-    }
-    const SDL_Color c = toSdl(color);
-    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-
-    const Vec2 at = device(center);
-    constexpr int kSegments = 48;
-    float prevX = at.x + radius;
-    float prevY = at.y;
-    for (int i = 1; i <= kSegments; ++i) {
-        const float angle = (2.0f * kPi) * static_cast<float>(i) / static_cast<float>(kSegments);
-        const float x = at.x + std::cos(angle) * radius;
-        const float y = at.y + std::sin(angle) * radius;
-        SDL_RenderDrawLineF(renderer_, prevX, prevY, x, y);
-        prevX = x;
-        prevY = y;
-    }
+    drawRingBand(center, radius, 0.5f, color);
 }
 
 void Renderer::drawRing(Vec2 center, float radius, float thickness, Rgba color) {
-    const float outer = radius + thickness * 0.5f;
-    const float inner = std::max(0.0f, radius - thickness * 0.5f);
-    drawCircleLines(center, outer, color);
-    if (inner > 1.0f) {
-        drawCircleLines(center, inner, color);
-    }
+    const float half = thickness * 0.5f < 0.5f ? 0.5f : thickness * 0.5f;
+    drawRingBand(center, radius, half, color);
 }
 
 void Renderer::drawLine(Vec2 from, Vec2 to, float thickness, Rgba color) {
     if (drawingSuppressed_) {
         return;
     }
-    const SDL_Color c = toSdl(color);
-    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-
     const Vec2 a = device(from);
     const Vec2 b = device(to);
-    if (thickness <= 1.0f) {
-        SDL_RenderDrawLineF(renderer_, a.x, a.y, b.x, b.y);
-        return;
-    }
-
     const Vec2 delta = b - a;
     const float len = lengthOf(delta);
     if (len <= 0.0001f) {
         return;
     }
-    const Vec2 dir = delta / len;
-    const Vec2 normal{-dir.y, dir.x};
-
-    int layers = static_cast<int>(thickness);
-    if (layers > 64) {
-        layers = 64;   // 防御：厚度来自数据，异常值会让循环爆掉
+    // 用 4 个顶点拼一条带子，而不是 SDL_RenderDrawLineF：
+    // 后者在 SDL_RenderSetScale 生效时会被裁到「窗口大小」的矩形里，
+    // 1920 的地图缩到 1280 窗口后，x>1280 / y>720 的线会整段消失。
+    // 厚度同样封顶，避免数据里的异常值把顶点数放大。
+    float half = thickness * 0.5f;
+    if (half < 0.5f) {
+        half = 0.5f;
     }
-    const float half = (static_cast<float>(layers) - 1.0f) * 0.5f;
-    for (int i = 0; i < layers; ++i) {
-        const Vec2 offset = normal * (static_cast<float>(i) - half);
-        SDL_RenderDrawLineF(renderer_,
-                            a.x + offset.x, a.y + offset.y,
-                            b.x + offset.x, b.y + offset.y);
+    // 同上：最细 1 个输出像素，否则缩放后会断成虚线
+    const float minHalf = 0.75f / (viewportScale_ > 0.01f ? viewportScale_ : 1.0f);
+    if (half < minHalf) {
+        half = minHalf;
     }
+    if (half > 32.0f) {
+        half = 32.0f;
+    }
+    const Vec2 normal{-delta.y / len * half, delta.x / len * half};
+    const SDL_Color c = toSdl(color);
+    const Vec2 quad[4] = {a + normal, b + normal, b - normal, a - normal};
+    SDL_Vertex verts[4];
+    for (int i = 0; i < 4; ++i) {
+        verts[i].position = toSdl(quad[i]);
+        verts[i].color = c;
+        verts[i].tex_coord = SDL_FPoint{0.0f, 0.0f};
+    }
+    const int indices[6] = {0, 1, 2, 0, 2, 3};
+    SDL_RenderGeometry(renderer_, nullptr, verts, 4, indices, 6);
 }
 
 void Renderer::drawRect(Rect rect, Rgba color) {
@@ -461,12 +479,16 @@ void Renderer::drawRectLines(Rect rect, float thickness, Rgba color) {
     if (drawingSuppressed_) {
         return;
     }
-    const SDL_Color c = toSdl(color);
-    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
     if (thickness <= 1.0f) {
-        const Vec2 at = device(Vec2{rect.x, rect.y});
-        SDL_FRect r{at.x, at.y, rect.w, rect.h};
-        SDL_RenderDrawRectF(renderer_, &r);
+        // 同样避开 SDL_RenderDrawRectF（走线裁剪那条路），四条边各画一条带子
+        const Vec2 topLeft{rect.x, rect.y};
+        const Vec2 topRight{rect.x + rect.w, rect.y};
+        const Vec2 bottomRight{rect.x + rect.w, rect.y + rect.h};
+        const Vec2 bottomLeft{rect.x, rect.y + rect.h};
+        drawLine(topLeft, topRight, 1.0f, color);
+        drawLine(topRight, bottomRight, 1.0f, color);
+        drawLine(bottomRight, bottomLeft, 1.0f, color);
+        drawLine(bottomLeft, topLeft, 1.0f, color);
         return;
     }
     // 粗边框走 drawLine（它自己会加偏移），这里传未偏移的逻辑坐标
