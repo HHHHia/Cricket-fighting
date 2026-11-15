@@ -9,7 +9,8 @@
   全是相对仓库根的路径。
 - **源码进仓库，产物不进**：`*.exe` / `*.png` / 日志都在 `.gitignore` 里。要留证据就挑一张图进
   `docs/`，不要把整批截图塞进仓库。
-- C++ 探针尽量**不链 SDL**：只编用到的 `src/*.cpp` + `-Iinclude`，编译命令写在各文件头上，直接复制。
+- C++ 探针尽量**不链 SDL**：只编用到的 `src/*.cpp` + `-Iinclude`。部分探针的完整命令写在文件头上；
+  要链 `src/editor/MapEditor.cpp` 的那两个编辑器探针还要加 `-Isrc`（原因见下面「编译模板」末尾）。
 - 只在 Windows + g++（w64devkit）上实测过，MSVC 没试。
 - 一次性探针（`background_probe` / `editor_snap_probe` / `ring_probe*` …）是当时查一个具体现象用的，
   留着当「怎么复现」的参考，不保证一直能编过。
@@ -46,6 +47,8 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 
 `Match` 现在会引用 `Meteor` / `Trail`，所以链 `Match.cpp` 的探针都要带上这两个；
 读 `content/` 的探针（`default_probe`、`editor_probe`）还要 `-Ithird_party` 找 nlohmann。
+编辑器探针里 `editor_snap_probe` / `save_probe` 额外要 `-Isrc`：它们链 `src/editor/MapEditor.cpp`，
+而那份代码 include 的是私有头 `render/ui/*`（不在 `include/` 里，见 ADR-035）。
 `hazard_probe`（53 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`default_probe`（9 项）
 在 2026-11-15 的 HEAD 上重新编过并跑通，其余一次性探针没复核。
 

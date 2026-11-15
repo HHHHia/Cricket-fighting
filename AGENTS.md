@@ -96,7 +96,8 @@ io      →  content  →  core
 ```
 
 （`physics` 不依赖 `content`；把 `CharacterDef` 转成 `Body` 是 `match`/`game` 的活。
-`editor` / `io` 与 `game` 平级：`match` / `physics` / `render` 不许反向依赖它们。）
+`editor` / `io` 与 `game` 平级：`match` / `physics` / `render` 不许反向依赖它们。
+`editor` 还依赖 `render`（网格、工具栏、卡片都靠它画），`io` 只认 `content` 的数据结构和 `core`。）
 
 ## 5. 三个高频任务
 
