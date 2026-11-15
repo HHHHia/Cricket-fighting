@@ -60,6 +60,9 @@
 24. 设置文件坏了 / 写不进去不能挡住游戏：读失败就退回默认（每局 3 个、全开），写失败只 `warn`。落盘位置按 `%LOCALAPPDATA%\OrbDuel\events.json` → `<cwd>\user\events.json` 的顺序找第一个能写的。
 25. `--ffa N` 把一局改成 N 球自由混战（夹到 `[2, kMaxFighters]`，默认 2）。N = 2 的代码路径与加这个开关之前逐行等价（血条、技能条、脱困点全都不变）；N > 2 时 HUD 换成顶部一排等宽血条（名字在条下、血量在条内），技能冷却条与脱困点不画。
 26. 多球混战页（主菜单第二个按钮 `FREE FOR ALL`）是 `--ffa` 的可视化入口：左边角色网格点一下加入 / 移出（每个角色最多一次，最多 `kMaxFighters` 个），右边按 P1..Pn 列出已选，底部地图条与选角页共用 `mapIndex_`；**选不够 2 个时 FIGHT 画成灰的、点了不开**。勾选状态跨 `menu.open()` 保留（只按角色数量重建），所以打完一局回来还是刚才那套阵容。从这一页开的局，`ESC` 和结算返回都回这一页，不回落选角页。
+27. 开场动画（`kIntroSeconds = 1.2`，两拍 `kIntroBlinkPeriod = 0.6`）：`setupMatch()` 把 `introLeft` 置满并立刻放第一拍，之后每拍在出生点放一圈扩散环 + 粒子；球体每拍前半段实心、后半段压暗，并画一条指向初速方向的短线 + 端点。
+    期间**不喂 `Clock`、不调 `match.update()` / `world.step()`**，所以 `match.elapsed()` 停在 0.0、缩圈 / 冷却 / 随机事件都没开始——「开场动画不占对局时间」。特效靠 `fx.update(frameSeconds)` 自己推进（`frozen` 分支不推）。
+    按**真实秒**走，不受倍速影响；`--headless` 不放（`introEnabled = !options.headless`）；每次 `setupMatch()`（含 `R` 重开、换图开局）都重放。
 
 ## 禁止
 

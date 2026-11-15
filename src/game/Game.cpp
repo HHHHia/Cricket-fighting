@@ -167,6 +167,13 @@ constexpr float kMaxSpeed = 8.0f;
 // 所以同一 seed 在 1x 与 8x 下物理序列完全一致，只是每帧跑得更多。
 constexpr int kMaxStepsPerFrame = 16;
 
+// ---- 开场动画 ----
+// 出生点先闪两下再开打。这段时间不喂 Clock、不跑 match.update，所以对局计时器 / 缩圈 /
+// 技能冷却都停在 0（和 hit-stop 一个口径）——「开场动画不占对局时间」。
+// 0.6 s 一拍：前 0.3 s 亮、后 0.3 s 暗，两拍正好 1.2 s。
+constexpr float kIntroSeconds = 1.2f;
+constexpr float kIntroBlinkPeriod = 0.6f;
+
 constexpr Rgba kSpeedIdle{34, 39, 56, 220};
 constexpr Rgba kSpeedHot{56, 66, 96, 235};
 
@@ -711,6 +718,11 @@ int Game::run(const Options& options) {
     std::vector<HazardInstance> prevHazards;
     // hit-stop 还剩多少真实秒：>0 的帧冻结物理（见主循环）。
     float hitStopLeft = 0.0f;
+    // 开场动画还剩多少真实秒：>0 的帧只放特效与闪烁，不跑 match.update / 物理。
+    // 按**真实秒**走，不受倍速影响；--headless 不放（没有画面，放它只会拖慢回归）。
+    float introLeft = 0.0f;
+    float introNextFlash = 0.0f;
+    const bool introEnabled = !options.headless;
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
     std::array<float, kMaxFighters> bodyAngle{};
@@ -879,6 +891,20 @@ int Game::run(const Options& options) {
         }
     };
 
+    // 开场闪光的一拍：每个球的出生点放一圈扩散环 + 一小撮粒子（颜色跟球一致）。
+    // 只是表现层，不改 Body，也不进对局时间。
+    auto emitIntroFlash = [&]() {
+        for (int i = 0; i < match.fighterCount(); ++i) {
+            const Body* body = world.body(match.fighter(i).bodyId);
+            if (body == nullptr) {
+                continue;
+            }
+            const Rgba base = fighterColor(i);
+            fx.spawnRing(body->pos, body->radius * 3.5f, Rgba{base.r, base.g, base.b, 210});
+            fx.spawnBurst(body->pos, 12, 150.0f, Rgba{255, 255, 255, 170});
+        }
+    };
+
     auto setupMatch = [&]() {
         // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
         // 名额（每局几个）就是在 reset 时按设置排出来的。
@@ -893,6 +919,12 @@ int Game::run(const Options& options) {
         for (int i = 0; i < match.fighterCount(); ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
             bodyAngle[static_cast<std::size_t>(i)] = body != nullptr ? angleOf(body->vel) : 0.0f;
+        }
+        // 每局（含 R 重开）都从开场动画开始：第一拍立刻闪，第二拍在 0.6 s 后。
+        introLeft = introEnabled ? kIntroSeconds : 0.0f;
+        introNextFlash = kIntroBlinkPeriod;
+        if (introLeft > 0.0f) {
+            emitIntroFlash();
         }
     };
     setupMatch();
@@ -1194,7 +1226,21 @@ int Game::run(const Options& options) {
             if (fx.hitStopActive()) {
                 hitStopLeft = std::max(hitStopLeft, fx.consumeHitStop());
             }
-            const bool frozen = hitStopLeft > 0.0f;
+
+            // 开场动画：闪出生点。这段时间不喂 Clock、不跑物理也不跑 match.update，
+            // 所以对局计时器停在 0.0 s，缩圈 / 冷却 / 随机事件都还没开始。
+            // 特效要自己推进（frozen 分支不调 fx.update），否则光圈会卡在第一帧。
+            if (introLeft > 0.0f) {
+                introLeft = std::max(0.0f, introLeft - frameSeconds);
+                fx.update(frameSeconds);
+                const float introElapsed = kIntroSeconds - introLeft;
+                while (introNextFlash <= introElapsed && introNextFlash < kIntroSeconds) {
+                    emitIntroFlash();
+                    introNextFlash += kIntroBlinkPeriod;
+                }
+            }
+
+            const bool frozen = hitStopLeft > 0.0f || introLeft > 0.0f;
             if (frozen) {
                 hitStopLeft = std::max(0.0f, hitStopLeft - frameSeconds);
             } else {
@@ -1532,6 +1578,14 @@ int Game::run(const Options& options) {
                     tint.g = static_cast<unsigned char>(tint.g * 190 / 255);
                 }
 
+                // 开场动画：球体闪两下 —— 每拍前半段实心、后半段压暗，观众先看清位置再开打
+                if (introLeft > 0.0f) {
+                    const float introElapsed = kIntroSeconds - introLeft;
+                    if (std::fmod(introElapsed, kIntroBlinkPeriod) >= kIntroBlinkPeriod * 0.5f) {
+                        tint.a = static_cast<unsigned char>(tint.a * 90 / 255);
+                    }
+                }
+
                 const std::size_t slot = static_cast<std::size_t>(i);
 
                 // 冻住：身体外面一圈冰壳 + 六根冰刺。放在贴图之前，程序化皮肤也能看到
@@ -1546,6 +1600,19 @@ int Game::run(const Options& options) {
                         renderer.drawLine(body->pos + dir * (body->radius + 4.0f),
                                           body->pos + dir * (body->radius + 16.0f), 2.0f,
                                           Rgba{214, 248, 255, 200});
+                    }
+                }
+
+                // 开场动画：从球体朝初速方向画一条短线 + 端点，提示「开局往哪冲」
+                if (introLeft > 0.0f) {
+                    const Vec2 aim = normalized(body->vel);
+                    if (lengthSq(aim) > 0.5f) {
+                        const float inner = body->radius + 8.0f;
+                        renderer.drawLine(body->pos + aim * inner,
+                                          body->pos + aim * (inner + 42.0f), 3.0f,
+                                          Rgba{255, 255, 255, 190});
+                        renderer.drawCircle(body->pos + aim * (inner + 42.0f), 3.5f,
+                                            Rgba{255, 255, 255, 220});
                     }
                 }
 
