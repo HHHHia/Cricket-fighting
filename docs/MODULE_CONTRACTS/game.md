@@ -4,10 +4,10 @@
 
 ## 职责
 
-- 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--selftest`）
+- 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--ffa` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--selftest`）
 - 装配：`ContentLoader` → `World` → `Match` → `Renderer` → `Fx`
 - 主循环：帧计时 → `Clock` → 固定步推进 → 渲染
-- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 随机事件页（`Menu` 的五个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页
+- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 随机事件页（`Menu` 的六个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页（多球混战开的局回多球混战页）
 - 随机事件设置的持有与落盘（`UserSettings.hpp`：`%LOCALAPPDATA%\OrbDuel\events.json`，写不进去退到 `<cwd>\user\events.json`）
 - 读 `hit_stop` 状态决定本帧是否跳过物理推进
 - 编辑器保存 / 删除后重新 `loadAll()`，并把所有指向 `ContentPack` 内部元素的指针重新绑定
@@ -23,8 +23,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen`） |
-| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
+| `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen` / `fighters`） |
+| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
 | `game/MapEditor.hpp` | `openNew` / `openExisting`（只吃 `custom-*`）/ `update` / `draw` / `requestBack` / `finish()`（`Saved` / `Canceled` / `Deleted`）/ `savedId()`；`Tool` 枚举（选择 / 圆 / 横条 / 竖条） |
 | `game/UiText.hpp` | `ui(UiKey, chinese)` 返回界面固定文案；`speedButtonText` / `returningText` 拼带数字的句子。角色名/技能名不在里面（走 content 的 `name.zh`） |
 | `game/BackgroundBalls.hpp` | `reset(seed)` / `ready()` / `update(seconds)` / `draw(renderer)` / `seed()`；两个纯物理球在 1280×720 空场里对撞，自带 `EventBus` / `Arena` / `World` / `Rng`，只给菜单当背景（ADR-020） |
@@ -38,10 +38,12 @@
 3. `--autotest` 不创建窗口，输出机器可读的一行汇总（碰撞数、最长静默、总伤害、用时）——**未实现**，现在用 `--headless --seconds N` + 日志回归。
 4. `Options::seed == 0` 时用地图 `seed`；地图也没有才用固定值 `20261124`（**不是时间戳**），并打印实际 seed。
 5. 退出码：`0` 正常，`2` 初始化失败，`3` 内容致命错误。
-6. 菜单帧**不推进**对局的 `Clock` 与物理：六个非对局页（主菜单 / 选角 / 图鉴 / 地图 / 随机事件 / 编辑器）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 23 条），停留时间不计入对局。
+6. 菜单帧**不推进**对局的 `Clock` 与物理：七个非对局页（主菜单 / 多球混战 / 选角 / 图鉴 / 地图 / 随机事件 / 编辑器）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 23 条），停留时间不计入对局。
 7. `ESC` 不退出进程：对局内回选角页，编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
 8. `--headless` 一律不进菜单（没有输入来源，停在菜单等于空转）；`--no-menu` 直接开局；`--char/--enemy` 只作为菜单的预选项。
-9. 左右两侧各自选角，允许同一个角色互打；同角色时右侧整体偏蓝以便区分。
+9. 左右两侧各自选角，允许同一个角色互打；同角色时右侧整体偏蓝以便区分。多球（`--ffa N`）时：
+   前两个球用选中的左右角色，其余按 `ContentPack::characters` 的顺序补（不写死角色名）；
+   同一个角色出现多次时，后出现的那个整体偏蓝。菜单仍然只能选两个，N > 2 只能从命令行进。
 10. `Options::language` 默认 `"en"`：角色名/技能名画英文；`"zh"`（`--lang zh`）且系统有中文字体时才画中文。字体始终加载，缺字体只降级文字，不报错。
 11. `--screenshot` 在游戏时间达到 `shotAtSeconds`（默认 2 s，`--shot-at` 可改）时存一张 PNG 后退出；这个开关只影响截图，不改任何游戏逻辑。菜单里的游戏时间就是真实秒，所以默认行为仍是「2 秒后截菜单」。
 12. 倍速只缩放「每帧喂给 `Clock` 的模拟时间」：固定步长仍是 1/120，每帧步数上限 16（8x × 60fps 的余量）。同一 seed 在任意倍速下推过的物理步序列一致，结算数值不变。入口有 `--speed` 和对局底部按钮（1x→2x→4x→8x 循环）；结算画面仍按真实秒（5 s），对局中按 `R` 重开或回菜单再开局都保留当前倍速，不写盘。
@@ -59,6 +61,8 @@
 24. 所有卡片 / 面板 / 按钮统一用 `GlassCard.hpp` 的 `glass::drawCard` 画，不要再用 `drawRect + drawRectLines` 拼直角卡片。小格子（tile、工具栏胶囊）关掉阴影（`Style::shadowOn = false`），它们挨得近，阴影会糊到邻居上（ADR-021）。
 25. 随机事件设置（`HazardSettings`）归 `Game` 持有：`menu.setHazardSettings()` 给界面一份副本，界面改完置 `wantsHazardChange()`，`Game` 取回后 `usersettings::saveHazardSettings()` 落盘，并在下一次 `setupMatch()` 里 `match.hazards().setSettings()`。**不让 `Menu` 碰文件、也不让设置影响正在打的那一局**（下一局才生效）。
 26. 设置文件坏了 / 写不进去不能挡住游戏：读失败就退回默认（每局 3 个、全开），写失败只 `warn`。落盘位置按 `%LOCALAPPDATA%\OrbDuel\events.json` → `<cwd>\user\events.json` 的顺序找第一个能写的。
+27. `--ffa N` 把一局改成 N 球自由混战（夹到 `[2, kMaxFighters]`，默认 2）。N = 2 的代码路径与加这个开关之前逐行等价（血条、技能条、脱困点全都不变）；N > 2 时 HUD 换成顶部一排等宽血条（名字在条下、血量在条内），技能冷却条与脱困点不画。
+28. 多球混战页（主菜单第二个按钮 `FREE FOR ALL`）是 `--ffa` 的可视化入口：左边角色网格点一下加入 / 移出（每个角色最多一次，最多 `kMaxFighters` 个），右边按 P1..Pn 列出已选，底部地图条与选角页共用 `mapIndex_`；**选不够 2 个时 FIGHT 画成灰的、点了不开**。勾选状态跨 `menu.open()` 保留（只按角色数量重建），所以打完一局回来还是刚才那套阵容。从这一页开的局，`ESC` 和结算返回都回这一页，不回落选角页。
 
 ## 禁止
 

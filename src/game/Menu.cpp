@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "BodyShape.hpp"
 #include "GlassCard.hpp"
@@ -15,6 +16,7 @@
 #include "UiText.hpp"
 #include "Widgets.hpp"
 #include "orbduel/content/MapWriter.hpp"
+#include "orbduel/match/Limits.hpp"
 
 namespace orbduel {
 
@@ -24,6 +26,7 @@ namespace {
 
 struct MainLayout {
     Rect startButton;
+    Rect ffaButton;
     Rect rosterButton;
     Rect mapsButton;
     Rect eventsButton;
@@ -63,7 +66,7 @@ MainLayout mainLayoutFor(float width, float height) {
     const float buttonWidth = 320.0f;
     const float buttonHeight = 56.0f;
     const float buttonGap = 18.0f;
-    constexpr int kButtonCount = 5;
+    constexpr int kButtonCount = 6;
     const float stackHeight =
         buttonHeight * static_cast<float>(kButtonCount) +
         buttonGap * static_cast<float>(kButtonCount - 1);
@@ -74,10 +77,11 @@ MainLayout mainLayoutFor(float width, float height) {
                     buttonWidth, buttonHeight};
     };
     l.startButton = slot(0);
-    l.rosterButton = slot(1);
-    l.mapsButton = slot(2);
-    l.eventsButton = slot(3);
-    l.quitButton = slot(4);
+    l.ffaButton = slot(1);
+    l.rosterButton = slot(2);
+    l.mapsButton = slot(3);
+    l.eventsButton = slot(4);
+    l.quitButton = slot(5);
 
     // 右上角语言按钮：单个循环，点一下在中/英之间切
     const float languageWidth = 118.0f;
@@ -227,6 +231,37 @@ Rect listTileRect(const ListLayout& layout, int index) {
                 layout.list.y + layout.tileTop +
                     static_cast<float>(row) * (layout.tileHeight + layout.tileGap),
                 layout.tileWidth, layout.tileHeight};
+}
+
+// 多球混战页：左边角色网格（点一下加入/移出），右边上半是已选清单、下半是地图选择条，
+// 左下 BACK、右下 FIGHT。
+struct FfaLayout {
+    ListLayout list;
+    Rect arenaPanel;
+    Rect arenaPrev;
+    Rect arenaNext;
+    Rect arenaThumb;
+    Rect fightButton;
+};
+
+FfaLayout ffaLayoutFor(float width, float height, int itemCount) {
+    FfaLayout l;
+    l.list = listLayoutFor(width, height, itemCount);
+
+    const float arenaHeight = 74.0f;
+    l.arenaPanel = Rect{l.list.detail.x, l.list.detail.bottom() - arenaHeight, l.list.detail.w,
+                        arenaHeight};
+    const float arrowSize = 36.0f;
+    const float arrowY = l.arenaPanel.y + (arenaHeight - arrowSize) * 0.5f;
+    l.arenaPrev = Rect{l.arenaPanel.x + 116.0f, arrowY, arrowSize, arrowSize};
+    l.arenaNext = Rect{l.arenaPanel.right() - 46.0f, arrowY, arrowSize, arrowSize};
+    l.arenaThumb =
+        Rect{l.arenaPrev.right() + 14.0f, l.arenaPanel.y + 8.0f, 104.0f, arenaHeight - 16.0f};
+
+    const float fightWidth = 220.0f;
+    l.fightButton = Rect{width - 40.0f - fightWidth, l.list.backButton.y, fightWidth,
+                         l.list.backButton.h};
+    return l;
 }
 
 // 地图页右下角：常驻「新建地图」；选中的是自建图时它左边多出「编辑」。
@@ -651,6 +686,49 @@ void drawMapTile(Renderer& renderer, const MapDef& map, Rect tile, bool selected
     }
 }
 
+// 地图选择条：缩略图 + 名字 + 尺寸/缩圈 + 左右箭头 + 序号。选角页与多球混战页共用。
+void drawArenaRow(Renderer& renderer, const ContentPack& pack, int mapIndex, const Rect& panel,
+                  const Rect& prev, const Rect& next, const Rect& thumb, Vec2 mouse, bool cjk) {
+    if (pack.maps.empty()) {
+        return;
+    }
+    int arenaIndex = mapIndex;
+    if (arenaIndex < 0 || arenaIndex >= static_cast<int>(pack.maps.size())) {
+        arenaIndex = 0;
+    }
+    const MapDef& arena = pack.maps[static_cast<std::size_t>(arenaIndex)];
+    const int labelSize = cjk ? 14 : 8;
+    const float labelY = panel.center().y - (cjk ? 7.0f : 4.0f);
+
+    glass::Style barStyle;
+    barStyle.radius = 14.0f;
+    barStyle.glossAlpha = 22;
+    barStyle.glossHeight = 20.0f;
+    barStyle.edge = Rgba{255, 255, 255, 44};
+    glass::drawCard(renderer, panel, glass::tint(kPanel, 185), barStyle);
+    renderer.drawText(ui(UiKey::EditorArena, cjk), Vec2{panel.x + 16.0f, labelY}, labelSize, kDim);
+
+    widgets::button(renderer, prev, "<", inside(prev, mouse));
+    widgets::button(renderer, next, ">", inside(next, mouse));
+
+    drawMapThumb(renderer, arena, thumb, false);
+    renderer.drawRectLines(thumb, 1.0f, kPanelEdge);
+
+    const float textX = thumb.right() + 16.0f;
+    renderer.drawText(mapLabel(arena, cjk), Vec2{textX, panel.y + 12.0f}, 16, kText);
+    const std::string detail =
+        numberText(arena.size.x, 0) + " x " + numberText(arena.size.y, 0) + "   " +
+        shrinkLine(arena.shrink, cjk);
+    renderer.drawText(detail, Vec2{textX, panel.y + 40.0f}, labelSize, kDim);
+
+    const std::string position =
+        std::to_string(arenaIndex + 1) + " / " + std::to_string(pack.maps.size());
+    const int positionWidth = renderer.measureText(position, labelSize);
+    renderer.drawText(position,
+                      Vec2{next.x - 14.0f - static_cast<float>(positionWidth), labelY}, labelSize,
+                      kDim);
+}
+
 // 地图页右边：名字 + 缩略图 + 尺寸 / 缩圈节奏
 void drawMapDetail(Renderer& renderer, const MapDef& map, Rect panel, bool cjk) {
     glass::drawCard(renderer, panel, glass::tint(kPanel, 200), detailPanelStyle());
@@ -692,11 +770,16 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     mapsRequested_ = false;
     newMapRequested_ = false;
     editMapRequested_ = false;
+    ffaRequested_ = false;
     cjkFontAvailable_ = cjkFontAvailable;
 
     const int count = static_cast<int>(pack.characters.size());
     if (count == 0) {
         return;
+    }
+    // 多球混战页的勾选状态：只在角色数量变了时重建，回菜单 / 打完一局回来都保留
+    if (ffaSelected_.size() != pack.characters.size()) {
+        ffaSelected_.assign(pack.characters.size(), 0);
     }
     rightIndex_ = count > 1 ? 1 : 0;
 
@@ -809,6 +892,53 @@ void Menu::update(Renderer& renderer, Page page) {
         return;
     }
 
+    if (page == Page::Ffa) {
+        if (!clicked) {
+            return;
+        }
+        const FfaLayout layout = ffaLayoutFor(width, height, count);
+        if (inside(layout.list.backButton, mouse)) {
+            backRequested_ = true;
+            return;
+        }
+        if (inside(layout.fightButton, mouse)) {
+            // 不足 2 个：按钮本来就画成灰的，点了也不开
+            if (ffaCount() >= 2) {
+                beginRequested_ = true;
+            }
+            return;
+        }
+        // 地图条和选角页共用 mapIndex_
+        const int mapCount = static_cast<int>(pack_->maps.size());
+        if (mapCount > 0) {
+            if (mapIndex_ >= mapCount) {
+                mapIndex_ = 0;
+            }
+            if (inside(layout.arenaPrev, mouse)) {
+                mapIndex_ = (mapIndex_ + mapCount - 1) % mapCount;
+                return;
+            }
+            if (inside(layout.arenaNext, mouse)) {
+                mapIndex_ = (mapIndex_ + 1) % mapCount;
+                return;
+            }
+        }
+        // 点格子 = 加入 / 移出；满 kMaxFighters 个以后不再加
+        for (int i = 0; i < count; ++i) {
+            if (!inside(listTileRect(layout.list, i), mouse)) {
+                continue;
+            }
+            const std::size_t slot = static_cast<std::size_t>(i);
+            if (ffaSelected_[slot] != 0) {
+                ffaSelected_[slot] = 0;
+            } else if (ffaCount() < kMaxFighters) {
+                ffaSelected_[slot] = 1;
+            }
+            return;
+        }
+        return;
+    }
+
     if (page == Page::Events) {
         if (!clicked) {
             return;
@@ -869,6 +999,10 @@ void Menu::update(Renderer& renderer, Page page) {
         startRequested_ = true;
         return;
     }
+    if (inside(layout.ffaButton, mouse)) {
+        ffaRequested_ = true;
+        return;
+    }
     if (inside(layout.rosterButton, mouse)) {
         rosterRequested_ = true;
         return;
@@ -923,46 +1057,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
                  contentRoot, cjk, mouse);
 
         // 地图选择条：缩略图 + 名字 + 尺寸/缩圈 + 左右箭头 + 序号
-        if (!pack_->maps.empty()) {
-            int arenaIndex = mapIndex_;
-            if (arenaIndex < 0 || arenaIndex >= static_cast<int>(pack_->maps.size())) {
-                arenaIndex = 0;
-            }
-            const MapDef& arena = pack_->maps[static_cast<std::size_t>(arenaIndex)];
-            const int labelSize = cjk ? 14 : 8;
-            const float labelY = layout.arenaPanel.center().y - (cjk ? 7.0f : 4.0f);
-
-            glass::Style barStyle;
-            barStyle.radius = 14.0f;
-            barStyle.glossAlpha = 22;
-            barStyle.glossHeight = 20.0f;
-            barStyle.edge = Rgba{255, 255, 255, 44};
-            glass::drawCard(renderer, layout.arenaPanel, glass::tint(kPanel, 185), barStyle);
-            renderer.drawText(ui(UiKey::EditorArena, cjk),
-                              Vec2{layout.arenaPanel.x + 16.0f, labelY}, labelSize, kDim);
-
-            widgets::button(renderer, layout.arenaPrev, "<", inside(layout.arenaPrev, mouse));
-            widgets::button(renderer, layout.arenaNext, ">", inside(layout.arenaNext, mouse));
-
-            drawMapThumb(renderer, arena, layout.arenaThumb, false);
-            renderer.drawRectLines(layout.arenaThumb, 1.0f, kPanelEdge);
-
-            const float textX = layout.arenaThumb.right() + 16.0f;
-            renderer.drawText(mapLabel(arena, cjk), Vec2{textX, layout.arenaPanel.y + 12.0f}, 16,
-                              kText);
-            const std::string detail =
-                numberText(arena.size.x, 0) + " x " + numberText(arena.size.y, 0) + "   " +
-                shrinkLine(arena.shrink, cjk);
-            renderer.drawText(detail, Vec2{textX, layout.arenaPanel.y + 40.0f}, labelSize, kDim);
-
-            const std::string position =
-                std::to_string(arenaIndex + 1) + " / " + std::to_string(pack_->maps.size());
-            const int positionWidth = renderer.measureText(position, labelSize);
-            renderer.drawText(position,
-                              Vec2{layout.arenaNext.x - 14.0f - static_cast<float>(positionWidth),
-                                   labelY},
-                              labelSize, kDim);
-        }
+        drawArenaRow(renderer, *pack_, mapIndex_, layout.arenaPanel, layout.arenaPrev,
+                     layout.arenaNext, layout.arenaThumb, mouse, cjk);
 
         widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
                         inside(layout.backButton, mouse));
@@ -1026,6 +1122,59 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
         widgets::button(renderer, layout.backButton, ui(UiKey::Back, cjk),
                         inside(layout.backButton, mouse));
+        return;
+    }
+
+    if (page == Page::Ffa) {
+        const int count = static_cast<int>(pack_->characters.size());
+        const FfaLayout layout = ffaLayoutFor(width, height, count);
+        widgets::textAtCenterX(renderer, ui(UiKey::FfaTitle, cjk), width * 0.5f, 22.0f,
+                               cjk ? 20 : 16, kText);
+
+        glass::drawCard(renderer, layout.list.list, glass::tint(kPanel, 170), listPanelStyle());
+        for (int i = 0; i < count; ++i) {
+            const Rect tile = listTileRect(layout.list, i);
+            const bool picked = ffaSelected_[static_cast<std::size_t>(i)] != 0;
+            drawTile(renderer, assets, pack_->characters[static_cast<std::size_t>(i)], tile,
+                     kAccentLeft, picked, inside(tile, mouse), contentRoot, cjk);
+        }
+
+        // 右边：提示 + 已选名单（顺序就是开打后的球序号 P1..Pn）
+        glass::drawCard(renderer, layout.list.detail, glass::tint(kPanel, 170), listPanelStyle());
+        const int smallSize = cjk ? 14 : 8;
+        renderer.drawText(ui(UiKey::FfaHint, cjk),
+                          Vec2{layout.list.detail.x + 18.0f, layout.list.detail.y + 16.0f},
+                          smallSize, kDim);
+        const std::string pickedText =
+            std::to_string(ffaCount()) + " / " + std::to_string(kMaxFighters);
+        renderer.drawText(pickedText,
+                          Vec2{layout.list.detail.right() - 18.0f -
+                                   static_cast<float>(renderer.measureText(pickedText, 16)),
+                               layout.list.detail.y + 12.0f},
+                          16, kText);
+
+        int pickedNumber = 0;
+        float lineY = layout.list.detail.y + 46.0f;
+        for (int i = 0; i < count; ++i) {
+            if (ffaSelected_[static_cast<std::size_t>(i)] == 0) {
+                continue;
+            }
+            ++pickedNumber;
+            const std::string line =
+                "P" + std::to_string(pickedNumber) + "   " +
+                characterLabel(pack_->characters[static_cast<std::size_t>(i)], cjk);
+            renderer.drawText(line, Vec2{layout.list.detail.x + 18.0f, lineY}, 16, kText);
+            lineY += 28.0f;
+        }
+
+        drawArenaRow(renderer, *pack_, mapIndex_, layout.arenaPanel, layout.arenaPrev,
+                     layout.arenaNext, layout.arenaThumb, mouse, cjk);
+
+        widgets::button(renderer, layout.list.backButton, ui(UiKey::Back, cjk),
+                        inside(layout.list.backButton, mouse));
+        const bool ready = ffaCount() >= 2;
+        widgets::button(renderer, layout.fightButton, ui(UiKey::Fight, cjk),
+                        ready && inside(layout.fightButton, mouse), false, ready ? kText : kDim);
         return;
     }
 
@@ -1098,6 +1247,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
     widgets::button(renderer, layout.startButton, ui(UiKey::StartGame, cjk),
                     inside(layout.startButton, mouse));
+    widgets::button(renderer, layout.ffaButton, ui(UiKey::FreeForAll, cjk),
+                    inside(layout.ffaButton, mouse));
     widgets::button(renderer, layout.rosterButton, ui(UiKey::ViewCharacters, cjk),
                     inside(layout.rosterButton, mouse));
     widgets::button(renderer, layout.mapsButton, ui(UiKey::ViewMaps, cjk),
@@ -1121,6 +1272,7 @@ bool Menu::wantsStart() const { return startRequested_; }
 bool Menu::wantsRoster() const { return rosterRequested_; }
 bool Menu::wantsMaps() const { return mapsRequested_; }
 bool Menu::wantsEvents() const { return eventsRequested_; }
+bool Menu::wantsFfa() const { return ffaRequested_; }
 bool Menu::wantsBegin() const { return beginRequested_; }
 bool Menu::wantsBack() const { return backRequested_; }
 bool Menu::wantsQuit() const { return quitRequested_; }
@@ -1133,6 +1285,7 @@ void Menu::clearRequests() {
     rosterRequested_ = false;
     mapsRequested_ = false;
     eventsRequested_ = false;
+    ffaRequested_ = false;
     beginRequested_ = false;
     backRequested_ = false;
     quitRequested_ = false;
@@ -1163,6 +1316,18 @@ const std::string& Menu::selectedMapId() const {
         return empty;
     }
     return pack_->maps[static_cast<std::size_t>(mapIndex_)].id;
+}
+
+const std::vector<char>& Menu::ffaSelected() const { return ffaSelected_; }
+
+int Menu::ffaCount() const {
+    int total = 0;
+    for (char picked : ffaSelected_) {
+        if (picked != 0) {
+            ++total;
+        }
+    }
+    return total;
 }
 
 void Menu::setHazardSettings(const HazardSettings& settings) {

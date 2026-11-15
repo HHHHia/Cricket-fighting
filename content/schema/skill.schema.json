@@ -147,6 +147,33 @@
         "push": { "type": "number", "minimum": 0, "maximum": 600 }
       }
     },
+    "meteor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "spread": { "type": "number", "minimum": 0, "maximum": 10 },
+        "fallTime": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "selfHeal": { "type": "number", "minimum": 0, "maximum": 200 }
+      }
+    },
+    "orbit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "countMax": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "growthSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 },
+        "orbRadius": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "spinDeg": { "type": "number", "minimum": -720, "maximum": 720 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "push": { "type": "number", "minimum": 0, "maximum": 600 },
+        "respawn": { "type": "number", "minimum": 0, "maximum": 30 }
+      }
+    },
     "vfx": {
       "type": "array",
       "items": {

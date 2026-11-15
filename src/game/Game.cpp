@@ -43,6 +43,20 @@ constexpr Rgba kHudText{235, 240, 255, 255};
 constexpr Rgba kHudDim{150, 160, 190, 255};
 // 技能冷却条：统一金色，和两侧血条的橙/蓝区分开
 constexpr Rgba kSkillFill{255, 210, 110, 255};
+
+// 球的配色表：0/1 沿用老的橙/蓝（2 球观感不变），多球往后取。多于 8 个就循环。
+constexpr Rgba kFighterColors[] = {
+    {255, 130, 60, 255},  {90, 160, 255, 255},  {140, 230, 120, 255}, {230, 130, 235, 255},
+    {240, 210, 90, 255},  {110, 230, 220, 255}, {245, 140, 160, 255}, {200, 200, 215, 255},
+};
+
+Rgba fighterColor(int index) {
+    constexpr std::size_t count = sizeof(kFighterColors) / sizeof(kFighterColors[0]);
+    if (index < 0) {
+        return kFighterColors[0];
+    }
+    return kFighterColors[static_cast<std::size_t>(index) % count];
+}
 constexpr Rgba kZoneWarn{255, 70, 70, 255};
 
 // HUD 的坐标系：固定 1280×720，不跟地图缩放。地图可以是 960 / 1280 / 1920，
@@ -248,8 +262,60 @@ void drawTrailPatch(Renderer& renderer, const TrailPatch& patch) {
     }
 }
 
-void drawHazardHalo(Renderer& renderer, Vec2 center, float radius, Rgba color, float strength) {
-    const float scale[4] = {1.52f, 1.32f, 1.15f, 1.0f};
+// 陨火天降的地面落点：不画实心底色，只留一圈亮边 + 一圈从满缩到 0 的内圈。
+// 20 颗同时排队，画实心底会叠成一团棕色肥皂泡（实拍确认过），所以：
+//   - 还在排队（left > fall）的那批**什么都不画**；
+//   - 快落地的才亮起来，一亮一闪就是「这颗要砸了」。
+void drawMeteorGround(Renderer& renderer, const MeteorRock& rock) {
+    const float fall = std::max(0.01f, rock.fall);
+    if (rock.left > fall || rock.radius < 2.0f) {
+        return;
+    }
+    const float progress = clampf(1.0f - rock.left / fall, 0.0f, 1.0f);
+    const float blink = 0.62f + 0.38f * std::sin(rock.left * 40.0f);
+
+    renderer.drawCircleLines(
+        rock.pos, rock.radius,
+        Rgba{255, 150, 80, static_cast<unsigned char>(125.0f * blink)});
+    renderer.drawCircleLines(
+        rock.pos, rock.radius * (1.0f - progress),
+        Rgba{255, 228, 172, static_cast<unsigned char>(165.0f * blink)});
+}
+
+// 天上正在掉的那颗火球：统一从场地顶部外沿（y = -80）砸到落点，高度按 t² 收（越接近越快）。
+// 这样每颗火球在屏幕上的时间一样长 —— 从固定 640 px 高处掉的话，落点在场地下半区的
+// 那些几乎整段都在屏幕外，看不见。
+void drawMeteorRock(Renderer& renderer, const MeteorRock& rock) {
+    const float fall = std::max(0.01f, rock.fall);
+    if (rock.left > fall) {
+        return;  // 还在排队：地上只有（还没亮的）落点
+    }
+    const float progress = clampf(1.0f - rock.left / fall, 0.0f, 1.0f);
+    const float startY = -80.0f;
+    const Vec2 ball{rock.pos.x,
+                    startY + (rock.pos.y - startY) * progress * progress};
+
+    // 尾迹：6 段紧贴本体往上，越远越淡越小（间距太大会读成一串珠子）
+    for (int k = 6; k >= 1; --k) {
+        const float t = static_cast<float>(k) / 6.0f;
+        renderer.drawCircle(
+            ball + Vec2{0.0f, -9.0f * static_cast<float>(k)}, 11.0f * (1.0f - 0.55f * t),
+            Rgba{255, 124, 52, static_cast<unsigned char>(105.0f * (1.0f - t) + 18.0f)});
+    }
+    renderer.drawCircle(ball, 22.0f, Rgba{255, 110, 40, 60});
+    renderer.drawCircle(ball, 15.0f, Rgba{255, 165, 85, 160});
+    renderer.drawCircle(ball, 9.0f, Rgba{255, 238, 195, 250});
+}
+
+// 环绕小球（熔火环）：一层外晕 + 亮核，和火球同一色系但小一圈。
+void drawOrb(Renderer& renderer, Vec2 pos, float radius, Rgba color) {
+    renderer.drawCircle(pos, radius * 2.2f, Rgba{color.r, color.g, color.b, 40});
+    renderer.drawCircle(pos, radius * 1.4f, Rgba{color.r, color.g, color.b, 120});
+    renderer.drawCircle(pos, radius, color);
+    renderer.drawCircle(pos, radius * 0.48f, Rgba{255, 246, 220, 245});
+}
+
+void drawHazardHalo(Renderer& renderer, Vec2 center, float radius, Rgba color, float strength) {    const float scale[4] = {1.52f, 1.32f, 1.15f, 1.0f};
     const float alpha[4] = {6.0f, 11.0f, 18.0f, 30.0f};
     for (int i = 0; i < 4; ++i) {
         const unsigned char a =
@@ -549,6 +615,19 @@ int Game::run(const Options& options) {
         return 3;
     }
 
+    // 一局几个球：--ffa N（默认 2，行为与老版本完全一致）。
+    int desiredFighters = options.fighters;
+    if (desiredFighters < 2) {
+        desiredFighters = 2;
+    }
+    if (desiredFighters > kMaxFighters) {
+        desiredFighters = kMaxFighters;
+    }
+    if (desiredFighters > 2 && static_cast<int>(pack.characters.size()) < 2) {
+        log::warn("内容包里角色不够，退回 1v1");
+        desiredFighters = 2;
+    }
+
     // 种子优先级：--seed > 工具模式用地图 seed > 交互模式用时钟。
     // headless 与 --screenshot 是回归 / 文档模式，必须可复现，所以继续吃地图 seed；
     // 手动开局每局换一个，否则同一张图每次的事件位置完全一样。
@@ -617,10 +696,11 @@ int Game::run(const Options& options) {
     // hit-stop 还剩多少真实秒：>0 的帧冻结物理（见主循环）。
     float hitStopLeft = 0.0f;
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
-    std::array<float, 2> bodyAngle{0.0f, 0.0f};
+    // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
+    std::array<float, kMaxFighters> bodyAngle{};
     events.subscribe(EventType::SkillCast, [&match, &castTexts, &chinese](const Event& event) {
         const int slot = static_cast<int>(event.value);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < match.fighterCount(); ++i) {
             if (match.fighter(i).bodyId != event.a) {
                 continue;
             }
@@ -636,31 +716,170 @@ int Game::run(const Options& options) {
         }
     });
 
+    // ---- 事件控制台：每个对局事件打一行到终端（同时进 orbduel.log）----
+    // 撞墙是物理步事件，贴墙/被压角时会连着触发，所以每球每 0.2 s 只放行一条，
+    // 被压掉的次数并在下一条后面，免得 8 倍速把日志刷爆。
+    constexpr float kEventLogWindow = 0.2f;
+
+    auto fmt1 = [](float value) {
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%.1f", static_cast<double>(value));
+        return std::string(buffer);
+    };
+    // 事件里只有 body id；id → 「第几个球 + 角色 id」只在这里翻译
+    auto fighterIndexOf = [&match](int bodyId) {
+        for (int i = 0; i < match.fighterCount(); ++i) {
+            if (match.fighter(i).bodyId == bodyId) {
+                return i;
+            }
+        }
+        return -1;
+    };
+    auto fighterTag = [&match](int index) {
+        const CharacterDef* def = match.fighter(index).def;
+        if (def == nullptr) {
+            return std::string("P") + std::to_string(index);
+        }
+        return std::string("P") + std::to_string(index) + "(" + def->id + ")";
+    };
+    auto eventLine = [&match, &fmt1](const std::string& text) {
+        return text + " t=" + fmt1(match.elapsed()) + "s";
+    };
+
+    events.subscribe(EventType::Hit, [&](const Event& event) {
+        const int a = fighterIndexOf(event.a);
+        const int b = fighterIndexOf(event.b);
+        if (a < 0 || b < 0 || a == b) {
+            return;
+        }
+        log::info(eventLine("ball.hit " + fighterTag(a) + " x " + fighterTag(b) + " closing=" +
+                            fmt1(event.value) + "px/s"));
+    });
+
+    // 持续伤害（冰面、引力井）是每步零点几点的，逐条打会把日志刷爆：单次够痛就立刻报，
+    // 零碎的先攒着，每 kDamageWindow 秒汇总成一行。
+    constexpr float kDamageBurst = 5.0f;
+    constexpr float kDamageWindow = 1.0f;
+    std::array<float, 2> damagePending{0.0f, 0.0f};
+    std::array<int, 2> damageTicks{0, 0};
+    std::array<float, 2> damageWindowStart{0.0f, 0.0f};
+
+    events.subscribe(EventType::Damage, [&](const Event& event) {
+        const int victim = fighterIndexOf(event.a);
+        if (victim < 0) {
+            return;
+        }
+        const std::size_t slot = static_cast<std::size_t>(victim);
+        const float now = match.elapsed();
+        if (damageTicks[slot] == 0) {
+            damageWindowStart[slot] = now;
+        }
+        damagePending[slot] += event.value;
+        damageTicks[slot] += 1;
+        if (event.value < kDamageBurst && now - damageWindowStart[slot] < kDamageWindow) {
+            return;
+        }
+        std::string line =
+            "ball.damage " + fighterTag(victim) + " -" + fmt1(damagePending[slot]) + " HP " +
+            fmt1(event.value2) + "/" + fmt1(match.fighter(victim).maxHp);
+        if (damageTicks[slot] > 1) {
+            line += " (" + std::to_string(damageTicks[slot]) + " ticks)";
+        }
+        log::info(eventLine(line));
+        damagePending[slot] = 0.0f;
+        damageTicks[slot] = 0;
+    });
+
+    std::array<float, 2> wallLoggedAt{-1.0f, -1.0f};
+    std::array<int, 2> wallSuppressed{0, 0};
+    events.subscribe(EventType::WallBounce, [&](const Event& event) {
+        const int index = fighterIndexOf(event.a);
+        if (index < 0) {
+            return;
+        }
+        const std::size_t slot = static_cast<std::size_t>(index);
+        if (match.elapsed() - wallLoggedAt[slot] < kEventLogWindow) {
+            wallSuppressed[slot] += 1;
+            return;
+        }
+        std::string line =
+            "ball.wall " + fighterTag(index) + " speed=" + fmt1(event.value) + "px/s";
+        if (wallSuppressed[slot] > 0) {
+            line += " (+" + std::to_string(wallSuppressed[slot]) + " suppressed)";
+        }
+        log::info(eventLine(line));
+        wallLoggedAt[slot] = match.elapsed();
+        wallSuppressed[slot] = 0;
+    });
+
+    events.subscribe(EventType::Death, [&](const Event& event) {
+        const int index = fighterIndexOf(event.a);
+        if (index < 0) {
+            return;
+        }
+        log::info(eventLine("ball.death " + fighterTag(index)));
+    });
+
+    events.subscribe(EventType::RoundEnd, [&](const Event& event) {
+        const int winner = fighterIndexOf(event.a);
+        std::string who = "draw";
+        if (winner >= 0) {
+            who = fighterTag(winner);
+        }
+        log::info(eventLine("round.end winner=" + who));
+    });
+
     // 随机事件设置：先读用户目录里的存档，读不到就用默认（每局 3 个）。
     // 设置归 Game 持有，Menu 只拿一份副本改，改完由这里落盘。
     HazardSettings hazardSettings = usersettings::loadHazardSettings();
 
+    // 阵容：前两个用 --char / --enemy（菜单里选的两个也一样），其余按内容包顺序补，
+    // 不写死任何角色名（AGENTS 铁律 3）。菜单目前只能选两个，多出来的由这里决定。
+    std::vector<const CharacterDef*> lineup;
+    std::vector<int> ffaPicks;   // 非空 = 这一局从多球混战页开局，lineup 就是它
+    std::array<std::string, kMaxFighters> texturePaths{};
+
+    auto buildLineup = [&]() {
+        lineup.clear();
+        if (!ffaPicks.empty()) {
+            // 多球混战页选的球：顺序就是球序号 P1..Pn
+            for (int pick : ffaPicks) {
+                if (pick >= 0 && pick < static_cast<int>(pack.characters.size())) {
+                    lineup.push_back(&pack.characters[static_cast<std::size_t>(pick)]);
+                }
+            }
+        } else {
+            lineup.push_back(left);
+            lineup.push_back(right);
+            for (int i = 2; i < desiredFighters; ++i) {
+                const std::size_t pick = static_cast<std::size_t>(i) % pack.characters.size();
+                lineup.push_back(&pack.characters[pick]);
+            }
+        }
+        for (std::size_t i = 0; i < lineup.size(); ++i) {
+            const CharacterDef* def = lineup[i];
+            texturePaths[i] = loader.root() + "/" + def->sourceDir + "/" + def->skin.texture;
+            assets.get(texturePaths[i]);
+        }
+    };
+
     auto setupMatch = [&]() {
         // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
         // 名额（每局几个）就是在 reset 时按设置排出来的。
+        buildLineup();
         match.hazards().setSettings(hazardSettings);
-        match.setup(*left, *right, *map, pack, rng);
+        match.setup(lineup, *map, pack, rng);
         match.start();
         fx.clear();
         hazardPops.clear();
         prevHazards.clear();
         hitStopLeft = 0.0f;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < match.fighterCount(); ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
             bodyAngle[static_cast<std::size_t>(i)] = body != nullptr ? angleOf(body->vel) : 0.0f;
         }
     };
     setupMatch();
-
-    std::string leftTexture = loader.root() + "/" + left->sourceDir + "/" + left->skin.texture;
-    std::string rightTexture = loader.root() + "/" + right->sourceDir + "/" + right->skin.texture;
-    assets.get(leftTexture);
-    assets.get(rightTexture);
 
     Menu menu;
     menu.open(pack, left->id, right->id, cjkFontAvailable);
@@ -675,7 +894,7 @@ int Game::run(const Options& options) {
     BackgroundBalls background;
     // 六态：主菜单 / 选角页 / 图鉴页 / 地图页 / 地图编辑器 / 对局。headless 没有任何输入来源，
     // 停在菜单等于什么都不做，所以直接开局。
-    enum class Screen { MainMenu, Select, Roster, Maps, Events, Editor, Match };
+    enum class Screen { MainMenu, Select, Roster, Maps, Events, Ffa, Editor, Match };
     Screen screen = Screen::Match;
     if (options.startInMenu && !options.headless) {
         screen = Screen::MainMenu;
@@ -687,6 +906,7 @@ int Game::run(const Options& options) {
 
     // 选角页点了 FIGHT：换角色 / 换地图 → 换贴图 → 重新开局。
     auto startChosenMatch = [&]() -> bool {
+        ffaPicks.clear();
         const CharacterDef* chosenLeft = pack.findCharacter(menu.leftId());
         const CharacterDef* chosenRight = pack.findCharacter(menu.rightId());
         const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
@@ -701,10 +921,30 @@ int Game::run(const Options& options) {
         // 每次开局都把逻辑分辨率对齐当前地图（回菜单时会切回 1280×720，所以不能只在换图时设）
         renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
         log::info("match: " + left->id + " vs " + right->id + " on " + map->id);
-        leftTexture = loader.root() + "/" + left->sourceDir + "/" + left->skin.texture;
-        rightTexture = loader.root() + "/" + right->sourceDir + "/" + right->skin.texture;
-        assets.get(leftTexture);
-        assets.get(rightTexture);
+        setupMatch();
+        return true;
+    };
+
+    // 多球混战页点了 FIGHT：阵容 = 勾中的那些角色（顺序就是球序号），地图用地图条选的。
+    auto startFfaMatch = [&]() -> bool {
+        ffaPicks.clear();
+        const std::vector<char>& picked = menu.ffaSelected();
+        for (std::size_t i = 0; i < picked.size(); ++i) {
+            if (picked[i] != 0) {
+                ffaPicks.push_back(static_cast<int>(i));
+            }
+        }
+        if (ffaPicks.size() < 2) {
+            return false;
+        }
+        const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
+        if (chosenMap == nullptr) {
+            return false;
+        }
+        map = chosenMap;
+        // 和选角页一样，每次开局把逻辑分辨率对齐当前地图
+        renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+        log::info("ffa match: " + std::to_string(ffaPicks.size()) + " orbs on " + map->id);
         setupMatch();
         return true;
     };
@@ -719,6 +959,8 @@ int Game::run(const Options& options) {
     int fpsFrames = 0;
     float totalSeconds = 0.0f;
     float finishedSeconds = 0.0f;
+    // 当前这一局是不是从多球混战页开的：打完 / ESC 退回那个页面，而不是选角页
+    bool ffaMatch = false;
 
     while (!renderer.shouldClose()) {
         const std::uint32_t now = SDL_GetTicks();
@@ -755,12 +997,13 @@ int Game::run(const Options& options) {
                 renderer.setLogicalSize(1280, 720);   // 菜单按 1280×720 布局
                 menu.open(pack, left->id, right->id, cjkFontAvailable);
                 menu.selectMap(map->id);
-                screen = Screen::Select;
+                screen = ffaMatch ? Screen::Ffa : Screen::Select;
             } else if (screen == Screen::Editor) {
                 // 编辑器自己决定：确认框开着就只关确认框，否则取消本次编辑回地图页
                 editor.requestBack();
             } else if (screen == Screen::Select || screen == Screen::Roster ||
-                       screen == Screen::Maps || screen == Screen::Events) {
+                       screen == Screen::Maps || screen == Screen::Events ||
+                       screen == Screen::Ffa) {
                 screen = Screen::MainMenu;
             }
         }
@@ -841,6 +1084,8 @@ int Game::run(const Options& options) {
                 page = Menu::Page::Maps;
             } else if (screen == Screen::Events) {
                 page = Menu::Page::Events;
+            } else if (screen == Screen::Ffa) {
+                page = Menu::Page::Ffa;
             }
             menu.update(renderer, page);
             // 随机事件页改过东西：立刻落盘（改一次写一次，文件很小）。
@@ -873,6 +1118,10 @@ int Game::run(const Options& options) {
                 menu.clearRequests();
                 screen = Screen::Events;
             }
+            if (menu.wantsFfa()) {
+                menu.clearRequests();
+                screen = Screen::Ffa;
+            }
             if (menu.wantsNewMap()) {
                 menu.clearRequests();
                 editor.openNew(pack, loader.root());
@@ -892,7 +1141,15 @@ int Game::run(const Options& options) {
             }
             if (menu.wantsBegin()) {
                 menu.clearRequests();
-                if (startChosenMatch()) {
+                bool started = false;
+                if (screen == Screen::Ffa) {
+                    started = startFfaMatch();
+                    ffaMatch = started;
+                } else {
+                    started = startChosenMatch();
+                    ffaMatch = false;
+                }
+                if (started) {
                     finishedSeconds = 0.0f;
                     screen = Screen::Match;
                 }
@@ -952,7 +1209,7 @@ int Game::run(const Options& options) {
                     fx.update(stepDt);
 
                     if (step % 6 == 0) {
-                        for (int i = 0; i < 2; ++i) {
+                        for (int i = 0; i < match.fighterCount(); ++i) {
                             const Body* body = world.body(match.fighter(i).bodyId);
                             if (body == nullptr || !body->active) {
                                 continue;
@@ -960,8 +1217,9 @@ int Game::run(const Options& options) {
                             if (lengthOf(body->vel) < 260.0f) {
                                 continue;
                             }
-                            const Rgba trailColor =
-                                i == 0 ? Rgba{255, 150, 80, 70} : Rgba{110, 180, 255, 70};
+                            // 拖尾带一点本球颜色的意图：多球时靠它分清谁在动
+                            const Rgba base = fighterColor(i);
+                            const Rgba trailColor{base.r, base.g, base.b, 70};
                             fx.spawnTrail(body->pos, body->radius * 0.55f, trailColor);
                         }
                     }
@@ -1034,6 +1292,11 @@ int Game::run(const Options& options) {
             // 冰面（地面痕迹）：画在事件和球下面，免得把球糊掉
             for (const TrailPatch& patch : match.trails().patches()) {
                 drawTrailPatch(renderer, patch);
+            }
+
+            // 陨火天降的地面落点：和痕迹同一层（贴在场上），火球本体稍后才画
+            for (const MeteorRock& rock : match.meteors().rocks()) {
+                drawMeteorGround(renderer, rock);
             }
 
             // 地图随机事件（世界层，跟着地图缩放）：光晕 + 主形状 + 图标三层。
@@ -1146,7 +1409,7 @@ int Game::run(const Options& options) {
             }
 
             // 朝向：蓄力时朝瞄准方向慢慢转（剩余时间不够就提速），其余时间朝速度方向。
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < match.fighterCount(); ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 if (body == nullptr) {
                     continue;
@@ -1200,7 +1463,7 @@ int Game::run(const Options& options) {
             }
 
             // 蓄力虚线：沿身体当前朝向从尖角画出去，身体慢慢转，线跟着扫过去
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < match.fighterCount(); ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 const CharacterDef* self = match.fighter(i).def;
                 if (body == nullptr || self == nullptr) {
@@ -1222,7 +1485,7 @@ int Game::run(const Options& options) {
             }
 
             // 万向天引：把吸力范围画成圈，否则看不出自己被吸在哪
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < match.fighterCount(); ++i) {
                 PullField field;
                 if (!match.skills(i).pullField(field)) {
                     continue;
@@ -1233,16 +1496,24 @@ int Game::run(const Options& options) {
                 }
             }
 
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < match.fighterCount(); ++i) {
                 const Fighter& fighter = match.fighter(i);
                 const Body* body = world.body(fighter.bodyId);
                 if (body == nullptr || !body->active || fighter.def == nullptr) {
                     continue;
                 }
 
-                // 同角色互打时右侧整体偏蓝，否则两个一模一样的球分不清
+                // 同一个角色出现两次时，后面那个整体偏蓝，否则两个一模一样的球分不清
                 Rgba tint = fighter.def->skin.tint;
-                if (i == 1 && left->id == right->id) {
+                bool duplicated = false;
+                for (int k = 0; k < i; ++k) {
+                    const Fighter& earlier = match.fighter(k);
+                    if (earlier.def != nullptr && earlier.def->id == fighter.def->id) {
+                        duplicated = true;
+                        break;
+                    }
+                }
+                if (duplicated) {
                     tint.r = static_cast<unsigned char>(tint.r * 140 / 255);
                     tint.g = static_cast<unsigned char>(tint.g * 190 / 255);
                 }
@@ -1270,11 +1541,9 @@ int Game::run(const Options& options) {
                     continue;
                 }
 
-                const std::string& path = i == 0 ? leftTexture : rightTexture;
-                SDL_Texture* texture = assets.get(path);
+                SDL_Texture* texture = assets.get(texturePaths[slot]);
                 if (texture == nullptr) {
-                    const Rgba fallback = i == 0 ? Rgba{255, 140, 60, 255} : Rgba{90, 160, 255, 255};
-                    renderer.drawCircle(body->pos, body->radius, fallback);
+                    renderer.drawCircle(body->pos, body->radius, fighterColor(i));
                     continue;
                 }
 
@@ -1294,8 +1563,39 @@ int Game::run(const Options& options) {
                 renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
             }
 
-            fx.draw(renderer);
+            // 陨火天降：天上正在掉的火球（画在球之后 —— 它是从球上方砸下来的）
+            for (const MeteorRock& rock : match.meteors().rocks()) {
+                drawMeteorRock(renderer, rock);
+            }
 
+            // 环绕小球（熔火环）：绕着自己转，位置每步由 Match 算好角度
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const Fighter& fighter = match.fighter(i);
+                const Body* body = world.body(fighter.bodyId);
+                if (body == nullptr || !body->active || !fighter.orbitEnabled ||
+                    fighter.orbCap <= 0) {
+                    continue;
+                }
+                // 小球用本球颜色的暖化版：多球时一眼能认出是谁的环绕
+                const Rgba base = fighterColor(i);
+                const Rgba orbColor{
+                    static_cast<unsigned char>(std::min(255, static_cast<int>(base.r) + 30)),
+                    static_cast<unsigned char>(std::min(255, static_cast<int>(base.g) + 20)),
+                    static_cast<unsigned char>(std::min(255, static_cast<int>(base.b) + 10)), 255};
+                for (int slot = 0; slot < fighter.orbCap; ++slot) {
+                    if (fighter.orbSpent[slot]) {
+                        continue;
+                    }
+                    const float angle =
+                        degToRad(fighter.orbitAngle +
+                                 360.0f * static_cast<float>(slot) /
+                                     static_cast<float>(fighter.orbCap));
+                    drawOrb(renderer, body->pos + fromAngle(angle) * fighter.orbit.radius,
+                            fighter.orbit.orbRadius, orbColor);
+                }
+            }
+
+            fx.draw(renderer);
             for (const CastText& cast : castTexts) {
                 const float k = clampf(cast.age / kCastTextSeconds, 0.0f, 1.0f);
                 const Rgba color{255, 235, 150, static_cast<unsigned char>((1.0f - k) * 255.0f)};
@@ -1322,51 +1622,83 @@ int Game::run(const Options& options) {
             const float barHeight = 16.0f;
             const float margin = 20.0f;
             const float skillBarHeight = 4.0f;
+            const int fighterCount = match.fighterCount();
 
-            Rect leftBar{margin, margin, barWidth, barHeight};
-            Rect rightBar{kHudWidth - margin - barWidth, margin, barWidth, barHeight};
+            if (fighterCount > 2) {
+                // 多球：顶部一排等宽血条。名字在血条上方，血量画在条内右端。
+                // 技能冷却/脱困点这些 1v1 才看得清的细节不画（N 栏会挤成一团）。
+                const float gap = 10.0f;
+                const float stripWidth = kHudWidth - margin * 2.0f;
+                const float oneWidth =
+                    (stripWidth - gap * static_cast<float>(fighterCount - 1)) /
+                    static_cast<float>(fighterCount);
 
-            drawBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
-                      Rgba{255, 130, 60, 255}, false);
-            drawBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
-                      Rgba{90, 160, 255, 255}, true);
+                for (int i = 0; i < fighterCount; ++i) {
+                    const Rect bar{margin + (oneWidth + gap) * static_cast<float>(i), margin,
+                                   oneWidth, 12.0f};
+                    const Fighter& fighter = match.fighter(i);
+                    const float ratio = fighter.maxHp > 0.0f ? fighter.hp / fighter.maxHp : 0.0f;
+                    drawBar(renderer, bar, ratio, fighterColor(i), false);
 
-            // 低速脱困指示：血条右端（右侧镜像到左端）一个小白点。
-            // 亮 = 随时可用，暗 = 冷却中。位置固定，不跟血条长度走。
-            for (int i = 0; i < 2; ++i) {
-                const float dotRadius = 4.0f;
-                const Rect& bar = i == 0 ? leftBar : rightBar;
-                const float dotX = i == 0 ? bar.right() + 8.0f : bar.x - 8.0f;
-                const Vec2 dot{dotX, bar.y + bar.h * 0.5f};
-                const bool ready = match.escapeReady(i);
-                if (ready) {
-                    renderer.drawCircle(dot, dotRadius, Rgba{255, 255, 255, 235});
-                    renderer.drawCircle(dot, dotRadius + 2.0f, Rgba{255, 255, 255, 45});
-                } else {
-                    renderer.drawCircle(dot, dotRadius, Rgba{52, 58, 78, 255});
-                    renderer.drawCircleLines(dot, dotRadius, Rgba{96, 104, 128, 255});
+                    const std::string label =
+                        fighter.def != nullptr ? characterLabel(*fighter.def, chinese) : "?";
+                    const int smallSize = chinese ? 12 : 8;
+                    renderer.drawText(label, Vec2{bar.x, bar.bottom() + 3.0f}, smallSize,
+                                      kHudText);
+
+                    const std::string hp = std::to_string(static_cast<int>(std::ceil(fighter.hp)));
+                    const int hpWidth = renderer.measureText(hp, 8);
+                    renderer.drawText(hp, Vec2{bar.right() - static_cast<float>(hpWidth) - 4.0f,
+                                               bar.y + 2.0f},
+                                      8, kHudText);
                 }
+            } else {
+                Rect leftBar{margin, margin, barWidth, barHeight};
+                Rect rightBar{kHudWidth - margin - barWidth, margin, barWidth, barHeight};
+
+                drawBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
+                          Rgba{255, 130, 60, 255}, false);
+                drawBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
+                          Rgba{90, 160, 255, 255}, true);
+
+                // 低速脱困指示：血条右端（右侧镜像到左端）一个小白点。
+                // 亮 = 随时可用，暗 = 冷却中。位置固定，不跟血条长度走。
+                for (int i = 0; i < 2; ++i) {
+                    const float dotRadius = 4.0f;
+                    const Rect& bar = i == 0 ? leftBar : rightBar;
+                    const float dotX = i == 0 ? bar.right() + 8.0f : bar.x - 8.0f;
+                    const Vec2 dot{dotX, bar.y + bar.h * 0.5f};
+                    const bool ready = match.escapeReady(i);
+                    if (ready) {
+                        renderer.drawCircle(dot, dotRadius, Rgba{255, 255, 255, 235});
+                        renderer.drawCircle(dot, dotRadius + 2.0f, Rgba{255, 255, 255, 45});
+                    } else {
+                        renderer.drawCircle(dot, dotRadius, Rgba{52, 58, 78, 255});
+                        renderer.drawCircleLines(dot, dotRadius, Rgba{96, 104, 128, 255});
+                    }
+                }
+
+                // 技能冷却条：紧贴血条下方，满格 = 下一发好了
+                const float skillBarY = leftBar.bottom() + 3.0f;
+                Rect leftSkill{leftBar.x, skillBarY, barWidth, skillBarHeight};
+                Rect rightSkill{rightBar.x, skillBarY, barWidth, skillBarHeight};
+                drawSkillBar(renderer, leftSkill, skillBarInfo(match, 0), false);
+                drawSkillBar(renderer, rightSkill, skillBarInfo(match, 1), true);
+
+                const int nameSize = chinese ? 14 : 8;
+                renderer.drawText(characterLabel(*left, chinese),
+                                  Vec2{leftBar.x, leftSkill.bottom() + 6.0f}, nameSize, kHudText);
+                renderer.drawText(characterLabel(*right, chinese),
+                                  Vec2{rightBar.x, rightSkill.bottom() + 6.0f}, nameSize, kHudText);
+
+                renderer.drawText(hpText(match.fighter(0)), Vec2{leftBar.x + 6.0f, leftBar.y + 3.0f}, 8, kHudText);
+                renderer.drawText(hpText(match.fighter(1)),
+                                  Vec2{rightBar.x + rightBar.w - 6.0f - 60.0f, rightBar.y + 3.0f}, 8, kHudText);
             }
 
-            // 技能冷却条：紧贴血条下方，满格 = 下一发好了
-            const float skillBarY = leftBar.bottom() + 3.0f;
-            Rect leftSkill{leftBar.x, skillBarY, barWidth, skillBarHeight};
-            Rect rightSkill{rightBar.x, skillBarY, barWidth, skillBarHeight};
-            drawSkillBar(renderer, leftSkill, skillBarInfo(match, 0), false);
-            drawSkillBar(renderer, rightSkill, skillBarInfo(match, 1), true);
-
-            const int nameSize = chinese ? 14 : 8;
-            renderer.drawText(characterLabel(*left, chinese),
-                              Vec2{leftBar.x, leftSkill.bottom() + 6.0f}, nameSize, kHudText);
-            renderer.drawText(characterLabel(*right, chinese),
-                              Vec2{rightBar.x, rightSkill.bottom() + 6.0f}, nameSize, kHudText);
-
-            renderer.drawText(hpText(match.fighter(0)), Vec2{leftBar.x + 6.0f, leftBar.y + 3.0f}, 8, kHudText);
-            renderer.drawText(hpText(match.fighter(1)),
-                              Vec2{rightBar.x + rightBar.w - 6.0f - 60.0f, rightBar.y + 3.0f}, 8, kHudText);
-
             renderer.drawText("T " + std::to_string(static_cast<int>(match.elapsed())),
-                              Vec2{kHudWidth * 0.5f - 18.0f, margin}, 8, kHudDim);
+                              Vec2{kHudWidth * 0.5f - 18.0f, margin + (fighterCount > 2 ? 26.0f : 0.0f)},
+                              8, kHudDim);
 
             // 倍速按钮：只在对局进行中能点 / 显示，结算遮罩一盖就收起来
             const Rect speedButton = speedButtonRect(kHudWidth, kHudHeight);
@@ -1407,7 +1739,7 @@ int Game::run(const Options& options) {
                         renderer.setLogicalSize(1280, 720);
                         menu.open(pack, left->id, right->id, cjkFontAvailable);
                         menu.selectMap(map->id);
-                        screen = Screen::Select;
+                        screen = ffaMatch ? Screen::Ffa : Screen::Select;
                     }
                 } else {
                     renderer.drawRect(Rect{0.0f, 0.0f, kHudWidth, kHudHeight}, Rgba{8, 9, 14, 190});
@@ -1415,10 +1747,13 @@ int Game::run(const Options& options) {
                     const MatchResult& result = match.result();
                     std::string winnerName;
                     if (result.winnerId >= 0) {
-                        if (result.winnerId == match.fighter(0).bodyId) {
-                            winnerName = characterLabel(*left, chinese);
-                        } else {
-                            winnerName = characterLabel(*right, chinese);
+                        for (int i = 0; i < match.fighterCount(); ++i) {
+                            const Fighter& winner = match.fighter(i);
+                            if (winner.bodyId != result.winnerId || winner.def == nullptr) {
+                                continue;
+                            }
+                            winnerName = characterLabel(*winner.def, chinese);
+                            break;
                         }
                     }
                     const std::string headline =

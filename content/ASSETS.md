@@ -11,6 +11,7 @@
 | `characters/singularity/skin.png` | 球体贴图 | 本项目生成（`tools/make_skins.py`） | CC0（自制） | 黑洞：黑核 + 粉紫吸积盘（贴核最亮）+ 两道斜切高光弧；128×128 |
 | `characters/wooden-dummy/skin.png` | 球体贴图 | 本项目生成（`tools/make_skins.py`） | CC0（自制） | 木人桩：深棕外圈 + 木色 + 三道年轮 + 红靶心；128×128 |
 | `characters/cryo/skin.png` | 球体贴图 | 本项目生成（`tools/make_skins.py`） | CC0（自制） | 冰球：六棱冰晶 + 六个交替明暗棱面 + 白冰核；128×128 |
+| `characters/magma/skin.png` | 球体贴图 | 本项目生成（`tools/make_skins.py`） | CC0（自制） | 熔岩球：玄武岩壳 + 三道三层裂缝（暗橙→亮橙→近白）+ 中心熔核；128×128 |
 | `fonts/PressStart2P-Regular.ttf` | 字体 | https://github.com/google/fonts/tree/main/ofl/pressstart2p | SIL OFL 1.1 | HUD 文字；许可证全文见 `fonts/OFL.txt` |
 
 ## 推荐素材站（都是 CC0 / 免费商用）

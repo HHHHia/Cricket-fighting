@@ -185,8 +185,54 @@ def cryo():
     finish(img, "cryo")
 
 
+# ---------------------------------------------------------------- magma
+def magma():
+    """熔岩球：黑玄武岩壳 + 橙色裂缝 + 中心熔核。
+
+    缩到 60 px 时只剩一件可读特征 —— 黑底上的几道橙光，所以裂缝画得比细节重要得多：
+    每条裂缝三层（暗橙 → 亮橙 → 近白），缩小后最里层直接消失，留下的正好是"发光"的错觉。
+    """
+    img = blank()
+    d = ImageDraw.Draw(img)
+    c = S / 2.0
+    rr = SS
+
+    # 外壳：外侧一圈更黑压出轮廓，里面那层要够亮 —— 游戏背景是 #101118，
+    # 壳太暗整颗球就糊进背景（第一版实测就是这样，只剩中间一点橙）。
+    d.ellipse([c - 58 * rr, c - 58 * rr, c + 58 * rr, c + 58 * rr], fill=(38, 26, 28, 255))
+    d.ellipse([c - 55 * rr, c - 55 * rr, c + 55 * rr, c + 55 * rr], fill=(92, 61, 55, 255))
+
+    # 裂缝（先全部画暗橙底，再统一压亮橙和近白，层次才不会互相盖住）
+    cracks = [
+        [(c - 44 * rr, c - 30 * rr), (c - 18 * rr, c - 8 * rr),
+         (c - 30 * rr, c + 18 * rr), (c - 6 * rr, c + 44 * rr)],
+        [(c + 6 * rr, c - 46 * rr), (c + 20 * rr, c - 12 * rr),
+         (c + 8 * rr, c + 12 * rr), (c + 30 * rr, c + 34 * rr)],
+        [(c - 50 * rr, c + 10 * rr), (c - 32 * rr, c + 2 * rr), (c - 22 * rr, c + 6 * rr)],
+    ]
+    for crack in cracks:
+        d.line(crack, fill=(198, 62, 14, 255), width=int(8.0 * rr), joint="curve")
+    for crack in cracks:
+        d.line(crack, fill=(255, 150, 52, 255), width=int(4.2 * rr), joint="curve")
+    for crack in cracks:
+        d.line(crack, fill=(255, 228, 160, 255), width=int(1.5 * rr), joint="curve")
+
+    # 中心熔核：唯一一处"实心亮"，让球有个视觉重心
+    core = 16 * rr
+    d.ellipse([c - core - 5 * rr, c - core - 5 * rr, c + core + 5 * rr, c + core + 5 * rr],
+              fill=(206, 74, 20, 255))
+    d.ellipse([c - core, c - core, c + core, c + core], fill=(255, 158, 54, 255))
+    d.ellipse([c - 8 * rr, c - 8 * rr, c + 8 * rr, c + 8 * rr], fill=(255, 232, 172, 255))
+
+    # 左上高光弧：和另外几张一致，都有一处明确光源
+    d.arc([c - 50 * rr, c - 50 * rr, c + 50 * rr, c + 50 * rr],
+          start=-168, end=-78, fill=(168, 116, 104, 255), width=int(3.0 * rr))
+    finish(img, "magma")
+
+
 if __name__ == "__main__":
     singularity()
     wooden_dummy()
     lancer()
     cryo()
+    magma()

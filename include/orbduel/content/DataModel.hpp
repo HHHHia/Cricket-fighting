@@ -216,6 +216,34 @@ struct BurstDef {
     float push = 200.0f;
 };
 
+// 天降火球（陨火天降）：施放后在全场均匀撒 count 颗火球，每颗先亮落点、再下落 fallTime 秒砸下。
+// 砸中对手吃 damage，砸中自己回 selfHeal（**不扣血**）。落点不写进数据 —— 施放时一次性抽样，
+// 之后不会追人，所以命中靠运气，只能用「颗数 × 判定半径」补（ADR-034）。
+struct MeteorDef {
+    bool enabled = false;
+    int count = 20;            // 一次施放撒几颗
+    float spread = 2.4f;       // 多少秒内撒完（错开发射，看起来像火雨而不是一次性爆炸）
+    float fallTime = 0.55f;    // 每颗从「出现在天上」到落地的时长（也是落点预警时长）
+    float radius = 110.0f;     // 砸中判定半径
+    float damage = 30.0f;      // 砸中对手的伤害
+    float selfHeal = 12.0f;    // 砸中自己的回血（不扣血，也不封顶）
+};
+
+// 环绕小球（熔火环）：常驻被动，几颗小球绕着自己转。碰到对手造成 damage + 沿法线 push，
+// 碰一次就消失，respawn 秒后补回同一个槽位。槽位上限按对局时间从 count 长到 countMax（ADR-034）。
+struct OrbitDef {
+    bool enabled = false;
+    int count = 4;             // 开局槽位数
+    int countMax = 8;          // 长满时的槽位数（最多 8）
+    float growthSeconds = 90.0f; // 多少秒长满
+    float radius = 46.0f;      // 环绕半径（离身体中心的距离）
+    float orbRadius = 8.0f;    // 小球判定 / 绘制半径
+    float spinDeg = 120.0f;    // 角速度（度/秒，正数 = 屏幕坐标顺时针）
+    float damage = 14.0f;      // 碰一次对手掉多少血
+    float push = 140.0f;       // 碰一次沿法线推开的速度
+    float respawn = 2.5f;      // 撞掉之后多久补回来
+};
+
 struct SkillDef {
     int format = 1;
     std::string id;
@@ -228,6 +256,8 @@ struct SkillDef {
     OmnipullDef omnipull;
     TrailDef trail;
     BurstDef burst;
+    MeteorDef meteor;
+    OrbitDef orbit;
     std::vector<ModifierDef> modifiers;
     std::vector<VfxDef> vfx;
     bool stackRefresh = true;

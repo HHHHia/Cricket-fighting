@@ -14,7 +14,9 @@
 
 #include "orbduel/core/Types.hpp"
 #include "orbduel/match/Hazard.hpp"
+#include "orbduel/match/Limits.hpp"
 #include "orbduel/match/MatchRule.hpp"
+#include "orbduel/match/Meteor.hpp"
 #include "orbduel/match/Skill.hpp"
 #include "orbduel/match/StallGuard.hpp"
 #include "orbduel/match/Trail.hpp"
@@ -44,9 +46,11 @@ enum class DamageSource {
     Environment
 };
 
+// 环绕小球的槽位上限：内容里的 count / countMax 最多到这里（再多一颗球就挤成一圈糊了）。
+constexpr int kMaxOrbitSlots = 8;
+
 // 贯穿（被动技能）：撞上不弹开、直接穿过并刮一次伤害；速度不够时退回普通碰撞。
-struct PierceMod {
-    float damage = 0.0f;    // 穿过一次掉多少血
+struct PierceMod {    float damage = 0.0f;    // 穿过一次掉多少血
     float minSpeed = 0.0f;  // 自身速度 ≥ 它才贯穿
     float push = 0.0f;      // 穿过时给对手加的速度（沿碰撞法线）
 };
@@ -69,6 +73,7 @@ struct GravityMod {
 
 struct Fighter {
     int bodyId = -1;
+    int team = 0;              // 同 team 互为队友（自由混战每个球各一个 team）
     const CharacterDef* def = nullptr;
     float hp = 100.0f;
     float maxHp = 100.0f;
@@ -82,6 +87,14 @@ struct Fighter {
     float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
     float coreTick = 0.0f;    // 自己作为黑洞，距离下次核心伤害还要多久
     float coreGuard = 0.0f;   // 自己作为受害者，距离下次能被核心伤害/传送还要多久
+
+    // 环绕小球（「熔火环」这类被动，参数在 SkillDef::orbit）
+    OrbitDef orbit{};
+    bool orbitEnabled = false;
+    float orbitAngle = 0.0f;                     // 当前角度（度），每步按 orbit.spinDeg 转
+    int orbCap = 0;                              // 当前槽位数（按对局时间从 count 长到 countMax）
+    bool orbSpent[kMaxOrbitSlots] = {};           // 这个槽位撞掉了、正在补
+    float orbRespawn[kMaxOrbitSlots] = {};        // 还要多久补回来
 
     // 地面痕迹（冰面）留下的状态
     float chill = 0.0f;             // 冰冻累积（秒）：站在对手的痕迹上才涨
@@ -111,9 +124,9 @@ public:
 
     void setRule(std::unique_ptr<IMatchRule> rule);
 
-    // 建两个 Body、挂技能、重置 HP。rng 用于初始偏角抖动（防僵局）。
-    void setup(const CharacterDef& left,
-               const CharacterDef& right,
+    // 建 N 个 Body、挂技能、重置 HP。defs 的顺序就是球序号；自由混战每个球一个 team。
+    // rng 用于初始偏角抖动（防僵局）。
+    void setup(const std::vector<const CharacterDef*>& defs,
                const MapDef& map,
                const ContentPack& pack,
                Rng& rng);
@@ -134,6 +147,11 @@ public:
 
     MatchPhase phase() const;
     int hitCount() const;
+    // 本局有几个球（2 ~ kMaxFighters）。
+    int fighterCount() const;
+    // 离 index 最近的、还活着的、不同队的对手；没有就返回 -1。
+    // 技能 / 撞击 / 爆伤都靠它把「对手」从「另一个球」推广到 N 个球。
+    int opponentOf(int index) const;
     const Fighter& fighter(int index) const;
     const MatchResult& result() const;
     float elapsed() const;
@@ -151,6 +169,9 @@ public:
 
     // 地面痕迹（冰面）。只读：位置与寿命由 TrailField 自己推进，对外只暴露给渲染看。
     const TrailField& trails() const;
+
+    // 天降火球。只读：落点与倒计时由 MeteorField 自己推进，对外只暴露给渲染看。
+    const MeteorField& meteors() const;
 
     // 低速脱困是否可用（HUD 上的白点：亮 = 可用，暗 = 冷却中）。
     bool escapeReady(int index) const;
@@ -179,12 +200,16 @@ private:
     Arena& arena_;
 
     std::unique_ptr<IMatchRule> rule_;
-    Fighter fighters_[2];
-    SkillSystem skills_[2];
+    // 定长表：上限见 kMaxFighters，实际数量是 count_。用定长而不是 vector 是为了
+    // 不引入「SkillSystem 能不能 move」这种与玩法无关的约束。
+    Fighter fighters_[kMaxFighters];
+    SkillSystem skills_[kMaxFighters];
+    int count_ = 2;
     StallGuard stall_;
     ZoneController zone_;
     HazardSystem hazards_;
     TrailField trails_;
+    MeteorField meteors_;
     // 每个 hazard 模板只提示一次「这个 op 还没实现」，避免日志被刷屏
     std::vector<char> pickupOpWarned_;
     Rng* rng_ = nullptr;

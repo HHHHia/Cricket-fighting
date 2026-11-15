@@ -20,25 +20,37 @@ void HpRule::onEnvironmentDamage(int victimId, float amount) {
     environmentDamage_ += amount;
 }
 
-MatchResult HpRule::evaluate(const FightStatus& a, const FightStatus& b,
+MatchResult HpRule::evaluate(const std::vector<FightStatus>& fighters,
                              float elapsedSeconds) const {
     (void)elapsedSeconds;
 
     MatchResult result;
-    const bool aDead = !a.alive || a.hp <= 0.0f;
-    const bool bDead = !b.alive || b.hp <= 0.0f;
+    int aliveIndex = -1;
+    int aliveCount = 0;
+    for (std::size_t i = 0; i < fighters.size(); ++i) {
+        const FightStatus& fighter = fighters[i];
+        if (!fighter.alive || fighter.hp <= 0.0f) {
+            continue;
+        }
+        ++aliveCount;
+        if (aliveIndex < 0) {
+            aliveIndex = static_cast<int>(i);
+        }
+    }
 
-    if (!aDead && !bDead) {
+    // 还剩两个以上：继续打
+    if (aliveCount > 1) {
         return result;
     }
 
     result.finished = true;
-    if (aDead && bDead) {
+    if (aliveCount == 1) {
+        result.winnerId = fighters[static_cast<std::size_t>(aliveIndex)].id;
+        result.reason = "hp_zero";
+    } else {
+        // 同一步全灭：没有赢家
         result.winnerId = -1;
         result.reason = "draw";
-    } else {
-        result.winnerId = aDead ? b.id : a.id;
-        result.reason = "hp_zero";
     }
     return result;
 }

@@ -240,14 +240,17 @@ if (Test-Path $SkillDir) {
             }
         }
 
-        # 蓄力技能靠 charge 生效，引力/大招技能靠 gravity / omnipull，铺痕技能靠 trail，都可以没有 modifiers
+        # 蓄力技能靠 charge 生效，引力/大招技能靠 gravity / omnipull，铺痕技能靠 trail，
+        # 火雨靠 meteor，环绕小球靠 orbit，都可以没有 modifiers
         $mods = ArrOf $d 'modifiers'
         $gravity = Prop $d 'gravity'
         $omnipull = Prop $d 'omnipull'
         $trail = Prop $d 'trail'
         $burst = Prop $d 'burst'
-        if ($mods.Count -eq 0 -and $null -eq $charge -and $null -eq $gravity -and $null -eq $omnipull -and $null -eq $trail -and $null -eq $burst) {
-            Fail $src "modifiers 不能为空（没有 charge/gravity/omnipull/trail/burst 时）"
+        $meteor = Prop $d 'meteor'
+        $orbit = Prop $d 'orbit'
+        if ($mods.Count -eq 0 -and $null -eq $charge -and $null -eq $gravity -and $null -eq $omnipull -and $null -eq $trail -and $null -eq $burst -and $null -eq $meteor -and $null -eq $orbit) {
+            Fail $src "modifiers 不能为空（没有 charge/gravity/omnipull/trail/burst/meteor/orbit 时）"
         }
         foreach ($m in $mods) {
             if ($null -eq $m) { continue }
@@ -346,6 +349,34 @@ if (Test-Path $SkillDir) {
             InRange $burst 'push' 0 600 $src
             if ([double](Prop $burst 'resetSpeed') -ge [double](Prop $burst 'threshold')) {
                 Fail $src "burst.resetSpeed 必须小于 threshold（否则会连环爆）"
+            }
+        }
+
+        $meteor = Prop $d 'meteor'
+        if ($null -ne $meteor) {
+            InRange $meteor 'count' 1 64 $src
+            InRange $meteor 'spread' 0 10 $src
+            InRange $meteor 'fallTime' 0.01 5 $src
+            InRange $meteor 'radius' 1 400 $src
+            InRange $meteor 'damage' 0 500 $src
+            InRange $meteor 'selfHeal' 0 200 $src
+        }
+
+        $orbit = Prop $d 'orbit'
+        if ($null -ne $orbit) {
+            InRange $orbit 'count' 1 8 $src
+            InRange $orbit 'countMax' 1 8 $src
+            InRange $orbit 'growthSeconds' 0.1 600 $src
+            InRange $orbit 'radius' 1 400 $src
+            InRange $orbit 'orbRadius' 0.5 60 $src
+            InRange $orbit 'spinDeg' -720 720 $src
+            InRange $orbit 'damage' 0 500 $src
+            InRange $orbit 'push' 0 600 $src
+            InRange $orbit 'respawn' 0 30 $src
+            $orbCount = Prop $orbit 'count'
+            $orbMax = Prop $orbit 'countMax'
+            if ($null -ne $orbCount -and $null -ne $orbMax -and [int]$orbMax -lt [int]$orbCount) {
+                Fail $src "orbit.countMax 不能小于 count（否则球会越打越少）"
             }
         }
 

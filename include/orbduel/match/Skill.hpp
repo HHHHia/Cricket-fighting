@@ -92,6 +92,9 @@ public:
     // 刚放出去的是「铺痕技能」时取走它的定义；只返回一次（Match 拿去在地上铺一块）。
     bool consumeTrailCast(const SkillDef*& out);
 
+    // 刚放出去的是「天降火球」时取走它的定义；只返回一次（Match 拿去排一轮火雨）。
+    bool consumeMeteorCast(const SkillDef*& out);
+
     // 清空所有技能的冷却（减 CD 拾取物用）。只清 cooldownLeft，正在进行的施放不动。
     void resetCooldowns();
 
@@ -109,6 +112,8 @@ private:
     float elapsed_ = 0.0f;   // 本局技能时钟，成长曲线按它算（和 Match 的 elapsed 同步）
     // 刚放出去的铺痕技能（待 Match 取走）；只保留最近一次
     const SkillDef* trailCastPending_ = nullptr;
+    // 刚放出去的火雨技能（待 Match 取走）；只保留最近一次
+    const SkillDef* meteorCastPending_ = nullptr;
 };
 
 } // namespace orbduel

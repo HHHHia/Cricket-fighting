@@ -38,12 +38,14 @@ void SkillSystem::reset() {
     bodyId_ = -1;
     elapsed_ = 0.0f;
     trailCastPending_ = nullptr;
+    meteorCastPending_ = nullptr;
 }
 
 void SkillSystem::attach(int bodyId, const std::vector<const SkillDef*>& skills) {
     bodyId_ = bodyId;
     elapsed_ = 0.0f;
     trailCastPending_ = nullptr;
+    meteorCastPending_ = nullptr;
     states_.clear();
     for (const SkillDef* def : skills) {
         if (def == nullptr) {
@@ -297,6 +299,15 @@ bool SkillSystem::consumeTrailCast(const SkillDef*& out) {
     return true;
 }
 
+bool SkillSystem::consumeMeteorCast(const SkillDef*& out) {
+    if (meteorCastPending_ == nullptr) {
+        return false;
+    }
+    out = meteorCastPending_;
+    meteorCastPending_ = nullptr;
+    return true;
+}
+
 void SkillSystem::resetCooldowns() {
     for (SkillState& state : states_) {
         state.cooldownLeft = 0.0f;
@@ -335,6 +346,11 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
         trailCastPending_ = state.def;
     }
 
+    // 火雨技能：同样挂起来，等 Match 把一整轮火球排进 MeteorField
+    if (state.def->meteor.enabled) {
+        meteorCastPending_ = state.def;
+    }
+
     Event event;
     event.type = EventType::SkillCast;
     event.a = bodyId_;
@@ -342,7 +358,8 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     event.value = static_cast<float>(slot);
     events.publish(event);
 
-    if (!appliedAny && !state.def->charge.enabled && !state.def->trail.enabled) {
+    if (!appliedAny && !state.def->charge.enabled && !state.def->trail.enabled &&
+        !state.def->meteor.enabled) {
         static std::set<std::string> warned;
         if (warned.insert(state.def->id).second) {
             log::warn("skill '" + state.def->id + "' 的原语在 MVP 里还没实现");

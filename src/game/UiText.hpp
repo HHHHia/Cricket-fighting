@@ -59,6 +59,11 @@ enum class UiKey {
     KindLauncher,    // LAUNCHER / 弹射板
     KindSpike,       // SPIKE / 尖刺
 
+    // ---- 多球混战页 ----
+    FreeForAll,      // FREE FOR ALL / 多球混战（主菜单第二个按钮）
+    FfaTitle,        // FREE FOR ALL / 多球混战（选球页标题）
+    FfaHint,         // CLICK AN ORB TO ADD IT - 2 TO 8 / 点球加入 · 2~8 个
+
     // ---- 地图编辑器 ----
     NewMap,          // NEW MAP / 新建地图
     EditMap,         // EDIT / 编辑（地图页选中自建图时出现）
@@ -146,6 +151,9 @@ constexpr UiEntry kUiEntries[] = {
     {"PICKUP", "拾取物"},
     {"LAUNCHER", "弹射板"},
     {"SPIKE", "尖刺"},
+    {"FREE FOR ALL", "多球混战"},
+    {"FREE FOR ALL", "多球混战"},
+    {"CLICK AN ORB TO ADD IT - 2 TO 8", "点球加入 · 2~8 个"},
     {"NEW MAP", "新建地图"},
     {"EDIT", "编辑"},
     {"CUSTOM", "自建"},

@@ -24,6 +24,7 @@
 #include "orbduel/content/DataModel.hpp"
 #include "orbduel/core/Rng.hpp"
 #include "orbduel/core/Types.hpp"
+#include "orbduel/match/Limits.hpp"
 
 namespace orbduel {
 
@@ -51,7 +52,7 @@ struct HazardInstance {
     bool fired = false;
     // 仅 portal：每个球上一帧是否已经在门里。只处理「刚进去」那一下，
     // 否则停在门口不动的球会被两门无限来回弹（测过，真的会）。
-    bool inside[2] = {false, false};
+    bool inside[kMaxFighters] = {};
     // 仅 spike：刺尖朝向场地中心的方向（单位向量）。位置在墙上，绘制和判定都靠它摆一排刺。
     Vec2 inward{};
 };
@@ -97,7 +98,9 @@ public:
     void reset(std::uint32_t seed);
 
     // 每个固定步调用一次：到点生成 → 推进阶段 → 结算 → 回收。effects() 只保留本步结果。
-    void update(float dt, float elapsed, const Arena& arena, const HazardTarget targets[2]);
+    // targets 按球序号排，只用前 targetCount 个。
+    void update(float dt, float elapsed, const Arena& arena, const HazardTarget* targets,
+                int targetCount);
 
     // 按 kind 群开关（= 改 settings().kindEnabled）。内容级的单条开关是 HazardDef::enabled。
     void setKindEnabled(HazardKind kind, bool enabled);
@@ -111,15 +114,15 @@ public:
     const std::vector<HazardEffect>& effects() const { return effects_; }
 
 private:
-    // 在场地里抽一个「放得下、不压障碍、离两个球都够远」的点。
-    bool pickSpot(const Arena& arena, float radius, const HazardTarget targets[2],
+    // 在场地里抽一个「放得下、不压障碍、离每个球都够远」的点。
+    bool pickSpot(const Arena& arena, float radius, const HazardTarget* targets, int targetCount,
                   float minPlayerDist, Vec2& out);
     // portal 的第二个门：离入口 pairDist 上下 15% 以内，同样要是合法点。
-    bool pickPortalPartner(const Arena& arena, const HazardDef& def, const HazardTarget targets[2],
-                           Vec2 entrance, Vec2& out);
+    bool pickPortalPartner(const Arena& arena, const HazardDef& def, const HazardTarget* targets,
+                           int targetCount, Vec2 entrance, Vec2& out);
     // spike 的落点：沿四条边之一贴墙抽，inward 是刺尖朝向场内的单位向量。
-    bool pickEdgeSpot(const Arena& arena, const HazardDef& def, const HazardTarget targets[2],
-                      Vec2& out, Vec2& inward);
+    bool pickEdgeSpot(const Arena& arena, const HazardDef& def, const HazardTarget* targets,
+                      int targetCount, Vec2& out, Vec2& inward);
 
     // 有名额时：从「开着的 kind」里均匀抽一条模板，再在该 kind 的模板里均匀抽一条。
     // 一条都用不了（全关 / 内容里没有）返回 -1，调用方就此停手。
@@ -128,14 +131,14 @@ private:
     void resetBudget();
 
     // 返回 true 表示真的生成了一个实例（抽不到位置时返回 false，不占名额）。
-    bool spawn(int defIndex, const Arena& arena, const HazardTarget targets[2]);
+    bool spawn(int defIndex, const Arena& arena, const HazardTarget* targets, int targetCount);
 
     std::vector<HazardDef> defs_;
     std::vector<HazardInstance> instances_;
     std::vector<HazardEffect> effects_;
     std::vector<float> nextAt_;            // 每个模板的下一次出现时间（对局秒）
     Rng rng_{20261124ULL};                 // 独立随机序列：只给位置抽样用
-    float portalGuard_[2] = {0.0f, 0.0f};  // 刚传完的球短暂不再触发传送
+    float portalGuard_[kMaxFighters] = {}; // 刚传完的球短暂不再触发传送
     HazardSettings settings_{};            // 按 kind 开关 + 每局名额
     int budgetLeft_ = 0;                   // 名额还剩几个（settings_.maxPerMatch = 0 时不用）
     float nextBudgetAt_ = 0.0f;            // 有名额时的下一次生成时间（对局秒）

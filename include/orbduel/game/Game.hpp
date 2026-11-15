@@ -30,6 +30,7 @@ struct Options {
     std::string language = "en"; // 界面语言：en = 英文名（默认）/ zh = 中文名（需要系统中文字体）
     float speed = 1.0f;         // 起始倍速（1/2/4/8 档；对局中还可点按钮切）
     bool fullscreen = false;    // 启动即全屏（--fullscreen；对局中 F11 也能切）
+    int fighters = 2;           // 一局几个球（--ffa N；2 = 传统 1v1）
 };
 
 class Game {

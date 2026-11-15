@@ -22,8 +22,10 @@ enum class EventType {
     SkillCast,        // a 施法者；value 技能在角色 skills[] 里的槽位
     ZoneShrink,       // value 新档位；pos 新边界中心
     SkillExpire,      // a 施法者；pos 效果中心，value 半径（爆炸/传送这类「到点」效果）
+    SkillImpact,      // a 施法者；pos 命中/落点，value 半径（火球落地、小球撞人这类一次性命中）
     Death,            // a 死亡者 id
     RoundEnd,         // a 胜者 id（-1 平局）
+    Damage,           // a 受害者 id；value 实际掉血（护盾吸收后的），value2 结算后剩余 HP
     Count
 };
 

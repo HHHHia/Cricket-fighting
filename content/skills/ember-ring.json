@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "ember-ring",
+  "name": { "en": "Ember Ring", "zh": "熔火环" },
+  "desc": {
+    "en": "Embers circle you; each one burns the foe and is spent",
+    "zh": "熔岩小球绕身旋转：撞到对手燃烧并消失，几秒后补回"
+  },
+  "trigger": { "kind": "passive" },
+  "orbit": {
+    "count": 4,
+    "countMax": 8,
+    "growthSeconds": 90.0,
+    "radius": 46.0,
+    "orbRadius": 8.0,
+    "spinDeg": 120.0,
+    "damage": 7.0,
+    "push": 70.0,
+    "respawn": 4.5
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 25
+}

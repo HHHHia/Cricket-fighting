@@ -15,6 +15,7 @@
 
 #include "orbduel/content/DataModel.hpp"
 #include "orbduel/core/Types.hpp"
+#include "orbduel/match/Limits.hpp"
 
 namespace orbduel {
 
@@ -49,7 +50,8 @@ public:
     void attachSource(int owner, const SkillDef* skill);
 
     // 每步：寿命递减、按移动距离铺被动痕迹（spacing > 0 的来源）。
-    void update(float dt, float elapsed, const Body* bodies[2]);
+    // bodies 按 [0, bodyCount) 对齐 Match 的球序号；多余的表项不看。
+    void update(float dt, float elapsed, const Body* const* bodies, int bodyCount);
 
     // 施放主动技能：在 pos 铺一块（参数来自 skill->trail；找不到来源就忽略）。
     void castPatch(int owner, Vec2 pos, float elapsed, const SkillDef* skill);
@@ -73,7 +75,7 @@ private:
     int findSource(int owner, const SkillDef* skill) const;
     void push(int owner, int source, Vec2 pos, float elapsed, const TrailDef& def);
 
-    std::vector<Source> sources_[2];
+    std::vector<Source> sources_[kMaxFighters];
     std::vector<TrailPatch> patches_;
 };
 

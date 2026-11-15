@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "meteorfall",
+  "name": { "en": "Meteorfall", "zh": "陨火天降" },
+  "desc": {
+    "en": "Rains fireballs arena-wide: burns the foe, heals you",
+    "zh": "全场降下火雨：砸中对手燃烧，砸中自己回血"
+  },
+  "trigger": { "kind": "cooldown", "cooldown": 10.0 },
+  "meteor": {
+    "count": 5,
+    "spread": 2.4,
+    "fallTime": 0.55,
+    "radius": 110.0,
+    "damage": 16.0,
+    "selfHeal": 4.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 30
+}

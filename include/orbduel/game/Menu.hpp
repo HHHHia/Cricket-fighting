@@ -1,8 +1,9 @@
 #pragma once
 
-// 四个非对局页面：主菜单（开始 / 查看角色 / 查看地图 / 退出 / 语言）、选角页（左右各选一个球 +
-// 开战）、图鉴页（左边网格列表，右边当前角色的球体 / 属性 / 技能说明）、地图页（左边网格列表，
-// 右边按 map.json 实时画的地图缩略图 + 缩圈参数）。
+// 非对局页面：主菜单（开始 / 多球混战 / 查看角色 / 查看地图 / 随机事件 / 退出 / 语言）、选角页（左右各选
+// 一个球 + 开战）、图鉴页（左边网格列表，右边当前角色的球体 / 属性 / 技能说明）、地图页（左边网格列表，
+// 右边按 map.json 实时画的地图缩略图 + 缩圈参数）、多球混战页（左边角色网格点一下加入/移出，
+// 右边已选名单 + 地图条 + FIGHT）。
 //
 // 不变量（菜单契约）：
 //   1. 只读 ContentPack，不修改任何内容数据
@@ -13,6 +14,7 @@
 //   6. 当前在哪一页由 Game 决定：update/draw 每帧传入 Page，Menu 自己不留页面状态
 
 #include <string>
+#include <vector>
 
 #include "orbduel/content/DataModel.hpp"
 #include "orbduel/core/Types.hpp"
@@ -29,6 +31,7 @@ public:
         Roster,  // 图鉴页：左边网格列表 + 右边当前角色的球体 / 属性 / 技能说明
         Maps,    // 地图页：左边网格列表 + 右边缩略图 / 尺寸 / 缩圈节奏
         Events,  // 随机事件页：按 kind 开关 + 每局生成数量
+        Ffa,     // 多球混战页：左边角色网格（点一下加入/移出）+ 右边已选清单与地图条
     };
 
     // 用当前对战角色打开菜单；id 找不到就退回 pack 里第 0 / 第 1 个角色。
@@ -50,7 +53,8 @@ public:
     bool wantsRoster() const;  // 主菜单点了 CHARACTERS：Game 切到图鉴页
     bool wantsMaps() const;    // 主菜单点了 MAPS：Game 切到地图页
     bool wantsEvents() const;  // 主菜单点了 EVENTS：Game 切到随机事件页
-    bool wantsBegin() const;   // 选角页点了 FIGHT：Game 按当前选择开局
+    bool wantsFfa() const;     // 主菜单点了 FREE FOR ALL：Game 切到多球混战页
+    bool wantsBegin() const;   // 选角页 / 多球混战页点了 FIGHT：Game 按当前选择开局
     bool wantsBack() const;    // 选角页 / 图鉴页 / 地图页点了 BACK（或按 ESC）：Game 切回主菜单
     bool wantsQuit() const;
     // 地图页右下角「新建地图」/ 选中自建图时旁边的「编辑」：Game 打开编辑器
@@ -65,6 +69,9 @@ public:
     const std::string& rightId() const;
     // 地图页当前选中的地图 id；内容为空时返回空串。
     const std::string& selectedMapId() const;
+    // 多球混战页：每个角色是否入选（下标和 pack.characters 对齐）。
+    // 选了 < 2 个时 FIGHT 是灰的，wantsBegin() 不会置位。
+    const std::vector<char>& ffaSelected() const;
     // 保存完新图后让地图页直接停在那张图上（找不到就忽略）。
     void selectMap(const std::string& id);
 
@@ -77,6 +84,9 @@ public:
     void clearHazardChange();
 
 private:
+    // 多球混战页当前选了几个（FIGHT 的可用条件、计数显示共用）。
+    int ffaCount() const;
+
     const ContentPack* pack_ = nullptr;
     int leftIndex_ = 0;
     int rightIndex_ = 0;
@@ -93,6 +103,8 @@ private:
     bool newMapRequested_ = false;
     bool editMapRequested_ = false;
     bool eventsRequested_ = false;
+    bool ffaRequested_ = false;
+    std::vector<char> ffaSelected_;   // 多球混战页的勾选状态，下标和 pack.characters 对齐
     bool hazardChanged_ = false;
     HazardSettings hazardSettings_{};
     bool cjkFontAvailable_ = true;

@@ -20,8 +20,9 @@ float growth01(float elapsed, float seconds) {
 } // namespace
 
 void TrailField::clear() {
-    sources_[0].clear();
-    sources_[1].clear();
+    for (auto& list : sources_) {
+        list.clear();
+    }
     patches_.clear();
 }
 
@@ -37,7 +38,7 @@ void TrailField::reset() {
 }
 
 void TrailField::attachSource(int owner, const SkillDef* skill) {
-    if (owner < 0 || owner > 1 || skill == nullptr || !skill->trail.enabled) {
+    if (owner < 0 || owner >= kMaxFighters || skill == nullptr || !skill->trail.enabled) {
         return;
     }
     std::vector<Source>& list = sources_[owner];
@@ -51,7 +52,7 @@ void TrailField::attachSource(int owner, const SkillDef* skill) {
     list.push_back(source);
 }
 
-void TrailField::update(float dt, float elapsed, const Body* bodies[2]) {
+void TrailField::update(float dt, float elapsed, const Body* const* bodies, int bodyCount) {
     // 1. 寿命：永久痕迹（life = 0）不减
     for (TrailPatch& patch : patches_) {
         patch.age += dt;
@@ -66,7 +67,8 @@ void TrailField::update(float dt, float elapsed, const Body* bodies[2]) {
                    patches_.end());
 
     // 2. 被动铺痕：按移动距离切段，每走满 spacing 铺一块
-    for (int owner = 0; owner < 2; ++owner) {
+    const int owners = std::min(bodyCount, kMaxFighters);
+    for (int owner = 0; owner < owners; ++owner) {
         const Body* body = bodies[owner];
         if (body == nullptr) {
             continue;
@@ -109,10 +111,11 @@ void TrailField::castPatch(int owner, Vec2 pos, float elapsed, const SkillDef* s
 
 const TrailPatch* TrailField::covering(int owner, Vec2 pos, float bodyRadius,
                                        bool selfClaim) const {
-    const int wanted = selfClaim ? owner : 1 - owner;
     const TrailPatch* best = nullptr;
     for (const TrailPatch& patch : patches_) {
-        if (patch.owner != wanted) {
+        // shortcut: 这里按「谁铺的」区分自己/别人的痕迹，团队战要改成按 team 判
+        const bool own = patch.owner == owner;
+        if (own != selfClaim) {
             continue;
         }
         if (lengthOf(pos - patch.pos) > patch.radius + bodyRadius) {
@@ -147,7 +150,7 @@ float TrailField::lifetimeAt(const TrailDef& def, float elapsed) const {
 }
 
 int TrailField::findSource(int owner, const SkillDef* skill) const {
-    if (owner < 0 || owner > 1) {
+    if (owner < 0 || owner >= kMaxFighters) {
         return -1;
     }
     const std::vector<Source>& list = sources_[owner];

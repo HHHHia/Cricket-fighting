@@ -63,6 +63,7 @@ add_library(orbduel_engine STATIC
     src/match/Hazard.cpp
     src/match/Match.cpp
     src/match/MatchRule.cpp
+    src/match/Meteor.cpp
     src/match/Skill.cpp
     src/match/StallGuard.cpp
     src/match/Trail.cpp

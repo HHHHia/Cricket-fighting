@@ -349,6 +349,31 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.burst.push = readFloat(burst, "push", 200.0f);
         }
 
+        if (root.contains("meteor") && root["meteor"].is_object()) {
+            const json& meteor = root["meteor"];
+            def.meteor.enabled = true;
+            def.meteor.count = readInt(meteor, "count", 20);
+            def.meteor.spread = readFloat(meteor, "spread", 2.4f);
+            def.meteor.fallTime = readFloat(meteor, "fallTime", 0.55f);
+            def.meteor.radius = readFloat(meteor, "radius", 110.0f);
+            def.meteor.damage = readFloat(meteor, "damage", 30.0f);
+            def.meteor.selfHeal = readFloat(meteor, "selfHeal", 12.0f);
+        }
+
+        if (root.contains("orbit") && root["orbit"].is_object()) {
+            const json& orbit = root["orbit"];
+            def.orbit.enabled = true;
+            def.orbit.count = readInt(orbit, "count", 4);
+            def.orbit.countMax = readInt(orbit, "countMax", def.orbit.count);
+            def.orbit.growthSeconds = readFloat(orbit, "growthSeconds", 90.0f);
+            def.orbit.radius = readFloat(orbit, "radius", 46.0f);
+            def.orbit.orbRadius = readFloat(orbit, "orbRadius", 8.0f);
+            def.orbit.spinDeg = readFloat(orbit, "spinDeg", 120.0f);
+            def.orbit.damage = readFloat(orbit, "damage", 14.0f);
+            def.orbit.push = readFloat(orbit, "push", 140.0f);
+            def.orbit.respawn = readFloat(orbit, "respawn", 2.5f);
+        }
+
         if (root.contains("modifiers") && root["modifiers"].is_array()) {
             for (const json& item : root["modifiers"]) {
                 ModifierDef modifier;
@@ -383,7 +408,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         def.priority = readInt(root, "priority", 10);
 
         if (def.modifiers.empty() && !def.charge.enabled && !def.gravity.enabled &&
-            !def.omnipull.enabled && !def.trail.enabled) {
+            !def.omnipull.enabled && !def.trail.enabled && !def.burst.enabled &&
+            !def.meteor.enabled && !def.orbit.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
         }
 
@@ -444,11 +470,51 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             }
         }
 
+        if (def.meteor.enabled) {
+            if (def.meteor.count < 1 || def.meteor.count > 64) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "meteor.count 必须落在 1~64");
+            }
+            if (def.meteor.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "meteor.radius 必须大于 0");
+            }
+            if (def.meteor.fallTime <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "meteor.fallTime 必须大于 0");
+            }
+            if (def.meteor.spread < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "meteor.spread 不能为负");
+            }
+            if (def.meteor.damage < 0.0f || def.meteor.selfHeal < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "meteor.damage / selfHeal 不能为负");
+            }
+        }
+
+        if (def.orbit.enabled) {
+            if (def.orbit.count < 1 || def.orbit.count > 8) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "orbit.count 必须落在 1~8");
+            }
+            if (def.orbit.countMax < def.orbit.count || def.orbit.countMax > 8) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "orbit.countMax 必须 ≥ count 且 ≤ 8");
+            }
+            if (def.orbit.radius <= 0.0f || def.orbit.orbRadius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "orbit.radius / orbRadius 必须大于 0");
+            }
+            if (def.orbit.growthSeconds <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "orbit.growthSeconds 必须大于 0");
+            }
+            if (def.orbit.respawn < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "orbit.respawn 不能为负");
+            }
+        }
+
         if (def.gravity.enabled) {
             if (def.gravity.range <= 0.0f) {
                 addIssue(issues, IssueSeverity::Error, def.sourceFile, "gravity.range 必须大于 0");
-            }
-            if (def.gravity.coreFactor <= 0.0f || def.gravity.coreFactor > 1.0f) {
+            }            if (def.gravity.coreFactor <= 0.0f || def.gravity.coreFactor > 1.0f) {
                 addIssue(issues, IssueSeverity::Error, def.sourceFile,
                          "gravity.coreFactor 必须落在 (0, 1]");
             }

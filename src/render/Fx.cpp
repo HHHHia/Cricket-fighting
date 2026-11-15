@@ -52,6 +52,15 @@ void Fx::bind(EventBus& events) {
         addShake(4.5f);
     });
 
+    // 一次性技能命中（火球落地 / 环绕小球撞人）：橙色小爆散，一次火雨会连发十几下，
+    // 所以粒子数和震屏都要比大招小一个量级。
+    events.subscribe(EventType::SkillImpact, [this](const Event& event) {
+        const float radius = event.value > 4.0f ? event.value : 40.0f;
+        spawnBurst(event.pos, 9, 150.0f, Rgba{255, 148, 66, 255});
+        spawnRing(event.pos, radius * 0.6f, Rgba{255, 196, 120, 210});
+        addShake(0.35f);
+    });
+
     events.subscribe(EventType::Death, [this](const Event&) {
         addShake(6.0f);
         addHitStop(0.08f);

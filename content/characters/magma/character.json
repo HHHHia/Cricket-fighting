@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "magma",
+  "name": { "en": "Magma", "zh": "熔岩" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 26.0, "offset": [0, 0] },
+  "stats": { "mass": 2.0, "restitution": 0.93, "maxHp": 165.0, "startSpeed": 420.0 },
+  "skills": ["meteorfall", "ember-ring"]
+}

@@ -4,6 +4,7 @@
 // 只需要新增一个实现，不改 Match。
 
 #include <string>
+#include <vector>
 
 namespace orbduel {
 
@@ -32,13 +33,12 @@ public:
     // 环境伤害（缩圈）单独走，不计连击。
     virtual void onEnvironmentDamage(int victimId, float amount) = 0;
 
-    // 每个固定步调用一次。
-    virtual MatchResult evaluate(const FightStatus& a,
-                                 const FightStatus& b,
+    // 每个固定步调用一次。fighters 按球序号排，长度 ≥ 2。
+    virtual MatchResult evaluate(const std::vector<FightStatus>& fighters,
                                  float elapsedSeconds) const = 0;
 };
 
-// 单局 HP 制：任一球 HP 归零即结束；同一帧双双归零算平局。
+// 单局 HP 制：只剩一个球活着就结束（2 球时＝任一球 HP 归零）；同一步全部归零算平局。
 class HpRule : public IMatchRule {
 public:
     HpRule() = default;
@@ -46,8 +46,7 @@ public:
     void reset() override;
     void onHit(int attackerId, int victimId, float damage) override;
     void onEnvironmentDamage(int victimId, float amount) override;
-    MatchResult evaluate(const FightStatus& a,
-                         const FightStatus& b,
+    MatchResult evaluate(const std::vector<FightStatus>& fighters,
                          float elapsedSeconds) const override;
 
 private:
