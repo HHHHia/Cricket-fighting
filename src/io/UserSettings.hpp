@@ -64,9 +64,6 @@ inline std::vector<std::filesystem::path> settingsCandidates() {
     return paths;
 }
 
-// 日志里报的那个「正式位置」。
-inline std::filesystem::path settingsFile() { return settingsCandidates().front(); }
-
 // 读设置：没有存档 = 用默认值（不记日志）；坏掉 / 缺字段 = 尽量读，读不了的项留默认。
 inline HazardSettings loadHazardSettings() {
     HazardSettings settings;

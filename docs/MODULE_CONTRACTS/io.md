@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `io/UserSettings.hpp` | `usersettings::loadHazardSettings()` / `saveHazardSettings(settings)` / `settingsFile()`（日志里报的正式位置）/ `settingsCandidates()` / `kDefaultMaxPerMatch` / `kindKey(HazardKind)` |
+| `io/UserSettings.hpp` | `usersettings::loadHazardSettings()` / `saveHazardSettings(settings)` / `settingsCandidates()` / `kDefaultMaxPerMatch` / `kindKey(HazardKind)` |
 
 ## 不变量
 
