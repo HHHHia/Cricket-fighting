@@ -1,0 +1,102 @@
+{
+  "format": 1,
+  "id": "custom-1",
+  "name": {
+    "en": "Custom Map 1",
+    "zh": "自定地图 1"
+  },
+  "obstacles": [
+    {
+      "pos": [
+        960.0,
+        480.0
+      ],
+      "radius": 96.0,
+      "restitution": 1.0,
+      "shape": "circle"
+    },
+    {
+      "pos": [
+        480.0,
+        240.0
+      ],
+      "restitution": 1.0,
+      "shape": "rect",
+      "size": [
+        400.0,
+        32.0
+      ]
+    },
+    {
+      "pos": [
+        1440.0,
+        840.0
+      ],
+      "restitution": 1.0,
+      "shape": "rect",
+      "size": [
+        400.0,
+        32.0
+      ]
+    }
+  ],
+  "physics": {
+    "bounceJitterDeg": 1.5,
+    "damageScale": 0.0,
+    "maxSpeed": 1800.0,
+    "refSpeed": 400.0,
+    "wallRestitution": 0.9800000190734863
+  },
+  "seed": 0,
+  "shrink": {
+    "animTime": 1.5,
+    "damagePerSec": 4.0,
+    "firstAt": 24.0,
+    "interval": 11.0,
+    "lullTrigger": 60.0,
+    "minInset": 1.0,
+    "step": 0.10000000149011612,
+    "warnTime": 1.0
+  },
+  "size": [
+    1920.0,
+    1080.0
+  ],
+  "spawns": [
+    {
+      "dir": [
+        0.7071067690849304,
+        -0.7071067690849304
+      ],
+      "pos": [
+        120.0,
+        960.0
+      ]
+    },
+    {
+      "dir": [
+        -0.7071067690849304,
+        0.7071067690849304
+      ],
+      "pos": [
+        1800.0,
+        120.0
+      ]
+    }
+  ],
+  "theme": {
+    "bgColor": [
+      12,
+      24,
+      18,
+      255
+    ],
+    "wallColor": [
+      96,
+      220,
+      150,
+      255
+    ],
+    "wallThickness": 6.0
+  }
+}

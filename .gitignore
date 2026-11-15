@@ -14,8 +14,8 @@ out/
 .DS_Store
 Thumbs.db
 
-# 玩家在地图编辑器里做出来的地图（content/maps/custom-1、custom-2……），不进仓库
-content/maps/custom-*/
+# 玩家在地图编辑器里做出来的地图（content/maps/custom-1、custom-2……）**进仓库**：
+# 它们是唯一不可再生的内容，换机器 / 从 GitHub 拉回来只能靠 git（2026-11-16 起不再忽略）。
 
 # 游戏写出来的运行时设置（EVENTS 页）：%LOCALAPPDATA% 写不进去时的退路
 user/

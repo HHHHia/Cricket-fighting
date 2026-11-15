@@ -72,6 +72,6 @@ python tools\probes\balance.py magma lancer,singularity,cryo 6    # 从仓库根
 
 ## 已知缺口
 
-- `gravity_probe`：只剩编译产物（原 `build-verify/gravity_probe.exe`），源码没留下来；
+- `gravity_probe`：源码没留下来，编译产物（原 `build-verify/gravity_probe.exe`）也在 2026-11-16 整理目录时随 `build-verify/` 一起删了；
   `docs/STATUS.md` 里那 24 项只能当历史结论看。
 - `make_skins.py` 不在本目录：贴图生成脚本在 `tools/make_skins.py`。
