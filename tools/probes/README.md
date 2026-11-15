@@ -19,7 +19,7 @@
 
 | 文件 | 覆盖什么 |
 |---|---|
-| `hazard_probe.cpp` | 随机事件全流程：生成 / 预警 / 伤害 / 传送 / 拾取 / 名额 / spike / kind 开关 / 同 seed |
+| `hazard_probe.cpp` | 随机事件全流程：生成 / 预警 / 伤害 / 传送 / 拾取 / 名额 / 间隔 / spike / kind 开关 / 同 seed |
 | `trail_probe.cpp` | 地面痕迹（ADR-031）：铺痕、成长、上限、减速、冰冻、翻倍伤害 |
 | `orbit_probe.cpp` | 火雨 `meteor` + 环绕小球 `orbit`（ADR-034）：落点、结算、槽位补充 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
@@ -49,7 +49,7 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 读 `content/` 的探针（`default_probe`、`editor_probe`）还要 `-Ithird_party` 找 nlohmann。
 编辑器探针里 `editor_snap_probe` / `save_probe` 额外要 `-Isrc`：它们链 `src/editor/MapEditor.cpp`，
 而那份代码 include 的是私有头 `render/ui/*`（不在 `include/` 里，见 ADR-035）。
-`hazard_probe`（53 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`default_probe`（9 项）
+`hazard_probe`（56 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`default_probe`（9 项）
 在 2026-11-15 的 HEAD 上重新编过并跑通，其余一次性探针没复核。
 
 ## Python 探针

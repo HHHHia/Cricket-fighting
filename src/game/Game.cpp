@@ -144,6 +144,21 @@ struct HazardPop {
     float age = 0.0f;
 };
 
+// 事件设置的一行日志：per-match=3, interval=auto。读存档 / 落盘两处都打这一串，
+// 出错时先看日志就能判断「设置没读到」还是「设置没生效」。
+std::string hazardSettingsText(const HazardSettings& settings) {
+    std::string text = "per-match=" + std::to_string(settings.maxPerMatch);
+    if (settings.maxPerMatch <= 0) {
+        text += " (unlimited)";
+    }
+    if (settings.intervalSec > 0) {
+        text += ", interval=" + std::to_string(settings.intervalSec) + "s";
+    } else {
+        text += ", interval=auto";
+    }
+    return text;
+}
+
 // ---- 倍速 ----
 // 菜单点一下按钮按这个表循环：1x → 2x → 4x → 8x → 1x。
 constexpr float kSpeedSteps[] = {1.0f, 2.0f, 4.0f, 8.0f};
@@ -887,8 +902,7 @@ int Game::run(const Options& options) {
     menu.selectMap(map->id);
     // 随机事件设置：界面拿一份副本，改完由 Game 落盘。
     menu.setHazardSettings(hazardSettings);
-    log::info("hazard settings: per-match=" + std::to_string(hazardSettings.maxPerMatch) +
-              (hazardSettings.maxPerMatch > 0 ? "" : " (unlimited)"));
+    log::info("hazard settings: " + hazardSettingsText(hazardSettings));
     MapEditor editor;
     // 菜单背景球：两球纯物理对撞，只给非对局 / 非编辑器的页面当背景（ADR-020）。
     // 迟初始化：--headless / --no-menu 直接开局，压根不会生成背景球。
@@ -1095,8 +1109,7 @@ int Game::run(const Options& options) {
                 hazardSettings = menu.hazardSettings();
                 menu.clearHazardChange();
                 if (usersettings::saveHazardSettings(hazardSettings)) {
-                    log::info("hazard settings saved: per-match=" +
-                              std::to_string(hazardSettings.maxPerMatch));
+                    log::info("hazard settings saved: " + hazardSettingsText(hazardSettings));
                 }
             }
             if (menu.wantsQuit()) {

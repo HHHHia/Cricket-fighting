@@ -20,7 +20,7 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = os.path.join(ROOT, "build", "bin", "orbduel.exe")
 SETTINGS_CANDIDATES = [
     os.path.join(os.environ.get("LOCALAPPDATA", "."), "OrbDuel", "events.json"),

@@ -29,6 +29,8 @@
 2. **坏文件不挡启动**：JSON 解析失败记一行 `warn` 后退回默认值；缺字段 / 类型不对的项单独留默认，能读的照读。
 3. **写失败不挡游戏**：两个候选位置都写不进去只记一行 `warn`，设置丢了就丢了。
 4. `maxPerMatch` 读进来要夹到 `[0, kHazardMaxPerMatchLimit]`；`0` = 不限（上限仍由 `kHazardMaxPerMatchLimit` 管）。
+   `interval` 读进来夹到 `[0, kHazardIntervalMax]`，小于 `kHazardIntervalMin` 的一律当 `0`（AUTO）——
+   宁可回到「跟内容走」，也不要一个手滑写进去的 1 秒拍子。写出去的是 `intervalSec` 的原始值。
 5. `kindKey()` 的键名与 `HazardKind` 的声明顺序**一一对应**：改枚举必须同步改这个 switch，否则存的是别人的开关。
 6. 落盘文件格式带 `"format": 1`；改结构时升版本号并在这里记一笔。
 

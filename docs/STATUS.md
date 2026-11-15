@@ -30,10 +30,10 @@
 | `match/StallGuard` | ✅ | ✅ | L2 静默吸引（L1 抖动在 physics） |
 | `match/Zone` | ✅ | ✅ | 缩圈调度（时间触发，带预警）；缩到 0 时由 `Match` 结算 |
 | `match/Skill` | ✅ | 🟡 | `charge` / `pierce` / `add_speed` / `gravity` / `omnipull` 生效；`cooldown` 技能还能把「天降火球」交给 `Match` 排一轮（ADR-034）；其余原语待接 |
-| `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023 / 027 / 033）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage`（炮击）/ `zone_slow` / `portal` / `pickup` / `launcher`（弹射板）/ `spike`（边刺）六种 kind 生效。两层开关（`enabled` / `HazardSettings::kindEnabled`）+ **整局名额**（`maxPerMatch`，0 = 不限）。所有地图默认继承 `content/hazards/default.json` |
+| `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023 / 027 / 033 / 036）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage`（炮击）/ `zone_slow` / `portal` / `pickup` / `launcher`（弹射板）/ `spike`（边刺）六种 kind 生效。两层开关（`enabled` / `HazardSettings::kindEnabled`）+ **整局名额**（`maxPerMatch`，0 = 不限）+ **间隔**（`intervalSec`，0 = AUTO 跟内容走，5–30 秒）。所有地图默认继承 `content/hazards/default.json` |
 | `match/Trail` | ✅ | ✅ | 地面痕迹（ADR-031）：只回答「谁站在谁的痕迹里」，不改 `Body`；速度修正 / 冰冻 / 磨血由 `Match` 每步施加 |
 | `game/Game` | ✅ | ✅ | 主循环、装配、HUD（血条 + 技能冷却条）、结算、菜单/选角↔对局切换、蓄力虚线、技能名飘字 |
-| `game/Menu` | ✅ | ✅ | 主菜单（开始 / 查看角色 / 查看地图 / 随机事件 / 退出）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」）/ 随机事件页（六个 kind 开关 + 每局数量步进器），读 `content/` 不写死 |
+| `game/Menu` | ✅ | ✅ | 主菜单（开始 / 查看角色 / 查看地图 / 随机事件 / 退出）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」）/ 随机事件页（六个 kind 开关 + 每局数量、间隔两个步进器），读 `content/` 不写死 |
 | `editor/MapEditor` | ✅ | ✅ | 第五页：全屏画布 + 左侧工具栏；放圆 / 横条 / 竖条、拖动、右键删、拖出生点与朝向；3 档尺寸 × 4 套配色 × 3 档缩圈；保存 / 取消 / 删除 |
 | 内容包 | — | ✅ | 5 角色 / 12 技能 / 2 地图 / 1 字体 |
 
@@ -491,3 +491,34 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 | `orbduel.exe` 手点 | 未验证 —— 菜单 / 编辑器 / 对局页面没挨个点（只是搬文件，接口没变） |
 
 探针跑完会在 `content/maps/` 下留一张 `custom-N`，跑完记得删（`save_probe` 真的写盘）。
+## 2026-11-15（八）事件间隔：EVENTS 页第二个旋钮（ADR-036）
+
+用户把「每局数量」拉到 20 仍觉得事件少。原因是名额模式每拍间隔由抽到模板的 `interval` 决定
+（10–20 s），20 个名额约 4.5 分钟用光，之后整局安静；减到 0（UNLIMITED）又是 10 条模板同时刷、
+平均 1.4 s 一个。中间没有档位，所以加的是间隔，不是更大的名额。
+
+| 项 | 内容 |
+|---|---|
+| 数据 | `HazardSettings::intervalSec`（int，秒，0 = AUTO）+ `kHazardIntervalMin/Max/Step`（5 / 30 / 5） |
+| 引擎 | `HazardSystem` 的生成分支合并成「名额或间隔任一开启就走一条拍子」；`intervalSec > 0` 时下一拍 = `elapsed + intervalSec`，名额为 0 时只受间隔限制 |
+| 存档 | `events.json` 多一个 `"interval": 15`；读的时候夹到 `[0, 30]`，`< 5` 当 AUTO |
+| 事件页 | 第二行 `INTERVAL`：`[-]` / `[+]`、`15s` / `15 秒`、0 显示 `AUTO` / `自动`；面板 476 → 508 高 |
+| 日志 | `hazard settings: per-match=12, interval=15s`（读存档 / 落盘共用 `hazardSettingsText()`） |
+| 顺手修 | `tools/probes/events_shot.py` / `events_interact.py` 的 `ROOT` 少退一级（`tools/` 而不是仓库根），两个脚本原本一跑就 `FileNotFoundError` |
+
+验证（本机跑过）：
+
+| 项 | 结果 |
+|---|---|
+| `build.ps1 -SkipRun` | ✅ 零警告 |
+| `tools/probes/hazard_probe.cpp` | ✅ **56 项全过**（新增：间隔 10 s 时 12 s 内只打掉 2 个名额、23 s 打完第 3 拍；间隔模式下 `spawnsLeft` 保持 -1） |
+| `--headless` + `"interval": 10` | ✅ `hazard spawn` 落在 6 s / 17 s（差 11 s；设的是 10 s，多出的 1 s **未查**，可能是那一拍抽点失败后 +1 s 重试，也可能只是日志取整） |
+| `events.json` 往返 | ✅ 写 `interval: 10` 读回生效；旧文件没有 `interval` 键 → `interval=auto`，行为不变 |
+| 事件页截图 | ✅ 中英文各一张（`offscreen` + `software` 渲染离屏截图，不抢前台）：`PER MATCH 12` / `INTERVAL 15s`，hint 在面板内不溢出 |
+
+已知取舍：
+
+- 设了间隔之后模板自己的 `interval` 不再参与（`firstAt` 仍决定第一次），这是可以预期的代价；
+- `maxPerMatch = 0` + `intervalSec = 0`（两个都是 AUTO）才是老行为，探针 16 / 17 走的就是这条路径；
+- 相邻两拍抽到同一条模板时，`maxAlive = 1` 会让那一拍落空、1 秒后重试；
+

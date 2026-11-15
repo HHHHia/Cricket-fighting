@@ -280,7 +280,7 @@ MapButtons mapButtonsFor(float width, float height) {
     return buttons;
 }
 
-// 随机事件页：一列 kind 开关 + 底部「每局数量」步进器。
+// 随机事件页：一列 kind 开关 + 「每局数量」「间隔」两个步进器。
 struct EventsLayout {
     Rect panel;
     Rect row[kHazardKindCount];
@@ -288,6 +288,9 @@ struct EventsLayout {
     Rect countRow;
     Rect minus;
     Rect plus;
+    Rect intervalRow;
+    Rect intervalMinus;
+    Rect intervalPlus;
     Rect hint;
     Rect backButton;
 };
@@ -295,7 +298,8 @@ struct EventsLayout {
 EventsLayout eventsLayoutFor(float width, float height) {
     EventsLayout l;
     const float panelWidth = 660.0f;
-    const float panelHeight = 476.0f;
+    // 两行步进器比原来多一行，面板跟着加高 32px；底边仍有 20px 余量，不会压到左下 BACK。
+    const float panelHeight = 508.0f;
     l.panel = Rect{width * 0.5f - panelWidth * 0.5f, 128.0f, panelWidth, panelHeight};
 
     const float rowHeight = 46.0f;
@@ -307,12 +311,21 @@ EventsLayout eventsLayoutFor(float width, float height) {
         y += rowHeight + rowGap;
     }
 
-    l.countRow = Rect{l.panel.x + 22.0f, y + 6.0f, l.panel.w - 44.0f, 54.0f};
     const float step = 36.0f;
     const float valueWidth = 144.0f;   // 够放 "UNLIMITED"
+    const float stepperHeight = 54.0f;
+
+    l.countRow = Rect{l.panel.x + 22.0f, y + 6.0f, l.panel.w - 44.0f, stepperHeight};
     l.plus = Rect{l.countRow.right() - 24.0f - step, l.countRow.y + 9.0f, step, step};
     l.minus = Rect{l.plus.x - 12.0f - valueWidth - 12.0f - step, l.countRow.y + 9.0f, step, step};
-    l.hint = Rect{l.panel.x + 22.0f, l.countRow.bottom() + 12.0f, l.panel.w - 44.0f, 22.0f};
+
+    l.intervalRow = Rect{l.countRow.x, l.countRow.bottom() + 6.0f, l.countRow.w, stepperHeight};
+    l.intervalPlus =
+        Rect{l.intervalRow.right() - 24.0f - step, l.intervalRow.y + 9.0f, step, step};
+    l.intervalMinus = Rect{l.intervalPlus.x - 12.0f - valueWidth - 12.0f - step,
+                           l.intervalRow.y + 9.0f, step, step};
+
+    l.hint = Rect{l.panel.x + 22.0f, l.intervalRow.bottom() + 14.0f, l.panel.w - 44.0f, 22.0f};
 
     l.backButton = Rect{40.0f, height - 24.0f - 48.0f, 170.0f, 48.0f};
     return l;
@@ -344,6 +357,32 @@ std::string perMatchText(int maxPerMatch, bool cjk) {
     return std::to_string(maxPerMatch);
 }
 
+// 事件间隔：0 显示成 AUTO（跟内容模板自己的节奏走），其余是「10s / 10 秒」。
+std::string intervalText(int intervalSec, bool cjk) {
+    if (intervalSec <= 0) {
+        return ui(UiKey::Auto, cjk);
+    }
+    return std::to_string(intervalSec) + (cjk ? " 秒" : "s");
+}
+
+// 间隔档位：+ 往上跳一档（AUTO → 5 → 10 … → 30，封顶不动），- 往下一档（5 再往下 = AUTO）。
+// 手改存档可能是 7 秒这种非档位值，所以两边都先对齐到档位再走，不当成「无反应」。
+int intervalStepUp(int current) {
+    if (current < kHazardIntervalMin) {
+        return kHazardIntervalMin;
+    }
+    const int next = (current / kHazardIntervalStep + 1) * kHazardIntervalStep;
+    return std::min(kHazardIntervalMax, next);
+}
+
+int intervalStepDown(int current) {
+    if (current <= kHazardIntervalMin) {
+        return 0;
+    }
+    const int next = ((current - 1) / kHazardIntervalStep) * kHazardIntervalStep;
+    return std::max(kHazardIntervalMin, next);
+}
+
 std::string numberText(float value, int decimals) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, static_cast<double>(value));
@@ -369,6 +408,24 @@ glass::Style detailPanelStyle() {
     style.glossAlpha = 24;
     style.glossHeight = 34.0f;
     return style;
+}
+
+// 事件页的一行步进器：左边标签，右边 [-] 值 [+]。wordValue 时值用小字号 ——
+// AUTO / UNLIMITED 这种词比数字宽，按数字的字号会顶到两个按钮上。
+void drawStepper(Renderer& renderer, const Rect& row, const Rect& minus, const Rect& plus,
+                 const std::string& label, const std::string& value, bool wordValue, Vec2 mouse,
+                 bool cjk) {
+    glass::drawCard(renderer, row, glass::tint(kButtonIdle, 150), listPanelStyle());
+    renderer.drawText(label, Vec2{row.x + 16.0f, row.center().y - (cjk ? 10.0f : 8.0f)}, 16,
+                      kText);
+    widgets::button(renderer, minus, "-", inside(minus, mouse));
+    widgets::button(renderer, plus, "+", inside(plus, mouse));
+    const int size = wordValue ? 16 : (cjk ? 22 : 24);
+    const int width = renderer.measureText(value, size);
+    renderer.drawText(value,
+                      Vec2{(minus.right() + plus.x) * 0.5f - static_cast<float>(width) * 0.5f,
+                           row.center().y - static_cast<float>(size) * 0.5f},
+                      size, kText);
 }
 
 // 格子：选中的描所属一侧的颜色，悬停提亮。小格子不叠阴影，否则会糊到隔壁。
@@ -970,6 +1027,22 @@ void Menu::update(Renderer& renderer, Page page) {
             }
             return;
         }
+        if (inside(layout.intervalMinus, mouse)) {
+            const int next = intervalStepDown(hazardSettings_.intervalSec);
+            if (next != hazardSettings_.intervalSec) {
+                hazardSettings_.intervalSec = next;
+                hazardChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.intervalPlus, mouse)) {
+            const int next = intervalStepUp(hazardSettings_.intervalSec);
+            if (next != hazardSettings_.intervalSec) {
+                hazardSettings_.intervalSec = next;
+                hazardChanged_ = true;
+            }
+            return;
+        }
         return;
     }
 
@@ -1211,24 +1284,13 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         }
 
         // 每局数量：[-] 数字 [+]；0 显示 UNLIMITED
-        glass::drawCard(renderer, layout.countRow, glass::tint(kButtonIdle, 150),
-                        listPanelStyle());
-        renderer.drawText(ui(UiKey::PerMatch, cjk),
-                          Vec2{layout.countRow.x + 16.0f,
-                               layout.countRow.center().y - (cjk ? 10.0f : 8.0f)},
-                          16, kText);
-        widgets::button(renderer, layout.minus, "-", inside(layout.minus, mouse));
-        widgets::button(renderer, layout.plus, "+", inside(layout.plus, mouse));
-        const std::string count = perMatchText(hazardSettings_.maxPerMatch, cjk);
-        // 数字用大字号，UNLIMITED 这种词小一档，否则塞不进两个按钮之间
-        const int countSize = hazardSettings_.maxPerMatch > 0 ? (cjk ? 22 : 24) : 16;
-        const int countWidth = renderer.measureText(count, countSize);
-        renderer.drawText(count,
-                          Vec2{(layout.minus.right() + layout.plus.x) * 0.5f -
-                                   static_cast<float>(countWidth) * 0.5f,
-                               layout.countRow.center().y -
-                                   static_cast<float>(countSize) * 0.5f},
-                          countSize, kText);
+        drawStepper(renderer, layout.countRow, layout.minus, layout.plus,
+                    ui(UiKey::PerMatch, cjk), perMatchText(hazardSettings_.maxPerMatch, cjk),
+                    hazardSettings_.maxPerMatch <= 0, mouse, cjk);
+        // 间隔：[-] 秒数 [+]；0 显示 AUTO（按内容模板自己的节奏刷）
+        drawStepper(renderer, layout.intervalRow, layout.intervalMinus, layout.intervalPlus,
+                    ui(UiKey::Interval, cjk), intervalText(hazardSettings_.intervalSec, cjk),
+                    hazardSettings_.intervalSec <= 0, mouse, cjk);
 
         renderer.drawText(ui(UiKey::EventsHint, cjk), Vec2{layout.hint.x + 2.0f, layout.hint.y},
                           16, kDim);

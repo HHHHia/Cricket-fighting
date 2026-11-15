@@ -215,7 +215,8 @@ int HazardSystem::spawnsLeft() const {
 void HazardSystem::resetBudget() {
     budgetLeft_ = settings_.maxPerMatch;
     nextBudgetAt_ = 0.0f;
-    if (settings_.maxPerMatch <= 0) {
+    // AUTO（名额不限 + 间隔跟内容走）时不走这条拍子，直接按逐模板时间轴。
+    if (settings_.maxPerMatch <= 0 && settings_.intervalSec <= 0) {
         return;
     }
     // 第一次出现沿用「启用模板里最早的那个 firstAt」，免得设置一开所有事件都 0 秒开始刷。
@@ -353,13 +354,20 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
     }
 
     // 1) 到点生成。
-    if (settings_.maxPerMatch > 0) {
-        // 名额模式：整局只放这么多个，抽到哪条由 Rng 决定（kind 间均匀，同 kind 的模板内均匀）。
+    // 「整局一条拍子」有两个来源：名额（maxPerMatch > 0）和手动间隔（intervalSec > 0）。
+    // 两个都没设才是逐模板时间轴（AUTO，老行为）。
+    const bool beatMode = settings_.intervalSec > 0;
+    if (beatMode || settings_.maxPerMatch > 0) {
+        // 名额 + 间隔同时设时：间隔决定快慢，名额用完就停；名额 = 0 就是只受间隔限制。
+        const bool unlimited = settings_.maxPerMatch <= 0;
+        // 抽到哪条由 Rng 决定（kind 间均匀，同 kind 的模板内均匀）。
         // 抽不到合法位置时不占名额，1 秒后再试 —— 否则缩圈后期一个抽不到的拍子会白白吃掉名额。
-        if (budgetLeft_ > 0 && elapsed + 1e-4f >= nextBudgetAt_) {
+        if ((unlimited || budgetLeft_ > 0) && elapsed + 1e-4f >= nextBudgetAt_) {
             const int pick = pickBudgetDef();
             if (pick < 0) {
+                // 所有 kind 都关了（或内容里一条模板都没有）：别每步重抽，隔一会儿再看。
                 budgetLeft_ = 0;
+                nextBudgetAt_ = elapsed + kBudgetGap;
             } else {
                 const HazardDef& def = defs_[static_cast<std::size_t>(pick)];
                 int aliveCount = 0;
@@ -371,11 +379,18 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
                 const bool placed =
                     aliveCount < def.maxAlive && spawn(pick, arena, targets, count);
                 if (placed) {
-                    --budgetLeft_;
-                    nextBudgetAt_ = elapsed + (def.interval > 0.0f ? def.interval : kBudgetGap);
+                    if (!unlimited) {
+                        --budgetLeft_;
+                    }
+                    // 下一拍：手动间隔优先，否则用抽到的那条模板自己的 interval。
+                    const float gap = beatMode ? static_cast<float>(settings_.intervalSec)
+                                               : (def.interval > 0.0f ? def.interval : kBudgetGap);
+                    nextBudgetAt_ = elapsed + gap;
+                    const std::string left = unlimited
+                                                 ? std::string("unlimited")
+                                                 : std::to_string(budgetLeft_) + " left";
                     log::info("hazard spawn: " + std::string(kindName(def.kind)) + " at " +
-                              std::to_string(static_cast<int>(elapsed)) + "s (" +
-                              std::to_string(budgetLeft_) + " left)");
+                              std::to_string(static_cast<int>(elapsed)) + "s (" + left + ")");
                 } else {
                     nextBudgetAt_ = elapsed + 1.0f;
                 }

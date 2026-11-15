@@ -8,9 +8,11 @@
 // 内容里能不能生成某一类事件由 HazardDef::enabled 决定，这里只做「运行时再收一遍」。
 //
 // 文件长这样（手改也行，坏掉就当没有，绝不阻止启动）：
-//   {"format": 1, "maxPerMatch": 3,
+//   {"format": 1, "maxPerMatch": 3, "interval": 10,
 //    "kinds": {"zone_damage": true, "zone_slow": true, "portal": true,
 //              "pickup": true, "launcher": true, "spike": true}}
+//
+// interval = 两拍之间的秒数；缺省或 0 = AUTO（按内容模板自己的 firstAt / interval）。
 
 #include <algorithm>
 #include <cstdlib>
@@ -99,6 +101,11 @@ inline HazardSettings loadHazardSettings() {
         const int value = root["maxPerMatch"].get<int>();
         settings.maxPerMatch = std::max(0, std::min(kHazardMaxPerMatchLimit, value));
     }
+    if (root.contains("interval") && root["interval"].is_number_integer()) {
+        // 小于最小档位的手改值当作 AUTO：宁可回到「跟内容走」，也不要一个 1 秒的拍子。
+        const int value = std::max(0, std::min(kHazardIntervalMax, root["interval"].get<int>()));
+        settings.intervalSec = value < kHazardIntervalMin ? 0 : value;
+    }
     if (root.contains("kinds") && root["kinds"].is_object()) {
         const nlohmann::json& kinds = root["kinds"];
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
@@ -121,6 +128,7 @@ inline bool saveHazardSettings(const HazardSettings& settings) {
     nlohmann::json root;
     root["format"] = 1;
     root["maxPerMatch"] = settings.maxPerMatch;
+    root["interval"] = settings.intervalSec;
     root["kinds"] = kinds;
     const std::string body = root.dump(2) + "\n";
 

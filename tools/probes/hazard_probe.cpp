@@ -2,7 +2,8 @@
 //
 // 覆盖：到点生成 / 预警先于生效 / 区域内掉血 / 传送门落点与免疫 /
 //       拾取物消失与回血 / 未实现 op 不炸 / 同 seed 位置一致 / 没配 hazards 时零影响 /
-//       边刺贴墙生成与固定伤害 / 每局名额（maxPerMatch）用光即停 / kind 全关时名额作废
+//       边刺贴墙生成与固定伤害 / 每局名额（maxPerMatch）用光即停 / kind 全关时名额作废 /
+//       手动间隔（intervalSec）覆盖模板 interval、名额不限时一直刷
 //
 // 编译（不链 SDL，只编需要的那几个 .cpp）：
 //   g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp ^
@@ -655,6 +656,41 @@ int main() {
         h.run(3.0f);
         check(h.match.hazards().instances().empty(), "kind 全关时一个实例都不生成");
         check(h.match.hazards().spawnsLeft() == 0, "全关时名额直接作废，不会空转");
+    }
+
+    // ---- 18. 手动间隔（intervalSec）：拍距由设置决定，不再看模板的 interval ----
+    {
+        HazardDef artillery = zoneDef();
+        artillery.interval = 5.0f;   // 故意和手动间隔不同：设置必须盖过它
+
+        Harness h;
+        const MapDef map = makeMap({artillery});
+        HazardSettings settings;
+        settings.maxPerMatch = 3;
+        settings.intervalSec = 10;
+        h.match.hazards().setSettings(settings);
+        h.match.setup({&def, &def}, map, emptyPack, h.rng);
+        h.match.start();
+        h.run(12.0f);
+        check(h.match.hazards().spawnsLeft() == 1,
+              "间隔 10 s：12 s 内只打掉 2 个名额（剩 " +
+                  std::to_string(h.match.hazards().spawnsLeft()) + "）");
+        h.run(11.0f);
+        check(h.match.hazards().spawnsLeft() == 0, "间隔 10 s：23 s 时第 3 拍打完");
+    }
+
+    // ---- 19. 间隔 + 名额不限：整局一直刷，spawnsLeft 保持 -1 ----
+    {
+        Harness h;
+        const MapDef map = makeMap({zoneDef()});
+        HazardSettings settings;
+        settings.maxPerMatch = 0;
+        settings.intervalSec = 5;
+        h.match.hazards().setSettings(settings);
+        h.match.setup({&def, &def}, map, emptyPack, h.rng);
+        h.match.start();
+        h.run(16.0f);
+        check(h.match.hazards().spawnsLeft() == -1, "间隔模式下名额不限时 spawnsLeft 仍是 -1");
     }
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);

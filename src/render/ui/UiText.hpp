@@ -50,8 +50,10 @@ enum class UiKey {
     ViewEvents,      // EVENTS / 随机事件（主菜单第五个按钮）
     EventsTitle,     // EVENT SETTINGS / 随机事件设置
     PerMatch,        // PER MATCH / 每局数量
+    Interval,        // INTERVAL / 间隔
+    Auto,            // AUTO / 自动
     Unlimited,       // UNLIMITED / 不限
-    EventsHint,      // 0 = UNLIMITED; ALL OFF = NO EVENTS / 0 = 不限 · 全关 = 本局没有随机物
+    EventsHint,      // 0 = UNLIMITED/AUTO, ALL OFF = NONE / 0 = 不限 / 自动 · 全关 = 本局没有随机物
     KindZoneDamage,  // ARTILLERY / 炮击
     KindZoneSlow,    // MUD / 泥沼
     KindPortal,      // PORTAL / 传送门
@@ -143,8 +145,10 @@ constexpr UiEntry kUiEntries[] = {
     {"EVENTS", "随机事件"},
     {"EVENT SETTINGS", "随机事件设置"},
     {"PER MATCH", "每局数量"},
+    {"INTERVAL", "间隔"},
+    {"AUTO", "自动"},
     {"UNLIMITED", "不限"},
-    {"0 = UNLIMITED, ALL OFF = NO EVENTS", "0 = 不限 · 全关 = 本局没有随机物"},
+    {"0 = UNLIMITED/AUTO, ALL OFF = NONE", "0 = 不限 / 自动 · 全关 = 本局没有随机物"},
     {"ARTILLERY", "炮击"},
     {"MUD", "泥沼"},
     {"PORTAL", "传送门"},

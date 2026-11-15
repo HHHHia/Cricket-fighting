@@ -373,12 +373,17 @@ struct HazardSettings {
     // 有名额时生成时机不再按各模板的 firstAt 走，改成「第一次 = 启用模板里最早的 firstAt，
     // 之后每次在上一次的基础上加『这次抽到的模板的 interval』」。
     int maxPerMatch = 0;
+    // 全局节拍（秒）：> 0 时不再看模板自己的 interval，改成每 N 秒生成一个（所有 kind 共用
+    // 一条拍子，抽到哪条由 Rng 决定）；名额模式下同时受 maxPerMatch 限制。
+    // 0（默认）= AUTO，按内容模板的 firstAt / interval 走 —— 和加这个字段之前完全一样。
+    // 档位取 kHazardIntervalStep 的倍数（5 / 10 / ... / 30）；手改存档可以是任意秒数。
+    int intervalSec = 0;
     // 按 kind 的开关，下标 = static_cast<std::size_t>(kind)。关掉的 kind 永远不生成，
     // 也不占名额（抽不到它）。
     bool kindEnabled[kHazardKindCount] = {true, true, true, true, true, true};
 
     bool operator==(const HazardSettings& other) const {
-        if (maxPerMatch != other.maxPerMatch) {
+        if (maxPerMatch != other.maxPerMatch || intervalSec != other.intervalSec) {
             return false;
         }
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
@@ -392,6 +397,12 @@ struct HazardSettings {
 
 // 设置页能调到的上限。再大就不是「随机物」而是「背景装饰」了。
 constexpr int kHazardMaxPerMatchLimit = 20;
+
+// 事件页「间隔」的档位：0 = AUTO（跟内容模板走），其余按 step 递增到上限。
+// 5 秒是「一局里一直在出事」的下限，30 秒是「偶尔来一个」的上限，再往两边就不是调节是换玩法了。
+constexpr int kHazardIntervalMin = 5;
+constexpr int kHazardIntervalMax = 30;
+constexpr int kHazardIntervalStep = 5;
 
 struct MapDef {
     int format = 1;

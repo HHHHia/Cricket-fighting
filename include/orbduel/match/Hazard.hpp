@@ -7,10 +7,12 @@
 // 用的是**独立的 Rng**，不吃物理 / 技能那条随机流 —— 所以同 seed 的物理回归数字不变
 // （ADR-023，和菜单背景球 ADR-020 是同一个理由）。
 //
-// 两种生成节奏（HazardSettings::maxPerMatch）：
-//   - 0（默认）：每条模板各走各的 firstAt / interval，和加设置之前完全一样；
-//   - >0：整局只有这么多个名额，第一次在「启用模板里最早的 firstAt」，之后每次
-//     从开着的 kind 里抽一条，用它的 interval 决定下一拍。抽不到位置不占名额。
+// 两种生成节奏（HazardSettings）：
+//   - maxPerMatch = 0 且 intervalSec = 0（默认 AUTO）：每条模板各走各的 firstAt / interval，
+//     和加设置之前完全一样；
+//   - 其余情况：整局走一条「拍子」，每拍从开着的 kind 里抽一条模板生成，拍距 = intervalSec
+//     （设了的话）或抽到的模板自己的 interval。maxPerMatch > 0 时拍子总共只打这么多次，
+//     = 0 时只看间隔、整局一直刷。
 //
 // 职责边界：
 //   - 本类只管「什么时候在哪生成什么」和「谁现在站在里面」；
@@ -89,7 +91,7 @@ public:
     void configure(const std::vector<HazardDef>& defs);
 
     // 运行时设置（EVENTS 页 / 存档）。**必须在 setup() 之前**设：reset() 会按它重排名额。
-    // 不调用时是「名额不限 + 所有 kind 全开」，和加设置之前的行为没有区别。
+    // 不调用时是「名额不限 + 间隔 AUTO + 所有 kind 全开」，和加设置之前的行为没有区别。
     void setSettings(const HazardSettings& settings);
     const HazardSettings& settings() const { return settings_; }
 
