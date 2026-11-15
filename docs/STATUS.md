@@ -19,10 +19,12 @@
 | `render/Renderer` | ✅ | ✅ | 窗口 / 画圆 / 线 / 矩形 / 精灵 / TTF 文本 / 截图 |
 | `render/AssetCache` | ✅ | ✅ | PNG 懒加载 + 热重载接口 |
 | `render/Fx` | ✅ | ✅ | 粒子 / 圆环 / 拖尾 / 震屏 / hit-stop（事件驱动） |
+| `render/ui` | ✅ | ✅ | 私有头：玻璃卡片 / 固定文案 / 控件与配色常量（菜单 + 编辑器共用，ADR-021 / 035） |
 | `render/DebugDraw` | ✅ | ❌ | 头文件在，实现未写 |
 | `content/DataModel` | ✅ | ✅ | 纯数据结构 |
 | `content/ContentLoader` | ✅ | 🟡 | 解析 + 校验能跑；**热重载未接**（`poll()` 是空实现） |
 | `content/MapWriter` | ✅ | ✅ | 编辑器草稿 → `content/maps/custom-N/map.json`；删除自建图；只写 `custom-` 前缀 |
+| `io/UserSettings` | ✅ | ✅ | 私有头：随机事件设置落盘（`%LOCALAPPDATA%\OrbDuel` → `<cwd>\user`），坏文件退回默认、写不进去只 warn（ADR-035） |
 | `match/Match` | ✅ | ✅ | HP、伤害、连击、死亡、结算、引力/万向天引/传送；天降火球与环绕小球的结算（ADR-034） |
 | `match/MatchRule` | ✅ | ✅ | `IMatchRule` + `HpRule` |
 | `match/StallGuard` | ✅ | ✅ | L2 静默吸引（L1 抖动在 physics） |
@@ -32,7 +34,7 @@
 | `match/Trail` | ✅ | ✅ | 地面痕迹（ADR-031）：只回答「谁站在谁的痕迹里」，不改 `Body`；速度修正 / 冰冻 / 磨血由 `Match` 每步施加 |
 | `game/Game` | ✅ | ✅ | 主循环、装配、HUD（血条 + 技能冷却条）、结算、菜单/选角↔对局切换、蓄力虚线、技能名飘字 |
 | `game/Menu` | ✅ | ✅ | 主菜单（开始 / 查看角色 / 查看地图 / 随机事件 / 退出）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」）/ 随机事件页（六个 kind 开关 + 每局数量步进器），读 `content/` 不写死 |
-| `game/MapEditor` | ✅ | ✅ | 第五页：全屏画布 + 左侧工具栏；放圆 / 横条 / 竖条、拖动、右键删、拖出生点与朝向；3 档尺寸 × 4 套配色 × 3 档缩圈；保存 / 取消 / 删除 |
+| `editor/MapEditor` | ✅ | ✅ | 第五页：全屏画布 + 左侧工具栏；放圆 / 横条 / 竖条、拖动、右键删、拖出生点与朝向；3 档尺寸 × 4 套配色 × 3 档缩圈；保存 / 取消 / 删除 |
 | 内容包 | — | ✅ | 5 角色 / 12 技能 / 2 地图 / 1 字体 |
 
 图例：✅ 完成 / 🟡 部分 / ❌ 未开始
@@ -189,7 +191,7 @@
   吸附到格线交点，鼠标附近画吸附预览圈。
 - **菜单背景球**（2026-11-14，ADR-020）：`game/BackgroundBalls`，两个纯物理球在菜单背后对撞，
   独立 `World` / `Rng`（固定 seed），不吃对局随机序列；编辑器与对局页不画。
-- **玻璃卡片**（2026-11-14，ADR-021）：`game/GlassCard.hpp`，圆角 + 顶部高光 + 亮边 + 投影，
+- **玻璃卡片**（2026-11-14，ADR-021）：`src/render/ui/GlassCard.hpp`，圆角 + 顶部高光 + 亮边 + 投影，
   Menu / MapEditor 的所有卡片和按钮统一走它。是「玻璃观感」，不是真模糊 / 折射。
 
 ### 下一步（按优先级，不设日期）
@@ -385,7 +387,7 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 | 改动 | 内容 |
 |---|---|
 | 每局数量 | `HazardSettings{ maxPerMatch, kindEnabled[6] }`（`content/DataModel.hpp`），上限 20；`HazardSystem::setSettings()` + `spawnsLeft()`；`maxPerMatch = 0`（默认）= 不限 |
-| 事件页 | `Menu::Page::Events`：每种 kind 一行开关 + 每局数量 `[-]` / `[+]`；落盘归 `Game`，读 `game/UserSettings.hpp`，`Menu` 只拿副本 |
+| 事件页 | `Menu::Page::Events`：每种 kind 一行开关 + 每局数量 `[-]` / `[+]`；落盘归 `Game`，读 `io/UserSettings.hpp`，`Menu` 只拿副本 |
 | 边刺 | `HazardKind::Spike`：`pickEdgeSpot()` 贴四条边抽点并给出 `inward`，`drawSpikeRow()` 画一排刺；扎中固定 5 点（`DamageSource::Environment`），扎一次整排消失 |
 | 默认表 | `content/hazards/default.json`：传送门 `pairDist` 380 → 640；其余模板不动 |
 | 结算名字 | 胜者名字 16 → 56 px（按 8 递减，最小 24 px），`WINS` 那一行保持小字号 |
@@ -463,3 +465,29 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 地面落点圈最多同时 3~4 个（5 颗在 2.4 s 内错开，每个只在下落窗口里显示）。
 - 为了让胜率回到 50%，火雨从「20 颗盖满全场」缩到「5 颗」——观感上不再是火雨，更像连续几发陨石。
   想换回密一点的观感，按 `count × radius² × damage ≈ 常数` 自己配（比如 8 / 100 / 11），再重测。
+
+## 2026-11-15（七）拆 `game/`：控件箱 / 用户偏好 / 编辑器各归各位（ADR-035）
+
+`game/` 里混着三件不相干的事。这一版只搬文件，逻辑一行没改：
+
+| 从 | 到 | 判据 |
+|---|---|---|
+| `src/game/GlassCard.hpp`、`UiText.hpp`、`Widgets.hpp` | `src/render/ui/`（私有头） | 纯绘制 + 固定文案表，菜单和编辑器共用 → 归 render；引擎 target 加 `-I src` 私有 include 根 |
+| `src/game/UserSettings.hpp` | `src/io/`（私有头） | 用户偏好落盘，既不是内容数据也不是界面 → 新 io 层 |
+| `include/orbduel/game/MapEditor.hpp`、`src/game/MapEditor.cpp` | `include/orbduel/editor/`、`src/editor/` | 编辑器成了独立模块，补上 `MODULE_CONTRACTS/editor.md` |
+
+刻意**没搬**：`BodyShape.hpp`（程序化皮肤，画的是球不是界面）、`Names.hpp`（content 名字 → 界面文字）、
+`BackgroundBalls`（菜单背景但要跑物理）—— 只有 `game` 用，搬走会让 render 反过来认识 `CharacterDef` 的语义。
+
+验证（本机跑过）：
+
+| 项 | 结果 |
+|---|---|
+| `build.ps1 -SkipRun` | ✅ 27 个 .cpp 全量重编，零警告 |
+| `tools/validate_content.ps1` | ✅ `5 characters, 12 skills, 3 maps` |
+| `orbduel.exe --selftest` | ✅ 5 角色 / 12 技能 / 3 地图 |
+| `tools/probes/editor_snap_probe.cpp` | ✅ ALL PASS（网格均分 / 吸附 / resize 居中） |
+| `tools/probes/save_probe.cpp` | ✅ `finish=1 (Saved)`、重载后能找回新图 |
+| `orbduel.exe` 手点 | 未验证 —— 菜单 / 编辑器 / 对局页面没挨个点（只是搬文件，接口没变） |
+
+探针跑完会在 `content/maps/` 下留一张 `custom-N`，跑完记得删（`save_probe` 真的写盘）。

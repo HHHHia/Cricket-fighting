@@ -11,7 +11,7 @@
 #include "orbduel/render/Renderer.hpp"
 
 #define private public
-#include "orbduel/game/MapEditor.hpp"
+#include "orbduel/editor/MapEditor.hpp"
 #undef private
 
 using namespace orbduel;

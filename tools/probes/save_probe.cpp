@@ -5,7 +5,7 @@
 #include <SDL.h>
 
 #include "orbduel/content/ContentLoader.hpp"
-#include "orbduel/game/MapEditor.hpp"
+#include "orbduel/editor/MapEditor.hpp"
 #include "orbduel/render/Renderer.hpp"
 
 using namespace orbduel;

@@ -1,9 +1,11 @@
 #pragma once
 
-// game 层内部头（不进 include/orbduel）：菜单与地图编辑器共用的配色、命中判定和控件绘制。
+// render/ui 内部头（不进 include/orbduel）：菜单与地图编辑器共用的配色、命中判定和控件绘制。
 //
 // 这两块界面原来各写一份 kText / kButtonIdle / inside() / 按钮 / 确认框，
 // 改一个颜色要改两处，两边还会慢慢漂移。现在收成一份。
+//
+// 只画，不读文件、不碰 match / game 的状态：调用方给矩形和文案。
 
 #include <string>
 

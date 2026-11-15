@@ -1,6 +1,6 @@
 # 契约：render
 
-**Owner**：B　**依赖**：`core`、SDL2　**被依赖**：`game`
+**Owner**：B　**依赖**：`core`、SDL2　**被依赖**：`game`、`editor`
 
 ## 职责
 
@@ -23,6 +23,12 @@
 | `render/AssetCache.hpp` | `get(path)`、`reload(path)`、`reloadAll()`、`clear()`、`errors()` |
 | `render/Fx.hpp` | `bind(EventBus&)`、`update(dt)`、`draw(Renderer&)`、`spawnBurst/spawnRing/spawnTrail`、`addShake/addHitStop`、`hitStopActive()`、`consumeHitStop()`（返回剩余秒数） |
 | `render/DebugDraw.hpp` | **未实现**：只有头文件，没有 `.cpp` 也没有调用点（见 `STATUS.md`） |
+| `render/ui/GlassCard.hpp` | 私有头（`src/render/ui/`，不进 `include/orbduel`）：`glass::drawCard(renderer, box, fill, Style)` / `Style` / `tint` / `lift` / `roundedRectPoints`；圆角 + 顶部高光 + 亮边 + 阴影的玻璃观感（ADR-021） |
+| `render/ui/UiText.hpp` | 私有头：`ui(UiKey, chinese)` 返回界面固定文案；`speedButtonText` / `returningText` 拼带数字的句子。角色名 / 技能名不在这里（走 content 的 `name.zh`，由 `game/Names.hpp` 选） |
+| `render/ui/Widgets.hpp` | 私有头：配色常量（`kText` / `kPanel` / `kAccent*` / `kDangerHot` …）+ `widgets::inside` / `textAtCenterX` / `textIn` / `buttonCard` / `button` / `confirmDialog`；菜单与编辑器共用同一套，改颜色只改这里 |
+
+> `render/ui/` 下的三个是**私有头**：`src/` 是引擎 target 的私有 include 根，写 `#include "render/ui/Widgets.hpp"`。
+> 它们只画、不读文件、不碰 `match` / `game` 的状态（ADR-035）。
 
 ## 不变量
 
@@ -32,7 +38,7 @@
 4. hit-stop 只是标记：`Fx` 记录时长，由 `Game` 调 `consumeHitStop()` 取走秒数并用**真实秒**冻结物理；`Fx` 不碰时钟。
 5. 所有绘制调用必须在 `beginFrame` / `endFrame` 之间。
 6. 输入状态（按下的键、鼠标位置、本帧是否点击、三个鼠标键的按住/按下/松开边沿）由 `pumpEvents()` 每帧刷新，**只反映当前帧**；不调用就等于没有输入。`wasMouseClicked()` 等价于「本帧左键按下」，拖拽逻辑要用 `isMouseDown(SDL_BUTTON_LEFT)`（跨帧有效）。
-7. 鼠标坐标是**逻辑坐标**（左上原点，与绘制坐标同一坐标系）：窗口缩放或全屏时按 `viewport` 偏移与缩放比例换算回来；命中检测由调用方（`game/Menu`、`game/MapEditor`）负责。偏移与缩放同 `updateViewport()` 里的那一份（`viewport_.x/y` 是像素、`viewportScale_` 是比例）。
+7. 鼠标坐标是**逻辑坐标**（左上原点，与绘制坐标同一坐标系）：窗口缩放或全屏时按 `viewport` 偏移与缩放比例换算回来；命中检测由调用方（`game/Menu`、`editor/MapEditor`）负责。偏移与缩放同 `updateViewport()` 里的那一份（`viewport_.x/y` 是像素、`viewportScale_` 是比例）。
 8. `drawConvexPoly` 的顶点是**世界坐标**，必须凸、不自交；渲染器不做三角化检查，顶点由调用方（`game/BodyShape.hpp`）算好。
 9. 文本含非 ASCII 字节时 `drawText/measureText` 用 fallback 字体；fallback 没加载就退回主字体。两者测量必须用同一个字体，否则居中会歪。
 10. 字体一律 `TTF_HINTING_MONO`（对齐整像素）。**像素字体（`PressStart2P`）走 `TTF_RenderUTF8_Solid` 关掉抗锯齿，只在 8/16/24 这些整数倍字号下调用**；中文字体走 `Blended`，12px 以下别用。`drawText` 的落点向下取整，字距才不会因浮点坐标抖。

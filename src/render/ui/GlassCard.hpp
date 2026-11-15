@@ -1,6 +1,6 @@
 #pragma once
 
-// 玻璃卡片（game 层内部头，Menu / MapEditor 共用，不进 include/orbduel）。
+// 玻璃卡片（render/ui 内部头，Menu / MapEditor 共用，不进 include/orbduel）。
 //
 // SDL_Renderer 没有 shader，做不出真正的背景模糊和折射，这里是「磨砂玻璃」的视觉近似：
 //   外阴影 + 半透明主体 + 顶部高光带 + 外沿亮边 + 顶沿镜面线

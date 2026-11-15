@@ -68,14 +68,16 @@ add_library(orbduel_engine STATIC
     src/match/StallGuard.cpp
     src/match/Trail.cpp
     src/match/Zone.cpp
+    src/editor/MapEditor.cpp
     src/game/Menu.cpp
-    src/game/MapEditor.cpp
     src/game/BackgroundBalls.cpp
     src/game/Game.cpp
 )
 
 target_include_directories(orbduel_engine PUBLIC include)
+# src/ 是私有头的根（render/ui、io 这些内部头不进 include/orbduel）
 target_include_directories(orbduel_engine PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${SDL2_INCLUDE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 target_link_libraries(orbduel_engine PRIVATE ${SDL2_LINK_LIBS})

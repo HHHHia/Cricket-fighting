@@ -11,17 +11,15 @@
 
 #include "BodyShape.hpp"
 #include "Names.hpp"
-#include "UiText.hpp"
-#include "UserSettings.hpp"
-#include "Widgets.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
 #include "orbduel/core/Log.hpp"
 #include "orbduel/core/Rng.hpp"
 #include "orbduel/core/Time.hpp"
+#include "orbduel/editor/MapEditor.hpp"
 #include "orbduel/game/BackgroundBalls.hpp"
-#include "orbduel/game/MapEditor.hpp"
+#include "orbduel/game/Game.hpp"
 #include "orbduel/game/Menu.hpp"
 #include "orbduel/match/Match.hpp"
 #include "orbduel/physics/Arena.hpp"
@@ -29,6 +27,9 @@
 #include "orbduel/render/AssetCache.hpp"
 #include "orbduel/render/Fx.hpp"
 #include "orbduel/render/Renderer.hpp"
+#include "io/UserSettings.hpp"
+#include "render/ui/UiText.hpp"
+#include "render/ui/Widgets.hpp"
 
 namespace orbduel {
 

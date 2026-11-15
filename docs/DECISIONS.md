@@ -310,7 +310,7 @@ FATAL: PLATFORM: Failed to initialize graphics device
 只能 CPU 读回像素或换渲染后端（见方案对比，成本 0.5~2 天）。Windows 的 Mica / Acrylic
 又只能作用于整个窗口，不能指定某个卡片。
 
-**决定**：做「玻璃观感」的纯绘制近似，放在 `src/game/GlassCard.hpp`（header-only，Menu /
+**决定**：做「玻璃观感」的纯绘制近似，放在 `src/render/ui/GlassCard.hpp`（header-only，Menu /
 MapEditor 共用）：
 
 - **圆角**：把圆角矩形采样成凸多边形（每角 5 段），用 `Renderer::drawConvexPoly` 填充；
@@ -739,3 +739,44 @@ Lancer / Singularity / Cryo 是 **22 胜 2 负**。按「互有胜负」返工�
    （`kMaxStepsPerFrame = 16`）、**丢掉物理步**，同一套数值能测出 10–14 和 19–17 两种结果。
    串行时 `--speed 8` 和 1x 逐项一致（已用同一 seed 对照），所以调参脚本要用 1 个 worker
    （`tools/probes/balance.py <char> <foes> <seeds> 1`）。
+
+---
+
+## ADR-035 拆 `game/`：控件箱去 `render/ui`、用户偏好去 `io`、编辑器去 `editor`
+
+**背景**：`game/` 是「装配 + 主循环 + 场景切换」的层，实际还塞着三件不相干的事：
+菜单和编辑器各抄一份的控件绘制（`Widgets` / `GlassCard` / `UiText`）、用户偏好落盘（`UserSettings`）、
+以及 667 行的地图编辑器。后果很具体：改一个颜色要动三个文件；`Game.cpp` 1691 行里一半是 HUD 绘制；
+编辑器改一行得先读懂整个 game 层。而 `ARCHITECTURE.md` §11 从 2026-11 起就写着
+「游戏内编辑器 = 新增 `editor/`」，一直停在纸上。
+
+**决定**：只搬家，逻辑一行不改；按「这段代码懂什么」分。
+
+- `src/render/ui/`：`GlassCard.hpp` / `UiText.hpp` / `Widgets.hpp`。它们是**私有头**（不进 `include/orbduel/`），
+  引擎 target 加了 `-I src` 私有 include 根，写成 `#include "render/ui/Widgets.hpp"`。
+  归 render 的理由：只画、只查固定文案表，菜单和编辑器共用；留在 game 等于把「怎么画」交给 app 层。
+- `src/io/`：`UserSettings.hpp`。新的一层，只管「用户偏好的读写」，不解析内容、不认识界面、不认识对局。
+- `include/orbduel/editor/` + `src/editor/`：`MapEditor` 变成独立模块（公开头 + 契约 `MODULE_CONTRACTS/editor.md`），
+  被 `game` 调用；`finish()` 决定页面切换、保存后 `Game` 重载 `ContentPack` 并重绑裸指针的约定不变。
+
+**为什么不是整包往 `render/` 搬**：`BodyShape.hpp`（程序化皮肤）、`Names.hpp`（content 名字 → 界面文字）、
+`BackgroundBalls`（菜单背景但要跑物理，自带 `World` / `Rng`）都只有 game 用。搬进 render 会让渲染层
+反向认识 `CharacterDef` 的语义，把「render 不认识规则」这条搞掉。
+
+**代价**：
+
+- `Game.cpp` / `Menu.cpp` / `MapEditor.cpp` 的 include 从 `"Widgets.hpp"` 变成 `"render/ui/Widgets.hpp"`；
+  两个编辑器探针（`editor_snap_probe` / `save_probe`）的头路径跟着改，否则编译断；
+- 多一个私有 include 根（`src/`）：只对引擎 target 有效，探针（`-Iinclude`）用不到这些头（也用不着）；
+- 公开头路径变了一次（`orbduel/game/MapEditor.hpp` → `orbduel/editor/MapEditor.hpp`），按铁律 1 用 `contract:` 提交；
+- 文档 8 处路径同步：`ARCHITECTURE.md`、`game.md`、`render.md`、`STATUS.md`、本文件 ADR-021；
+- `AGENTS.md` 的模块地图和「只有 render / game 能碰 SDL2」这条要加上 `editor/`、`io/` —— 本次一并改了，
+  理由写在提交正文（该文件自己的规约要求改它走 PR 并写明理由）。
+
+**没做的**：`Game.cpp` 的 HUD 绘制没有再拆一层（`game/Hud.*`），文件仍是 1691 行。搬家先把「画的部分
+有地方可去」解决了，下一步拆 HUD 不用再动任何接口。
+
+**否决的替代方案**：把控件箱放 `include/orbduel/render/ui/` 当公开契约 —— 它只是内部约定，公开就要背兼容成本；
+把 `io` 并进 `content` —— `content` 解析的是内容包，用户偏好不是内容包，混进去会让「拖文件夹换内容」时
+把设置一起带走的风险变高。
+

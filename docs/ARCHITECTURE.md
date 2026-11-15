@@ -26,11 +26,14 @@
 ```
 ┌───────────────────────────────────────────────┐
 │ game      装配、主循环、输入、场景切换          │  ← 唯一知道"这是一局游戏"的地方
-├───────────────────────────────────────────────┤
+├──────────────────────┬────────────────────────┤
+│ editor   地图编辑器    │ io       用户偏好落盘  │
+├──────────────────────┴────────────────────────┤
 │ match     HP、伤害、连击、技能冷却、缩圈、防僵局 │  ← 规则层，不画东西
 ├──────────────────────┬────────────────────────┤
 │ physics               │ render                 │
 │ 圆体、弹性碰撞、场地   │ SDL2 封装、精灵、粒子   │
+│                       │ ui/ 控件、文案、玻璃卡  │
 ├──────────────────────┴────────────────────────┤
 │ content   JSON 模型、加载、校验、热重载          │
 ├───────────────────────────────────────────────┤
@@ -43,7 +46,9 @@
 - `physics` 不认识 HP、技能、贴图。它只知道圆、速度、质量、恢复系数。
 - `content` 不认识 SDL2，也不认识 `Body`；它产出纯数据。
 - `match` 负责把 `CharacterDef` 「翻译」成 `Body` + `Fighter`。
-- `render` 不推进物理、不改状态，只读。
+- `render` 不推进物理、不改状态，只读。`render/ui/` 是菜单和编辑器共用的控件工具箱（私有头，不进 `include/`）。
+- `editor` 只改内存里的 `MapDraft`，落盘走 `content/MapWriter`；不推进时钟、不认识对局规则（ADR-035）。
+- `io` 只管「读 / 写用户偏好文件」；文件坏了退回默认、写不进去只记日志，不挡启动（ADR-035）。
 
 ## 3. 一帧的生命周期
 
@@ -213,7 +218,7 @@ target  目标矩形（缩圈时被设置）
 | 新的场地实体（会留在场上、有生命期） | 参照 `match/Trail.hpp`：只回答问题，不改 `Body`，由 `Match` 施加效果 | 否 |
 | 不在地面上的东西（坠落物 / 绕身物） | 参照 `match/Meteor.hpp`（`MeteorField` 只管时间与位置，伤害归 `Match`）与 `Fighter.orbit`（纯极坐标跟随，不进物理） | 否 |
 | 换渲染后端 | `render/` 整个目录 | 是（有意为之，见 ADR-002） |
-| 游戏内编辑器 | 新增 `editor/`，复用 `content` 模型 | 否 |
+| 游戏内编辑器 | `editor/`（2026-11-15 已拆成独立模块，见 ADR-035） | 否 |
 
 > 玩家操作**不在计划里**（ADR-016）：`game/Input.hpp` 的接口只是预留，不排期。
 
@@ -230,9 +235,12 @@ orbduel/
 │   ├── physics/    Body Arena World Collision
 │   ├── render/     Renderer Fx DebugDraw AssetCache
 │   ├── content/    DataModel ContentLoader MapWriter
-│   ├── match/      Match MatchRule StallGuard Zone Skill Hazard Trail
-│   └── game/       Game Menu MapEditor BackgroundBalls Input
-├── src/                        实现（各模块 .cpp，共 24 个）
+│   ├── match/      Match MatchRule StallGuard Zone Skill Hazard Trail Meteor Limits
+│   ├── editor/     MapEditor
+│   └── game/       Game Menu BackgroundBalls Input
+├── src/                        实现（各模块 .cpp，共 27 个）
+│   ├── render/ui/              菜单 / 编辑器共用的控件箱（私有头：GlassCard UiText Widgets）
+│   └── io/                     用户偏好落盘（私有头：UserSettings）
 ├── content/                    数据包 + schema
 ├── docs/                       文档
 ├── tools/                      校验脚本 + 探针（probes/，不参与构建）

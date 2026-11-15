@@ -23,6 +23,8 @@
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/DataModel.hpp"
 
+#include "orbduel/editor/MapEditor.hpp"
+
 #include "orbduel/match/Match.hpp"
 #include "orbduel/match/MatchRule.hpp"
 #include "orbduel/match/Skill.hpp"

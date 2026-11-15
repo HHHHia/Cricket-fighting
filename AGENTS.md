@@ -61,7 +61,7 @@ OrbDuel 是一个 **C++17 + SDL2 2.32** 的 2D 双球物理对战游戏。
 ## 3. 铁律（违反就回滚）
 
 1. `include/orbduel/` 是公共契约。改任何**公开函数签名**，必须同步 `docs/MODULE_CONTRACTS/*.md`，并在 commit message 里写 `contract:` 前缀。
-2. `core/`、`physics/`、`content/`、`match/` **禁止** `#include <SDL.h>`。只有 `render/` 与 `game/` 可以碰 SDL2。
+2. `core/`、`physics/`、`content/`、`match/`、`io/` **禁止** `#include <SDL.h>`。只有 `render/`、`game/`、`editor/` 可以碰 SDL2。
 3. 角色、技能、数值一律走 `content/`，**不许**硬编码进 C++。代码里出现 `"lancer"` 这种角色名就是 bug。
 4. 交 commit 前必须两条都绿：构建通过 + `validate_content.ps1` 通过。
 5. 不新增第三方依赖（SDL2、单头库除外）。要加先在 `docs/DECISIONS.md` 写一条 ADR。
@@ -78,20 +78,25 @@ OrbDuel 是一个 **C++17 + SDL2 2.32** 的 2D 双球物理对战游戏。
 | `core/` | Vec2/Rect、固定步长时钟、seeded RNG、事件总线、日志 | 不知道游戏规则 | `MODULE_CONTRACTS/core.md` |
 | `physics/` | 圆体、弹性碰撞、场地边界、障碍 | 不知道 HP、技能、贴图 | `MODULE_CONTRACTS/physics.md` |
 | `render/` | SDL2 封装、精灵、粒子、调试绘制 | 不推进物理、不改游戏状态 | `MODULE_CONTRACTS/render.md` |
+| `render/ui/`（`src/` 下的私有头） | 玻璃卡片、固定文案表、控件与配色 | 不读文件、不碰 `match` / `game` 状态 | `MODULE_CONTRACTS/render.md` |
 | `content/` | JSON 数据模型、加载、校验、热重载 | 不写死任何具体角色 | `MODULE_CONTRACTS/content.md` |
+| `io/`（`src/` 下的私有头） | 用户偏好落盘（随机事件设置） | 不解析内容、不认识界面 | `MODULE_CONTRACTS/io.md` |
 | `match/` | HP、伤害、连击、缩圈、防僵局、技能冷却 | 不直接画东西 | `MODULE_CONTRACTS/match.md` |
+| `editor/` | 地图编辑器整屏：草稿、吸附、存 / 删自建图 | 不切屏、不推时钟、不碰对局规则 | `MODULE_CONTRACTS/editor.md` |
 | `game/` | 装配所有模块、主循环、输入 | 不实现具体规则 | `MODULE_CONTRACTS/game.md` |
 
 依赖方向**只能向下**，不能反向：
 
 ```
-game  →  match  →  physics  →  core
-  ↓        ↓          ↓
-render ←───┴──────────┘
-content ──→ core
+game    →  match  →  physics  →  core
+  ↓          ↓          ↓
+render ←─────┴──────────┘
+editor  →  content  →  core
+io      →  content  →  core
 ```
 
-（`physics` 不依赖 `content`；把 `CharacterDef` 转成 `Body` 是 `match`/`game` 的活。）
+（`physics` 不依赖 `content`；把 `CharacterDef` 转成 `Body` 是 `match`/`game` 的活。
+`editor` / `io` 与 `game` 平级：`match` / `physics` / `render` 不许反向依赖它们。）
 
 ## 5. 三个高频任务
 

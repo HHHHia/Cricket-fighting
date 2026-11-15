@@ -1,4 +1,4 @@
-#include "orbduel/game/MapEditor.hpp"
+#include "orbduel/editor/MapEditor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,9 +7,9 @@
 #include <vector>
 
 #include "orbduel/core/Log.hpp"
-#include "GlassCard.hpp"
-#include "UiText.hpp"
-#include "Widgets.hpp"
+#include "render/ui/GlassCard.hpp"
+#include "render/ui/UiText.hpp"
+#include "render/ui/Widgets.hpp"
 
 namespace orbduel {
 

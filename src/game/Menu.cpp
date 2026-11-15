@@ -11,12 +11,12 @@
 #include <vector>
 
 #include "BodyShape.hpp"
-#include "GlassCard.hpp"
 #include "Names.hpp"
-#include "UiText.hpp"
-#include "Widgets.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/match/Limits.hpp"
+#include "render/ui/GlassCard.hpp"
+#include "render/ui/UiText.hpp"
+#include "render/ui/Widgets.hpp"
 
 namespace orbduel {
 
