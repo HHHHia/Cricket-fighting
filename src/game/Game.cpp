@@ -11,6 +11,7 @@
 
 #include "BodyShape.hpp"
 #include "Names.hpp"
+#include "Predictor.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
@@ -711,6 +712,18 @@ int Game::run(const Options& options) {
     events.subscribe(EventType::ObstacleCrushed,
                      [&match](const Event& event) { match.onEvent(event); });
 
+    // 夺冠预测器：五个只会数数的模型，每个事件之后各押一次「谁会赢」，成绩单在结算页揭晓。
+    // 订阅必须在 match 的 Hit 之后：押注时血量已经扣完，用的是本步的最终状态。
+    PredictorBoard predictors;
+    for (const EventType predictType :
+         {EventType::Hit, EventType::WallBounce, EventType::ObstacleCrushed,
+          EventType::SkillCast, EventType::ZoneShrink, EventType::SkillExpire,
+          EventType::SkillImpact, EventType::Death, EventType::Damage}) {
+        events.subscribe(predictType, [&predictors, &match, &world, &arena](const Event& event) {
+            predictors.observe(event, match, world, arena);
+        });
+    }
+
     // 技能名飘字：Match 只发事件，文字内容在这里查（技能名在 SkillDef 里）
     std::vector<CastText> castTexts;
     // 随机事件的消失粒子 + 上一帧的实例快照（用来判断谁「没了」）
@@ -909,10 +922,13 @@ int Game::run(const Options& options) {
         // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
         // 名额（每局几个）就是在 reset 时按设置排出来的。
         buildLineup();
+
         match.hazards().setSettings(hazardSettings);
         match.setup(lineup, *map, pack, rng);
         match.start();
         fx.clear();
+        // 每局重开都要清空押注记录，否则上一局的命中率会算进这一局
+        predictors.reset();
         hazardPops.clear();
         prevHazards.clear();
         hitStopLeft = 0.0f;
@@ -1813,6 +1829,7 @@ int Game::run(const Options& options) {
 
             if (match.phase() == MatchPhase::Finished) {
                 finishedSeconds += frameSeconds;   // 结算画面按真实秒，不跟倍速
+                predictors.settle(match);          // 幂等：算一次命中率，顺便打日志
                 if (finishedSeconds >= kReturnToSelectSeconds) {
                     if (options.runSeconds > 0.0f) {
                         renderer.requestClose();   // 自动化模式：一局打完就退，不空等到 --seconds

@@ -577,3 +577,37 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 
 - 开场按真实秒走，倍速看开局也还是 1.2 s；要跟倍速就把 `frameSeconds` 换成 `simSeconds`（会破坏「不计时」的直觉，没做）
 - 窗口没焦点时 SDL 不画帧，动画照样在计时（只是看不见），焦点回来时可能已经播完
+
+## 2026-11-16（三）夺冠预测：五个只读模型各自下注
+
+`legacy-mindreader/` 那套「五个只读预测器同时盯着一局、最后看谁读得准」搬进了对局：
+每个事件之后让五个模型各押一次「谁会赢」，每局结束把成绩打进日志（**不画结算面板**）。
+**不动公共契约、不动 `content/`、不新增依赖**，全部是新文件 `src/game/Predictor.{hpp,cpp}`
++ `Game.cpp` 的接线。
+
+| 项 | 内容 |
+|---|---|
+| 押注时机 | **每个事件一次**（除 `RoundEnd`），所以次数 = 事件条数；`Death` 之后 `phase` 已是 `Finished`，不再押 |
+| 五个模型 | `BASELINE` 永远押 1 号球（锚点）· `HP` 押血比例最高 · `MOMENTUM` 押最近 3 秒血掉得最少 · `SURVIVAL` 押血过半且离场地中心最近 · `ANTI-LEAD` 押领先者之外的第二名 |
+| 只读 | 只读 `Match` / `World` / `Arena`，不写状态、不消耗 `Rng`；同 seed 物理与伤害序列不变 |
+| 两栏 | 全程命中率 + 前半程命中率（时间 < 总时长一半）。后程事件最密集，只看全程等于只看临死前那几秒 |
+| 输出 | 只走 `log`，不画面板：每个模型一行 `predict <NAME>: hits/trials (%), early %, winner=#i` |
+
+验证（本机跑过）：
+
+| 局 | 结果 |
+|---|---|
+| `--headless --seconds 90 --seed 1`（2 球，57.2 s） | HP 86% · MOMENTUM 91% · SURVIVAL 80% · ANTI-LEAD 13% · BASELINE 100%（P0 赢） |
+| `--headless --seconds 90 --seed 4`（2 球，18.5 s） | HP 0% · MOMENTUM 0% · SURVIVAL 28% · ANTI-LEAD 100% · BASELINE 0%（P1 赢） |
+| `--headless --seconds 90 --seed 5`（2 球，20.7 s） | HP 87% · MOMENTUM 87% · SURVIVAL 81% · ANTI-LEAD 12% · BASELINE 100%（P0 赢） |
+| `--headless --ffa 4 --seconds 240 --seed 3`（4 球，23.2 s） | HP 61%（前半程 85%）· MOMENTUM 33% · SURVIVAL 29% · ANTI-LEAD 17% · BASELINE 0%（P3 赢） |
+| `.\tools\validate_content.ps1` | ✅ 通过（没碰 content） |
+
+已知取舍：
+
+- **2 球时这五个模型差不多等于抛硬币**：血量领先基本就是答案，命中率 0%/100% 这种极端值很常见；
+  想看模型真的分高下要用 `--ffa 4` 以上
+- 事件驱动 = 按事件条数加权，不按时间：4 球一局 23 s 有 2998 次押注（约 130 次/秒），
+  所以「全程命中率」主要由后程密集期决定，前半程那个数才是「读得准不准」
+- 没做跨局累积（mindreader 的 `leaderboard.csv` 那套）：每局随机种子都不同，先只报本局
+- 押注记录存 `vector<uint8_t>`，一局几千条；`kBuckets = 240` 意味着 240 s 之后的事件都并进最后一桶

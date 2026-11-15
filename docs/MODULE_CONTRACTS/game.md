@@ -27,6 +27,7 @@
 | `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
 | `game/BackgroundBalls.hpp` | `reset(seed)` / `ready()` / `update(seconds)` / `draw(renderer)` / `seed()`；两个纯物理球在 1280×720 空场里对撞，自带 `EventBus` / `Arena` / `World` / `Rng`，只给菜单当背景（ADR-020） |
 | `game/Input.hpp` | `Input::sample()`；现阶段返回全零 —— 观战型没有玩家输入（ADR-016），接口只是预留 |
+| `src/game/Predictor.hpp`（私有头，不进 `include/`） | `PredictorBoard::reset()` / `observe(event, match, world, arena)` / `settle(match)` / `lines()` / `bestIndex()` / `totalTrials()`；五个只读模型的押注记录，只打日志、不画面板（见不变量 28） |
 
 > 2026-11-15 拆出去的三个邻居：编辑器 → `editor.md`，控件箱（`GlassCard` / `UiText` / `Widgets`）→ `render.md`，用户偏好落盘 → `io.md`（ADR-035）。
 
@@ -63,6 +64,10 @@
 27. 开场动画（`kIntroSeconds = 1.2`，两拍 `kIntroBlinkPeriod = 0.6`）：`setupMatch()` 把 `introLeft` 置满并立刻放第一拍，之后每拍在出生点放一圈扩散环 + 粒子；球体每拍前半段实心、后半段压暗，并画一条指向初速方向的短线 + 端点。
     期间**不喂 `Clock`、不调 `match.update()` / `world.step()`**，所以 `match.elapsed()` 停在 0.0、缩圈 / 冷却 / 随机事件都没开始——「开场动画不占对局时间」。特效靠 `fx.update(frameSeconds)` 自己推进（`frozen` 分支不推）。
     按**真实秒**走，不受倍速影响；`--headless` 不放（`introEnabled = !options.headless`）；每次 `setupMatch()`（含 `R` 重开、换图开局）都重放。
+29. 夺冠预测器（`src/game/Predictor.hpp`）：订阅除 `RoundEnd` 外的全部事件，**每个事件之后**让五个模型各押一次「谁会赢」，所以押注次数 = 事件条数（一局几千次，不是几千秒）。
+    五个模型只看公开状态：`BASELINE` 永远押 1 号球、`HP` 押血比例最高、`MOMENTUM` 押最近 3 秒血掉得最少、`SURVIVAL` 押血过半且离场地中心最近、`ANTI-LEAD` 押领先者之外的第二名。
+    只读 `Match` / `World` / `Arena`，不写任何状态，也不消耗 `Rng` —— 同 seed 的物理与伤害序列必须逐字节不变。
+    **不画面板**：成绩只走 `log`（每个模型一行 `predict <NAME>: hits/trials (%), early %, winner=#i`），结算页仍然只有名字 + WINS + 倒计时。
 
 ## 禁止
 
