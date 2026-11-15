@@ -17,6 +17,10 @@ void error(const std::string& message);
 // 清空屏幕缓冲（不清控制台）。
 void clear();
 
+// 静音 info（warn / error 照常打）。给「旁路模拟」这类故意重跑一局、不想把日志
+// 刷两遍的场景用；用完记得置回 false。
+void setQuiet(bool quiet);
+
 // 最近 lines 行（最多 16 行），供 render/ 的屏幕控制台绘制。
 std::vector<std::string> recentLines(std::size_t lines = 8);
 

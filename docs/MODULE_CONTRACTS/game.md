@@ -27,7 +27,8 @@
 | `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
 | `game/BackgroundBalls.hpp` | `reset(seed)` / `ready()` / `update(seconds)` / `draw(renderer)` / `seed()`；两个纯物理球在 1280×720 空场里对撞，自带 `EventBus` / `Arena` / `World` / `Rng`，只给菜单当背景（ADR-020） |
 | `game/Input.hpp` | `Input::sample()`；现阶段返回全零 —— 观战型没有玩家输入（ADR-016），接口只是预留 |
-| `src/game/Predictor.hpp`（私有头，不进 `include/`） | `PredictorBoard::reset()` / `observe(event, match, world, arena)` / `settle(match)` / `lines()` / `bestIndex()` / `totalTrials()`；五个只读模型的押注记录，只打日志、不画面板（见不变量 28） |
+| `src/game/Forecast.hpp`（私有头，不进 `include/`） | `Forecast::run(lineup, map, pack, rngState, hazardSettings, alphas)` → `ForecastResult{ valid, truth, seconds, guesses }`；开局旁路重跑一整局拿真实冠军，并按每个 alpha 给一个「那一刻的领先者」（见不变量 28） |
+| `src/game/Predictor.hpp`（私有头，不进 `include/`） | `PredictorBoard::reset()` / `observe(event, match, world, arena)` / `settle(match)` / `lines()` / `bestIndex()` / `totalTrials()`；五个只读模型的押注记录，只打日志、不画面板（见不变量 29） |
 
 > 2026-11-15 拆出去的三个邻居：编辑器 → `editor.md`，控件箱（`GlassCard` / `UiText` / `Widgets`）→ `render.md`，用户偏好落盘 → `io.md`（ADR-035）。
 
@@ -64,6 +65,11 @@
 27. 开场动画（`kIntroSeconds = 1.2`，两拍 `kIntroBlinkPeriod = 0.6`）：`setupMatch()` 把 `introLeft` 置满并立刻放第一拍，之后每拍在出生点放一圈扩散环 + 粒子；球体每拍前半段实心、后半段压暗，并画一条指向初速方向的短线 + 端点。
     期间**不喂 `Clock`、不调 `match.update()` / `world.step()`**，所以 `match.elapsed()` 停在 0.0、缩圈 / 冷却 / 随机事件都没开始——「开场动画不占对局时间」。特效靠 `fx.update(frameSeconds)` 自己推进（`frozen` 分支不推）。
     按**真实秒**走，不受倍速影响；`--headless` 不放（`introEnabled = !options.headless`）；每次 `setupMatch()`（含 `R` 重开、换图开局）都重放。
+28. 开局旁路模拟（`src/game/Forecast.hpp`，game 私有类）：`setupMatch()` 在正式 `match.setup()` **之前**取 `rng.state()`，用 `Rng::fromState()` 复制一条流（**不能** `Rng(state)`，那会再 mixSeed 一次，两条流就岔了），自己造一套 `EventBus` / `Arena` / `World` / `Match` 把整局重跑一遍。
+    因为 OrbDuel 是确定性的（无玩家输入 + 固定 1/120 s 步长 + 唯一 `Rng`），跑出来的冠军**就是**这一局的结局，不是统计预测；正式对局结束时自检，模拟冠军 ≠ 实际冠军就 `warn`（说明旁路漏配了东西，比预测不准严重）。
+    旁路期间 `log::setQuiet(true)` 跑完恢复；`--headless` 下同样跑；重跑不动正式对局那条 `Rng`。
+    顺带：`--headless` 的结算不再等 `kReturnToSelectSeconds` 那 5 秒（没有画面，等了白等），回归跑得更快。
+    `ForecastResult::guesses` 按传入的 alphas 各给一个「那一刻血比例领先者」：alpha 越小越不准，命中率随 alpha 单调上升 —— 这是给「需要会猜错的模型」准备的难度旋钮，标定表见 `docs/STATUS.md`。
 29. 夺冠预测器（`src/game/Predictor.hpp`）：订阅除 `RoundEnd` 外的全部事件，**每个事件之后**让五个模型各押一次「谁会赢」，所以押注次数 = 事件条数（一局几千次，不是几千秒）。
     五个模型只看公开状态：`BASELINE` 永远押 1 号球、`HP` 押血比例最高、`MOMENTUM` 押最近 3 秒血掉得最少、`SURVIVAL` 押血过半且离场地中心最近、`ANTI-LEAD` 押领先者之外的第二名。
     只读 `Match` / `World` / `Arena`，不写任何状态，也不消耗 `Rng` —— 同 seed 的物理与伤害序列必须逐字节不变。

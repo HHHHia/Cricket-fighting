@@ -47,6 +47,12 @@ std::deque<std::string>& buffer() {
     return lines;
 }
 
+// 旁路模拟会把一局重跑一遍，info 量翻倍会把真正那局的日志淹掉。
+bool& quiet() {
+    static bool flag = false;
+    return flag;
+}
+
 void push(const char* tag, const std::string& message) {
     std::printf("[%s] %s\n", tag, message.c_str());
     std::fflush(stdout);
@@ -64,9 +70,16 @@ void push(const char* tag, const std::string& message) {
 }
 } // namespace
 
-void info(const std::string& message) { push("info", message); }
+void info(const std::string& message) {
+    if (quiet()) {
+        return;
+    }
+    push("info", message);
+}
 void warn(const std::string& message) { push("warn", message); }
 void error(const std::string& message) { push("error", message); }
+
+void setQuiet(bool flag) { quiet() = flag; }
 
 void clear() { buffer().clear(); }
 

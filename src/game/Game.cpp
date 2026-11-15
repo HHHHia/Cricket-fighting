@@ -10,6 +10,7 @@
 #include <string>
 
 #include "BodyShape.hpp"
+#include "Forecast.hpp"
 #include "Names.hpp"
 #include "Predictor.hpp"
 #include "orbduel/content/ContentLoader.hpp"
@@ -68,6 +69,12 @@ constexpr float kHudHeight = 720.0f;
 
 // 结算后多久自动回选角页（秒）
 constexpr float kReturnToSelectSeconds = 5.0f;
+
+// 旁路模拟的「alpha 视线」：取总时长到这个比例时血比例领先的球当预测。
+// 1.0 = 直接看结局（100%），越小越不准。一次模拟把整条曲线都算出来，标定见
+// docs/STATUS.md；实际采用哪条由 kForecastAlpha 决定（现在按 55%~65% 的目标挑）。
+const std::vector<float> kForecastAlphas{0.15f, 0.20f, 0.25f, 0.30f, 0.40f};
+constexpr float kForecastAlpha = 0.25f;
 
 // 菜单背景球的随机种子：固定值 = 每次启动都长同一对球，方便截图和复现。
 // 它有自己的 Rng，跟对局用的 `--seed` 完全无关（不会改变对局结果）。
@@ -724,6 +731,12 @@ int Game::run(const Options& options) {
         });
     }
 
+    // 开局旁路模拟：同一份随机源状态把整局重跑一遍。这是**确定性**的，所以结果不是
+    // 「预测」而是这一局的真实结局；顺带取 alpha 视线那一刻的领先者当「会错的预测」。
+    Forecast forecast;
+    ForecastResult forecastResult;
+    bool forecastChecked = false;
+
     // 技能名飘字：Match 只发事件，文字内容在这里查（技能名在 SkillDef 里）
     std::vector<CastText> castTexts;
     // 随机事件的消失粒子 + 上一帧的实例快照（用来判断谁「没了」）
@@ -922,6 +935,53 @@ int Game::run(const Options& options) {
         // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
         // 名额（每局几个）就是在 reset 时按设置排出来的。
         buildLineup();
+
+        // 旁路模拟必须在正式 setup() **之前**读 rng.state()：两边从同一个状态出发，
+        // 模拟出来的冠军才等于这一局的结局。它自己造一套 Arena / World / Match，跑完就丢。
+        forecastResult = forecast.run(lineup, *map, pack, rng.state(), hazardSettings,
+                                      kForecastAlphas);
+        forecastChecked = false;
+        const auto fighterTag = [&](int index) -> std::string {
+            if (index < 0 || index >= static_cast<int>(lineup.size())) {
+                return "-";
+            }
+            return "P" + std::to_string(index) + "(" +
+                   characterLabel(*lineup[static_cast<std::size_t>(index)], chinese) + ")";
+        };
+        if (forecastResult.valid) {
+            char secondsText[16];
+            std::snprintf(secondsText, sizeof(secondsText), "%.1f",
+                          static_cast<double>(forecastResult.seconds));
+            // 采用的那条视线（kForecastAlpha）才是「模型」的答案，其余几个只用来画标定曲线。
+            int picked = -1;
+            for (std::size_t i = 0; i < kForecastAlphas.size() &&
+                                    i < forecastResult.guesses.size();
+                 ++i) {
+                if (kForecastAlphas[i] == kForecastAlpha) {
+                    picked = forecastResult.guesses[i];
+                    break;
+                }
+            }
+            char pickedAlpha[16];
+            std::snprintf(pickedAlpha, sizeof(pickedAlpha), "%.2f",
+                          static_cast<double>(kForecastAlpha));
+            std::string line = std::string("forecast: truth=") +
+                               fighterTag(forecastResult.truth) + " in " + secondsText +
+                               "s | pick a" + pickedAlpha + "=" + fighterTag(picked) + " " +
+                               (picked == forecastResult.truth ? "hit" : "miss") + " | curve";
+            for (std::size_t i = 0; i < forecastResult.guesses.size() &&
+                                    i < kForecastAlphas.size();
+                 ++i) {
+                char alphaText[16];
+                std::snprintf(alphaText, sizeof(alphaText), "%.2f",
+                              static_cast<double>(kForecastAlphas[i]));
+                line += std::string(" a") + alphaText +
+                        (forecastResult.guesses[i] == forecastResult.truth ? "=hit" : "=miss");
+            }
+            log::info(line);
+        } else {
+            log::warn("forecast: 旁路模拟没跑完，这一局没有预测");
+        }
 
         match.hazards().setSettings(hazardSettings);
         match.setup(lineup, *map, pack, rng);
@@ -1830,7 +1890,27 @@ int Game::run(const Options& options) {
             if (match.phase() == MatchPhase::Finished) {
                 finishedSeconds += frameSeconds;   // 结算画面按真实秒，不跟倍速
                 predictors.settle(match);          // 幂等：算一次命中率，顺便打日志
-                if (finishedSeconds >= kReturnToSelectSeconds) {
+                // 自检：旁路模拟号称是确定性的，跑出来的冠军必须和这一局一致。
+                // 不一致说明模拟漏配了东西（或少订阅了一条事件），比预测不准严重得多。
+                if (!forecastChecked && forecastResult.valid) {
+                    forecastChecked = true;
+                    const int winnerId = match.result().winnerId;
+                    int actualWinner = -1;
+                    for (int i = 0; i < match.fighterCount(); ++i) {
+                        if (match.fighter(i).bodyId == winnerId) {
+                            actualWinner = i;
+                            break;
+                        }
+                    }
+                    if (actualWinner >= 0 && actualWinner != forecastResult.truth) {
+                        log::warn("forecast mismatch: 模拟冠军=#" +
+                                  std::to_string(forecastResult.truth) + " 实际冠军=#" +
+                                  std::to_string(actualWinner) +
+                                  "（旁路模拟漏了什么，确定性被破坏了）");
+                    }
+                }
+                // --headless 没有画面，结算遮罩等 5 秒纯属浪费回归时间：直接收工。
+                if (finishedSeconds >= (options.headless ? 0.0f : kReturnToSelectSeconds)) {
                     if (options.runSeconds > 0.0f) {
                         renderer.requestClose();   // 自动化模式：一局打完就退，不空等到 --seconds
                     } else {

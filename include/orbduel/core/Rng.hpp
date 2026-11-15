@@ -14,6 +14,12 @@ public:
     explicit Rng(std::uint64_t seed = 0x9E3779B97F4A7C15ULL);
     ~Rng() = default;
 
+    // 从另一条随机流的**当前状态**接着跑（不经过 mixSeed）。
+    // 旁路模拟、存档续跑这类「从现在这一刻起复制一份」的场景用它；
+    // 普通开局仍然用 `Rng(seed)`。注意 `state()` 返回的是原始状态，
+    // 直接喂给 `Rng(seed)` 会再打散一次，两条流就不同步了。
+    static Rng fromState(std::uint64_t state);
+
     void reseed(std::uint64_t seed);
 
     std::uint32_t nextU32();

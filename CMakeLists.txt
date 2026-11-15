@@ -71,6 +71,7 @@ add_library(orbduel_engine STATIC
     src/editor/MapEditor.cpp
     src/game/Menu.cpp
     src/game/BackgroundBalls.cpp
+    src/game/Forecast.cpp
     src/game/Predictor.cpp
     src/game/Game.cpp
 )

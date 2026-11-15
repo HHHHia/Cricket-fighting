@@ -22,9 +22,9 @@
 |---|---|
 | `core/Types.hpp` | `Vec2`（含 + - * /、dot、length、normalize）、`Rgba`、`Rect`、`degToRad`、`clampf` |
 | `core/Time.hpp` | `Clock::tick(double)`、`Clock::consumeSteps()`、`Clock::alpha()`、`Clock::fixedDt()` |
-| `core/Rng.hpp` | `Rng(seed)`、`nextU32()`、`nextFloat()`、`range(lo,hi)`、`unitVector()` |
+| `core/Rng.hpp` | `Rng(seed)`、`Rng::fromState(state)`（从另一条流的当前状态接着跑，**不再 mixSeed**）、`nextU32()`、`nextFloat()`、`range(lo,hi)`、`rangeInt(lo,hi)`、`unitVector()`、`state()` |
 | `core/Event.hpp` | `EventType`、`Event`、`EventBus::subscribe/publish/dispatch` |
-| `core/Log.hpp` | `log::info/warn/error`、`log::clear()`、`log::recentLines()`（**目前没有消费者**，屏幕控制台未实现）；每行同时写 `orbduel.log`，位置依次尝试 `%LOCALAPPDATA%/OrbDuel` → 临时目录 → 当前目录，全失败就只写控制台 |
+| `core/Log.hpp` | `log::info/warn/error`、`log::clear()`、`log::recentLines()`（**目前没有消费者**，屏幕控制台未实现）、`log::setQuiet(bool)`（只压 `info`，`warn`/`error` 照打；旁路模拟重跑一整局时用）；每行同时写 `orbduel.log`，位置依次尝试 `%LOCALAPPDATA%/OrbDuel` → 临时目录 → 当前目录，全失败就只写控制台 |
 
 ## 不变量
 

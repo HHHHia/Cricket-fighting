@@ -18,6 +18,15 @@ Rng::Rng(std::uint64_t seed) : state_(mixSeed(seed)) {
     }
 }
 
+Rng Rng::fromState(std::uint64_t state) {
+    Rng rng;
+    rng.state_ = state;
+    if (rng.state_ == 0) {
+        rng.state_ = 0x9E3779B97F4A7C15ULL;
+    }
+    return rng;
+}
+
 void Rng::reseed(std::uint64_t seed) {
     state_ = mixSeed(seed);
     if (state_ == 0) {
