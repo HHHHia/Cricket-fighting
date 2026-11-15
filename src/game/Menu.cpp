@@ -715,12 +715,6 @@ void drawMapThumb(Renderer& renderer, const MapDef& map, Rect area, bool detail)
         renderer.drawRectLines(Rect{left + inset, top + inset, ringWidth, ringHeight}, 1.0f,
                                kShrinkRing);
     }
-
-    for (const SpawnDef& spawn : map.spawns) {
-        const Vec2 at{left + spawn.pos.x * scale, top + spawn.pos.y * scale};
-        renderer.drawCircle(at, 4.0f, kText);
-        renderer.drawLine(at, at + normalized(spawn.dir) * 28.0f, 2.0f, kText);
-    }
 }
 
 void drawMapTile(Renderer& renderer, const MapDef& map, Rect tile, bool selected, bool hot,

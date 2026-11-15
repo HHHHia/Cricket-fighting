@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -28,10 +29,6 @@ MapDraft makeDraft() {
     draft.size = mapSizeForTier(1);
     draft.palette = 2;
     draft.shrinkPreset = 0;
-    draft.spawns[0].pos = Vec2{217.0f, 360.0f};
-    draft.spawns[0].dir = Vec2{1.0f, 0.0f};
-    draft.spawns[1].pos = Vec2{1063.0f, 360.0f};
-    draft.spawns[1].dir = Vec2{-1.0f, 0.0f};
 
     ObstacleDef bar;
     bar.shape = "rect";
@@ -55,6 +52,18 @@ int main(int argc, char** argv) {
     const bool keep = argc > 2 && std::string(argv[2]) == "keep";
     const fs::path mapsDir = fs::path(root) / "maps";
 
+    // 跑之前就存在的地图目录。最后只删探针自己创建的那几张 ——
+    // 否则在真实 content 上跑一次就把玩家的 custom-1/2 删了。
+    std::set<std::string> preExisting;
+    if (fs::exists(mapsDir)) {
+        for (const fs::directory_entry& entry : fs::directory_iterator(mapsDir)) {
+            if (entry.is_directory()) {
+                preExisting.insert(entry.path().filename().string());
+            }
+        }
+    }
+    std::set<std::string> created;
+
     MapDraft draft = makeDraft();
     std::string error;
     const bool saved = saveDraft(root, draft, error);
@@ -62,7 +71,10 @@ int main(int argc, char** argv) {
         std::printf("error: %s\n", error.c_str());
     }
     check(saved, "save new map");
-    check(draft.id == "custom-1", "auto id is custom-1");
+    check(isCustomMapId(draft.id), "auto id is custom-N");
+    if (!preExisting.count(draft.id)) {
+        created.insert(draft.id);
+    }
     check(fs::exists(mapsDir / draft.id / "map.json"), "map.json written");
 
     ContentLoader loader(root);
@@ -71,7 +83,6 @@ int main(int argc, char** argv) {
     check(map != nullptr, "loader finds the custom map");
     if (map != nullptr) {
         check(map->obstacles.size() == 2, "obstacles parsed back");
-        check(map->spawns.size() == 2, "spawns parsed back");
         check(map->size.x == 1280.0f && map->size.y == 720.0f, "size roundtrip");
         check(map->theme.wallColor.g == paletteAt(2).wall.g, "palette roundtrip");
         check(map->shrink.firstAt == shrinkFor(map->size, 0).firstAt, "shrink roundtrip");
@@ -81,8 +92,8 @@ int main(int argc, char** argv) {
         check(again.shrinkPreset == 0, "shrink preset detected from file");
     }
 
-    // 出生点候选池：手写在 map.json 里的第 3 个之后的点，编辑器存一次不能丢。
-    // 做法和 hazards 一样：写盘时把旧文件里的多余候选点原样搬回来。
+    // 出生点不再写进地图（2026-11-16 起由引擎开局随机生成）：
+    // 存出来的 JSON 里不该有 spawns，手写进去的旧 spawns 也要在保存时被丢掉。
     {
         const fs::path file = mapsDir / draft.id / "map.json";
         nlohmann::json doc;
@@ -90,32 +101,26 @@ int main(int argc, char** argv) {
             std::ifstream in(file, std::ios::binary);
             in >> doc;
         }
-        check(doc.contains("spawns") && doc["spawns"].is_array(),
-              "custom map has a spawns array");
-        if (doc.contains("spawns") && doc["spawns"].is_array()) {
-            doc["spawns"].push_back({{"pos", {220.0f, 120.0f}}, {"dir", {0.87f, 0.5f}}});
-            doc["spawns"].push_back({{"pos", {1060.0f, 600.0f}}, {"dir", {-0.87f, -0.5f}}});
+        check(!doc.contains("spawns"), "custom map has no spawns field");
+        doc["spawns"] = nlohmann::json::array({{{"pos", {220.0f, 120.0f}},
+                                                {"dir", {0.87f, 0.5f}}}});
+        {
             std::ofstream out(file, std::ios::binary | std::ios::trunc);
             out << doc.dump(2) << "\n";
         }
-        MapDraft pooled = draft;
-        check(saveDraft(root, pooled, error), "resave map that had a spawn pool");
-        ContentLoader pooledLoader(root);
-        check(pooledLoader.loadAll(), "content reloads with the spawn pool");
-        const MapDef* pooledMap = pooledLoader.pack().findMap(pooled.id);
-        check(pooledMap != nullptr && pooledMap->spawns.size() == 4,
-              "extra spawn candidates survive editor save");
+        MapDraft legacy = draft;
+        check(saveDraft(root, legacy, error), "resave a map that still had spawns");
+        ContentLoader legacyLoader(root);
+        check(legacyLoader.loadAll(), "content reloads after dropping spawns");
+        nlohmann::json reread;
+        {
+            std::ifstream in(file, std::ios::binary);
+            in >> reread;
+        }
+        check(!reread.contains("spawns"), "stale spawns dropped on save");
     }
 
     MapDraft bad = draft;
-    bad.spawns[0].pos = Vec2{640.0f, 140.0f};
-    check(validateDraft(bad) == DraftIssue::SpawnBlocked, "spawn inside obstacle rejected");
-
-    bad = draft;
-    bad.spawns[0].pos = Vec2{10.0f, 10.0f};
-    check(validateDraft(bad) == DraftIssue::SpawnOutOfBounds, "spawn too close to wall rejected");
-
-    bad = draft;
     for (int i = 0; i < 13; ++i) {
         bad.obstacles.push_back(draft.obstacles[0]);
     }
@@ -129,26 +134,30 @@ int main(int argc, char** argv) {
     MapDraft big = makeDraft();
     big.id.clear();
     big.size = mapSizeForTier(2);
-    big.spawns[0].pos = Vec2{330.0f, 540.0f};
-    big.spawns[1].pos = Vec2{1590.0f, 540.0f};
     big.obstacles[0].pos = Vec2{960.0f, 210.0f};
     big.obstacles[1].pos = Vec2{960.0f, 870.0f};
     check(saveDraft(root, big, error), "save big map");
-    check(big.id == "custom-2", "second id is custom-2");
+    check(isCustomMapId(big.id) && big.id != draft.id, "second map gets its own id");
+    if (!preExisting.count(big.id)) {
+        created.insert(big.id);
+    }
     check(shrinkFor(big.size, 1).firstAt > shrinkFor(mapSizeForTier(0), 1).firstAt,
           "big arena shrinks later");
 
     // 再存一次同一张图：id 不重复分配，内容覆盖
     MapDraft resave = big;
     check(saveDraft(root, resave, error), "resave same map");
-    check(resave.id == "custom-2", "resave keeps id");
+    check(resave.id == big.id, "resave keeps id");
 
     check(!deleteCustomMap(root, "duel-basic", error), "refuses to delete builtin map");
     if (!keep) {
-        check(deleteCustomMap(root, "custom-1", error), "delete custom-1");
-        check(deleteCustomMap(root, "custom-2", error), "delete custom-2");
-        check(!fs::exists(mapsDir / "custom-1"), "custom-1 dir gone");
-        check(!fs::exists(mapsDir / "custom-2"), "custom-2 dir gone");
+        for (const std::string& id : created) {
+            const std::string label = "delete " + id;
+            check(deleteCustomMap(root, id, error), label.c_str());
+        }
+        for (const std::string& id : created) {
+            check(!fs::exists(mapsDir / id), "created map dir gone");
+        }
     }
     check(fs::exists(mapsDir / "duel-basic" / "map.json"), "builtin map untouched");
 

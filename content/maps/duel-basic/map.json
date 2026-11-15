@@ -8,14 +8,6 @@
     "wallColor": [90, 120, 255, 255],
     "wallThickness": 6
   },
-  "spawns": [
-    { "pos": [220, 360], "dir": [1, 0] },
-    { "pos": [1060, 360], "dir": [-1, 0] },
-    { "pos": [220, 120], "dir": [0.87, 0.5] },
-    { "pos": [1060, 600], "dir": [-0.87, -0.5] },
-    { "pos": [220, 600], "dir": [0.87, -0.5] },
-    { "pos": [1060, 120], "dir": [-0.87, 0.5] }
-  ],
   "obstacles": [
     { "shape": "rect", "pos": [640, 140], "size": [260, 24], "restitution": 0.9 },
     { "shape": "circle", "pos": [640, 640], "radius": 40, "restitution": 1.0 }

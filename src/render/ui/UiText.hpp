@@ -92,8 +92,6 @@ enum class UiKey {
     EditorCancel,    // CANCEL / 取消
     EditorDelete,    // DELETE / 删除此图
     DeleteConfirm,   // DELETE THIS MAP? / 删除这张地图？
-    IssueSpawnBlocked,   // SPAWN INSIDE OBSTACLE / 出生点被障碍物挡住
-    IssueSpawnBounds,    // SPAWN TOO CLOSE TO WALL / 出生点离墙太近
     IssueObstacleBounds, // OBSTACLE OUTSIDE ARENA / 障碍物超出场地
     IssueTooMany,        // MAX 12 OBSTACLES / 障碍物最多 12 个
     IssueWrite,          // SAVE FAILED / 保存失败
@@ -183,8 +181,6 @@ constexpr UiEntry kUiEntries[] = {
     {"CANCEL", "取消"},
     {"DELETE", "删除此图"},
     {"DELETE THIS MAP?", "删除这张地图？"},
-    {"SPAWN INSIDE OBSTACLE", "出生点被障碍物挡住"},
-    {"SPAWN TOO CLOSE TO WALL", "出生点离墙太近"},
     {"OBSTACLE OUTSIDE ARENA", "障碍物超出场地"},
     {"MAX 12 OBSTACLES", "障碍物最多 12 个"},
     {"SAVE FAILED", "保存失败"},

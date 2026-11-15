@@ -81,13 +81,6 @@ MapDef makeMap(const std::vector<HazardDef>& hazards) {
     map.id = "probe";
     map.size = Vec2{1280.0f, 720.0f};
     map.theme.wallThickness = 6.0f;
-    SpawnDef left;
-    left.pos = Vec2{300.0f, 360.0f};
-    left.dir = Vec2{1.0f, 0.0f};
-    SpawnDef right;
-    right.pos = Vec2{980.0f, 360.0f};
-    right.dir = Vec2{-1.0f, 0.0f};
-    map.spawns = {left, right};
     // 一律不缩圈、不静默吸引：这些用例外面的变量越少越好
     map.shrink.firstAt = 999.0f;
     map.shrink.interval = 999.0f;

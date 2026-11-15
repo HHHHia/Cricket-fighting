@@ -489,19 +489,11 @@ if (Test-Path $MapDir) {
             if ([double]$size[1] -lt 480 -or [double]$size[1] -gt 2160) { Fail $src ("size[1]={0} 超出 480-2160" -f $size[1]) }
         }
 
-        $spawns = ArrOf $d 'spawns'
-        if ($spawns.Count -lt 2) { Fail $src ("spawns 至少 2 个（候选池），当前 " + $spawns.Count) }
         InRange $d 'spawnMinDistanceRatio' 0.05 0.9 $src
-        foreach ($s in $spawns) {
-            if ($null -eq $s) { continue }
-            $dir = ArrOf $s 'dir'
-            if ($dir.Count -ne 2 -or ([double]$dir[0] -eq 0 -and [double]$dir[1] -eq 0)) {
-                Fail $src "spawns[].dir 必须是非零二维向量"
-            }
-        }
 
-        # 出生点静态合法性（与 ContentLoader 同口径）。球半径按全体角色最大值算：
-        # 加载期还不知道哪个点配哪个角色，只能保守取最大。
+        # 出生点由引擎在开局随机生成（2026-11-16 起地图不再写 spawns）。
+        # 这里只查「场地放不放得下」：可用矩形的对角线必须够两个球的最小间距，
+        # 否则无论怎么随机都必然贴脸。球半径按全体角色的最大值算。
         if ($size.Count -eq 2) {
             $maxRadius = 18.0
             if (Test-Path $CharDir) {
@@ -528,69 +520,20 @@ if (Test-Path $MapDir) {
                 if ($null -ne $wt) { $wall = [double]$wt }
             }
             $inset = $wall + $maxRadius + 8.0
-            $spawnObstacles = ArrOf $d 'obstacles'
-            $spawnIdx = 0
-            foreach ($s in $spawns) {
-                if ($null -eq $s) { $spawnIdx++; continue }
-                $pos = ArrOf $s 'pos'
-                if ($pos.Count -ne 2) {
-                    Fail $src ("spawns[{0}].pos 必须是二维坐标" -f $spawnIdx)
-                    $spawnIdx++
-                    continue
-                }
-                $px = [double]$pos[0]
-                $py = [double]$pos[1]
-                if ($px -lt $inset -or $py -lt $inset -or $px -gt ($w - $inset) -or $py -gt ($h - $inset)) {
-                    Fail $src ("spawns[{0}] 离墙太近：需 ≥ {1} px（球半径按最大角色算）" -f $spawnIdx, [int]$inset)
-                }
-                foreach ($o in $spawnObstacles) {
-                    if ($null -eq $o) { continue }
-                    $opos = ArrOf $o 'pos'
-                    if ($opos.Count -ne 2) { continue }
-                    $odx = $px - [double]$opos[0]
-                    $ody = $py - [double]$opos[1]
-                    $reach = $maxRadius + 30.0
-                    if ((Prop $o 'shape') -eq 'circle') {
-                        $sumReach = [double](Prop $o 'radius') + $reach
-                        if ($odx * $odx + $ody * $ody -lt $sumReach * $sumReach) {
-                            Fail $src ("spawns[{0}] 压在圆形障碍上（净空 30 px）" -f $spawnIdx)
-                        }
-                    } else {
-                        $osz = ArrOf $o 'size'
-                        if ($osz.Count -ne 2) { continue }
-                        $ox = [Math]::Abs($odx) - ([double]$osz[0] / 2.0)
-                        $oy = [Math]::Abs($ody) - ([double]$osz[1] / 2.0)
-                        if ($ox -lt 0) { $ox = 0 }
-                        if ($oy -lt 0) { $oy = 0 }
-                        if ($ox * $ox + $oy * $oy -lt $reach * $reach) {
-                            Fail $src ("spawns[{0}] 压在矩形障碍上（净空 30 px）" -f $spawnIdx)
-                        }
-                    }
-                }
-                $spawnIdx++
-            }
-
-            # 池里至少要有一对满足最小间距的点，否则开局必然抽不出合法组合。
+            $usableW = $w - $inset * 2.0
+            $usableH = $h - $inset * 2.0
             $ratio = 0.25
             $ratioVal = Prop $d 'spawnMinDistanceRatio'
             if ($null -ne $ratioVal) { $ratio = [double]$ratioVal }
             $shortSide = [Math]::Min($w, $h) - $wall * 2.0
             if ($shortSide -lt 64) { $shortSide = 64 }
             $minSpawnDist = $shortSide * $ratio
-            $pairOk = $false
-            for ($si = 0; $si -lt $spawns.Count; $si++) {
-                for ($sj = $si + 1; $sj -lt $spawns.Count; $sj++) {
-                    $pi = ArrOf $spawns[$si] 'pos'
-                    $pj = ArrOf $spawns[$sj] 'pos'
-                    if ($pi.Count -eq 2 -and $pj.Count -eq 2) {
-                        $ddx = [double]$pi[0] - [double]$pj[0]
-                        $ddy = [double]$pi[1] - [double]$pj[1]
-                        if ($ddx * $ddx + $ddy * $ddy -ge $minSpawnDist * $minSpawnDist) { $pairOk = $true }
-                    }
-                }
+            $diag = 0.0
+            if ($usableW -gt 0 -and $usableH -gt 0) {
+                $diag = [Math]::Sqrt($usableW * $usableW + $usableH * $usableH)
             }
-            if (-not $pairOk -and $spawns.Count -ge 2) {
-                Fail $src ("spawns 里没有任何一对点的间距 ≥ {0} px" -f [int]$minSpawnDist)
+            if ($diag -lt $minSpawnDist) {
+                Fail $src ("场地太小：可用区域对角线 {0} px < 随机出生最小间距 {1} px" -f [int]$diag, [int]$minSpawnDist)
             }
         }
 

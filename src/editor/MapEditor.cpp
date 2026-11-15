@@ -17,12 +17,6 @@ using widgets::inside;
 
 namespace {
 
-// 出生点箭头的屏幕长度与手柄半径（屏幕像素，不随地图缩放变化，否则小图上点不中）。
-constexpr float kArrowLength = 34.0f;
-constexpr float kSpawnHitRadius = 14.0f;
-constexpr float kHandleHitRadius = 12.0f;
-constexpr float kDirSnapDegrees = 15.0f;
-
 // 超宽就从头往后截（错误信息是 ASCII，截断不会切坏中文）
 std::string elideText(Renderer& renderer, const std::string& text, int size, float maxWidth) {
     if (static_cast<float>(renderer.measureText(text, size)) <= maxWidth) {
@@ -75,18 +69,11 @@ void MapEditor::openNew(const ContentPack& pack, const std::string& contentRoot)
     draft_.palette = 0;
     draft_.shrinkPreset = 1;
     draft_.obstacles.clear();
-    // 出生点落在格线交点上（横向 3/16 与 13/16，纵向共用一个格线，两球水平对称）
-    draft_.spawns[0].pos = Vec2{gridStepX() * 3.0f, gridStepY() * 4.0f};
-    draft_.spawns[0].dir = Vec2{1.0f, 0.0f};
-    draft_.spawns[1].pos = Vec2{gridStepX() * 13.0f, gridStepY() * 4.0f};
-    draft_.spawns[1].dir = Vec2{-1.0f, 0.0f};
 
     tool_ = Tool::Select;
     obstacleTier_ = 1;
     selectedObstacle_ = -1;
-    selectedSpawn_ = -1;
     dragging_ = false;
-    draggingDir_ = false;
     confirmDelete_ = false;
     existing_ = false;
     finish_ = Finish::None;
@@ -193,9 +180,7 @@ void MapEditor::update(Renderer& renderer, bool) {
         }
         // 点空白关掉选中，接着点画布不会误拖
         selectedObstacle_ = -1;
-        selectedSpawn_ = -1;
         dragging_ = false;
-        draggingDir_ = false;
         return;
     }
 
@@ -214,71 +199,27 @@ void MapEditor::update(Renderer& renderer, bool) {
     }
     if (renderer.wasMouseReleased(SDL_BUTTON_LEFT)) {
         dragging_ = false;
-        draggingDir_ = false;
     }
 }
 
 void MapEditor::onCanvasPress(const Layout& layout, Vec2 screen) {
-    // 1) 箭头手柄（比出生点本体更靠外，先判定）
-    for (int i = 0; i < 2; ++i) {
-        const Vec2 handle = toScreen(layout, draft_.spawns[i].pos) +
-                            normalized(draft_.spawns[i].dir) * kArrowLength;
-        if (lengthSq(screen - handle) <= kHandleHitRadius * kHandleHitRadius) {
-            selectedSpawn_ = i;
-            selectedObstacle_ = -1;
-            dragging_ = true;
-            draggingDir_ = true;
-            return;
-        }
-    }
-
-    // 2) 出生点本体
-    for (int i = 0; i < 2; ++i) {
-        if (lengthSq(screen - toScreen(layout, draft_.spawns[i].pos)) <=
-            kSpawnHitRadius * kSpawnHitRadius) {
-            selectedSpawn_ = i;
-            selectedObstacle_ = -1;
-            dragging_ = true;
-            draggingDir_ = false;
-            return;
-        }
-    }
-
-    // 3) 已放置的障碍物（后放的画在上面，所以倒序命中）
+    // 1) 已放置的障碍物（后放的画在上面，所以倒序命中）
     const int hit = hitObstacle(layout, screen);
     if (hit >= 0) {
         selectedObstacle_ = hit;
-        selectedSpawn_ = -1;
         dragging_ = true;
-        draggingDir_ = false;
         return;
     }
 
-    // 4) 空白处：拿着工具就放一个，否则只是取消选中
+    // 2) 空白处：拿着工具就放一个，否则只是取消选中
     if (tool_ != Tool::Select) {
         placeObstacle(toWorld(layout, screen));
         return;
     }
     selectedObstacle_ = -1;
-    selectedSpawn_ = -1;
 }
 
 void MapEditor::onDrag(const Layout& layout, Vec2 screen) {
-    if (draggingDir_ && selectedSpawn_ >= 0) {
-        const Vec2 world = toWorld(layout, screen);
-        const Vec2 delta = world - draft_.spawns[selectedSpawn_].pos;
-        if (lengthSq(delta) < 4.0f) {
-            return;
-        }
-        const float snap = kDirSnapDegrees * kPi / 180.0f;
-        const float angle = std::round(angleOf(delta) / snap) * snap;
-        draft_.spawns[selectedSpawn_].dir = fromAngle(angle);
-        return;
-    }
-    if (selectedSpawn_ >= 0) {
-        draft_.spawns[selectedSpawn_].pos = clampSpawn(snapToGrid(toWorld(layout, screen)));
-        return;
-    }
     if (selectedObstacle_ >= 0 && selectedObstacle_ < static_cast<int>(draft_.obstacles.size())) {
         ObstacleDef& obstacle = draft_.obstacles[static_cast<std::size_t>(selectedObstacle_)];
         // 先按鼠标位置试放一个，再让 clampObstacle 把它夹回场地内（直接改 pos 再 clamp 会用旧位置）
@@ -334,7 +275,6 @@ void MapEditor::placeObstacle(Vec2 world) {
     obstacle.pos = clampObstacle(probe).center();
     draft_.obstacles.push_back(obstacle);
     selectedObstacle_ = static_cast<int>(draft_.obstacles.size()) - 1;
-    selectedSpawn_ = -1;
     issue_ = DraftIssue::None;
 }
 
@@ -371,17 +311,11 @@ void MapEditor::applyArenaTier(int tier) {
         }
         obstacle.pos = clampObstacle(obstacle).center();
     }
-    for (SpawnDef& spawn : draft_.spawns) {
-        spawn.pos = clampSpawn(spawn.pos * factor);
-    }
     draft_.size = newSize;
     // 新尺寸下格点也变了：等比缩放完再吸一次，保证所有中心仍在格线交点上
     for (ObstacleDef& obstacle : draft_.obstacles) {
         obstacle.pos = snapToGrid(obstacle.pos);
         obstacle.pos = clampObstacle(obstacle).center();
-    }
-    for (SpawnDef& spawn : draft_.spawns) {
-        spawn.pos = clampSpawn(snapToGrid(spawn.pos));
     }
     issue_ = DraftIssue::None;
 }
@@ -463,12 +397,6 @@ Rect MapEditor::clampObstacle(const ObstacleDef& obstacle) const {
     float x = clampf(obstacle.pos.x, halfW, std::max(halfW, draft_.size.x - halfW));
     float y = clampf(obstacle.pos.y, halfH, std::max(halfH, draft_.size.y - halfH));
     return Rect{x - halfW, y - halfH, halfW * 2.0f, halfH * 2.0f};
-}
-
-Vec2 MapEditor::clampSpawn(Vec2 pos) const {
-    const float margin = 30.0f;
-    return Vec2{clampf(pos.x, margin, std::max(margin, draft_.size.x - margin)),
-                clampf(pos.y, margin, std::max(margin, draft_.size.y - margin))};
 }
 
 MapEditor::Layout MapEditor::layoutFor(float width, float height) const {
@@ -660,18 +588,8 @@ void MapEditor::draw(Renderer& renderer, bool chinese) const {
 
     renderer.drawRectLines(layout.field, 2.0f, palette.wall);
 
-    for (int i = 0; i < 2; ++i) {
-        const Vec2 at = toScreen(layout, draft_.spawns[i].pos);
-        const Vec2 dir = normalized(draft_.spawns[i].dir);
-        const Vec2 tip = at + dir * kArrowLength;
-        const Rgba color = (selectedSpawn_ == i) ? kAccent : kText;
-        renderer.drawCircle(at, 7.0f, color);
-        renderer.drawLine(at, tip, 3.0f, color);
-        renderer.drawCircle(tip, 4.0f, color);
-    }
-
     // 吸附预览：拿着放置工具或正在拖物件时，标出松手会落到的格线交点
-    if (!draggingDir_ && (tool_ != Tool::Select || dragging_) && inside(layout.field, mouse)) {
+    if ((tool_ != Tool::Select || dragging_) && inside(layout.field, mouse)) {
         const Vec2 snapped = snapToGrid(toWorld(layout, mouse));
         if (snapped.x >= -0.5f && snapped.x <= draft_.size.x + 0.5f &&
             snapped.y >= -0.5f && snapped.y <= draft_.size.y + 0.5f) {
@@ -709,12 +627,6 @@ void MapEditor::draw(Renderer& renderer, bool chinese) const {
         break;
     case DraftIssue::ObstacleOutOfBounds:
         problem = ui(UiKey::IssueObstacleBounds, cjk);
-        break;
-    case DraftIssue::SpawnOutOfBounds:
-        problem = ui(UiKey::IssueSpawnBounds, cjk);
-        break;
-    case DraftIssue::SpawnBlocked:
-        problem = ui(UiKey::IssueSpawnBlocked, cjk);
         break;
     }
     if (problem.empty() && !ioError_.empty()) {

@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；出生点规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 | `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
@@ -45,7 +45,7 @@
 15. 写盘先试 `<contentRoot>/maps/<id>`，**失败再退到** `%LOCALAPPDATA%/OrbDuel/maps/<id>`（`userMapsRoot()`）；`ContentLoader` 两处都扫，同 id 以 content 里的为准。`draft.savedTo` 记录实际落点。
 16. 只有 `custom-` 前缀的 id 能被写 / 删（`isCustomMapId`）；内置图永远只读——`validateDraft` 对内置 id 返回 `IdNotCustom`，`deleteCustomMap` 直接拒绝。删除时两处目录都会找。
 16. 写出的 `map.json` 只含 `format 1` 的字段，尺寸 / 配色 / 缩圈全部来自预设常量表（3 档尺寸 × 3 档缩圈 × 4 套配色），所以同一张图读回来再存是**字节稳定**的，不会再被 `draftFromMap()` 猜歪。
-17. 出生点与任何障碍物的距离不足 30 px（球半径 24 + 6）算 `SpawnBlocked`；出生点距墙不足 30 px 算 `SpawnOutOfBounds`——两者都禁止保存。
+17. 出生点**不再写进地图**（2026-11-16 起）：`MapDef` 没有 `spawns`，加载器也不解析这个字段——旧 `map.json` 里残留的 `spawns` 被静默忽略。生成是 `match` 的活（`Match::setup` 随机撒点），`content` 只查场地放不放得下。
 18. `MapDef.hazards` 里只有**模板**，没有坐标：`HazardDef` 不解析任何 `pos` 字段。`kind` 写错记 **error**（`hazards[].kind`），
     `pickup` 的 `op` 写错记 **error**（`hazards[].op`，和 `modifiers[].op` 是同一套枚举，含 `cooldown_reset`）；数值范围交给 `validate_content.ps1`，
     加载器只保默认值不拦。
@@ -54,14 +54,12 @@
     整体覆盖（`[]` 表示主动关掉）。`parseHazardList()` 是两条路径共用的解析函数，字段默认值只写一处。
     默认表缺失记 **warning**（地图仍然能加载，只是继承不到事件），`validate_content.ps1` 把它当 error。
 19. `MapDef.crush` 不写就是关的（`enabled = false`）。`MapWriter` 只写编辑器认识的那批字段，但保存前会把**旧 map.json 里的
-    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。`spawns` 第 3 个之后的
-    候选点与 `spawnMinDistanceRatio` 同理（编辑器只画前两个点）：搬回来之后如果和改过的障碍/尺寸冲突，
-    加载期会报 error，改法是手改 JSON，不是让写盘静默丢掉。**旧文件没有 `hazards` 时不要凭空写一个空数组**：
+    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。`spawnMinDistanceRatio` 同理
+    （出生点本身已经不在地图里了，那个字段仍然生效）。**旧文件没有 `hazards` 时不要凭空写一个空数组**：
     空数组的语义是「显式关掉所有事件」，会把默认表继承也一起关掉。
-20. `spawns` 是候选池（≥ 2 个）：加载期按**全体角色的最大半径** `+ kSpawnWallMargin` 查离墙、
-    按 `kSpawnObstacleClearance` 查是否压在障碍上，并检查池里至少有一对点间距 ≥
-    `场地短边 × MapDef.spawnMinDistanceRatio`；任一不满足记 **error**，整张图不进包。
-    抽样（不放回抽 2 个 + 重抽 / 回退）是 `match` 的活，`content` 只保证「池里存在合法组合」。
+20. 随机出生点的可行性检查：加载期按**全体角色的最大半径** `+ kSpawnWallMargin` 算出可落点区域，
+    要求它的**对角线** ≥ `场地短边 × MapDef.spawnMinDistanceRatio`；不满足记 **error**，整张图不进包。
+    具体怎么撒点（拒绝采样 / 网格回退 / 对角兜底）是 `match` 的活，`content` 只管「场地够不够大」。
 
 ## 禁止
 

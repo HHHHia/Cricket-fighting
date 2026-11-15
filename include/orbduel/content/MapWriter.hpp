@@ -51,13 +51,13 @@ float circleRadiusForTier(int tier);
 Vec2 barSizeForTier(int tier, bool vertical);
 
 // 编辑器的全部可变状态。保存时由 buildMap() 补全 theme / shrink / physics。
+// 出生点不在草稿里：2026-11-16 起由引擎在开局随机生成，地图只管场地 / 障碍 / 缩圈。
 struct MapDraft {
     std::string id;                 // 空 = 新图；保存时分配 custom-N
     Vec2 size{1280.0f, 720.0f};
     int palette = 0;
     int shrinkPreset = 1;
     std::vector<ObstacleDef> obstacles;
-    SpawnDef spawns[2];
     // 保存成功后填：真的写到哪个目录（content/maps 或用户目录）。只用于日志 / 提示。
     std::string savedTo;
 };
@@ -71,8 +71,6 @@ enum class DraftIssue {
     IdNotCustom,        // id 不是 custom- 开头（不允许覆盖内置图）
     TooManyObstacles,   // 超过 schema 的 12 个上限
     ObstacleOutOfBounds,
-    SpawnOutOfBounds,
-    SpawnBlocked,       // 出生点落在障碍物里（物理开局会把球挤出来，直接拦掉）
 };
 
 DraftIssue validateDraft(const MapDraft& draft);

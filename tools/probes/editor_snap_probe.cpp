@@ -122,21 +122,6 @@ int main() {
         checkNear(editor.draft_.obstacles[0].pos.y, want.y, "drag snapped y");
     }
 
-    // ---- 出生点吸附 ----
-    const Vec2 spawnStart = editor.draft_.spawns[0].pos;
-    checkNear(spawnStart.x, 240.0f, "new map spawn0 x on grid point");
-    checkNear(spawnStart.y, 320.0f, "new map spawn0 y on grid point");
-    pushLeftDown(renderer, editor.toScreen(layout, spawnStart));
-    editor.update(renderer, false);
-    const Vec2 spawnTarget{200.0f, 200.0f};
-    pushMotion(renderer, editor.toScreen(layout, spawnTarget));
-    editor.update(renderer, false);
-    pushLeftUp(renderer, editor.toScreen(layout, spawnTarget));
-    editor.update(renderer, false);
-    const Vec2 wantSpawn = snapExpected(spawnTarget, editor.draft_.size);
-    checkNear(editor.draft_.spawns[0].pos.x, wantSpawn.x, "spawn snapped x");
-    checkNear(editor.draft_.spawns[0].pos.y, wantSpawn.y, "spawn snapped y");
-
     // ---- 换尺寸后仍在格点上 ----
     editor.applyArenaTier(2);   // 1920x1080
     const float s2x = editor.draft_.size.x / 16.0f;

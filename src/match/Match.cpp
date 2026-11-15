@@ -134,85 +134,137 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
     world_.setWallParams(map.physics.wallRestitution, map.physics.bounceJitterDeg);
     rng_ = &rng;
 
-    // 出生点：spawns 是候选池。2 球时从池里不放回抽 2 个，间距不够就重抽；
-    // 多于 2 个球时仍在场地内圈均分，否则只有两个出生点的图上会挤成一坨。
+    // 出生点：地图里不再写 spawns（2026-11-16 起），开局现场随机生成。
     // 抽样用独立 Rng（种子取自本局随机源）：--seed 决定出生位置，抽样本身
     // 不消耗物理/技能那条流（和 hazards 同一套口径，ADR-023）。
     Rng spawnRng(matchSeed ^ 0xA24BAED4963EE407ULL);
-    std::vector<SpawnDef> spawns(static_cast<std::size_t>(count_));
-    if (count_ == 2 && map.spawns.size() >= 2) {
-        const int poolSize = static_cast<int>(map.spawns.size());
-        const float shortSide = std::max(64.0f, std::min(bounds.w, bounds.h));
-        const float minDistance = shortSide * map.spawnMinDistanceRatio;
-        const float minDistanceSq = minDistance * minDistance;
 
-        int first = 0;
-        int second = 1;
-        bool picked = false;
-        for (int attempt = 0; attempt < kSpawnPickRetries; ++attempt) {
-            const int a = spawnRng.rangeInt(0, poolSize);
-            const int b = spawnRng.rangeInt(0, poolSize - 1);
-            const int c = (b < a) ? b : b + 1;   // 跳过 a：不放回
-            if (c >= poolSize) {
+    const Vec2 center = bounds.center();
+
+    // 可用区域 = 场地内缩「墙厚 + 最大球半径 + 余量」；再按障碍检查净空。
+    float maxRadius = 18.0f;
+    for (const CharacterDef* def : defs) {
+        maxRadius = std::max(maxRadius, def->hitbox.radius);
+    }
+    const float spawnInset = map.theme.wallThickness + maxRadius + kSpawnWallMargin;
+    Rect usable = bounds;
+    usable.x += spawnInset;
+    usable.y += spawnInset;
+    usable.w -= spawnInset * 2.0f;
+    usable.h -= spawnInset * 2.0f;
+    if (usable.w < 1.0f) {
+        usable.w = 1.0f;
+    }
+    if (usable.h < 1.0f) {
+        usable.h = 1.0f;
+    }
+    const float shortSide = std::max(64.0f, std::min(bounds.w, bounds.h));
+    const float minDistanceSq =
+        shortSide * map.spawnMinDistanceRatio * shortSide * map.spawnMinDistanceRatio;
+
+    const auto blocked = [&](Vec2 pos) -> bool {
+        const float limit = maxRadius + kSpawnObstacleClearance;
+        for (const ObstacleDef& obstacle : map.obstacles) {
+            if (obstacle.shape == "circle") {
+                const float reach = obstacle.radius + limit;
+                if (lengthSq(pos - obstacle.pos) < reach * reach) {
+                    return true;
+                }
                 continue;
             }
-            if (lengthSq(map.spawns[static_cast<std::size_t>(a)].pos -
-                         map.spawns[static_cast<std::size_t>(c)].pos) >= minDistanceSq) {
-                first = a;
-                second = c;
-                picked = true;
-                break;
+            // rect：先把点夹到矩形外沿，再看离最近点的距离够不够净空。
+            const float halfW = obstacle.size.x * 0.5f;
+            const float halfH = obstacle.size.y * 0.5f;
+            const float dx = std::max(std::fabs(pos.x - obstacle.pos.x) - halfW, 0.0f);
+            const float dy = std::max(std::fabs(pos.y - obstacle.pos.y) - halfH, 0.0f);
+            if (dx * dx + dy * dy < limit * limit) {
+                return true;
             }
         }
-        if (!picked) {
-            // 回退：池里第一对满足间距的组合（加载期已保证至少存在一对）。
-            for (int i = 0; i < poolSize && !picked; ++i) {
-                for (int j = i + 1; j < poolSize; ++j) {
-                    if (lengthSq(map.spawns[static_cast<std::size_t>(i)].pos -
-                                 map.spawns[static_cast<std::size_t>(j)].pos) >= minDistanceSq) {
-                        first = i;
-                        second = j;
-                        picked = true;
-                        break;
+        return false;
+    };
+
+    std::vector<Vec2> spawnPos(static_cast<std::size_t>(count_));
+    if (count_ == 2) {
+        // 两点随机撒：拒绝采样，间距或净空不合格就重抽。
+        bool placed = false;
+        for (int attempt = 0; attempt < kSpawnPickRetries && !placed; ++attempt) {
+            const Vec2 a{usable.x + spawnRng.nextFloat() * usable.w,
+                         usable.y + spawnRng.nextFloat() * usable.h};
+            const Vec2 b{usable.x + spawnRng.nextFloat() * usable.w,
+                         usable.y + spawnRng.nextFloat() * usable.h};
+            if (lengthSq(a - b) < minDistanceSq || blocked(a) || blocked(b)) {
+                continue;
+            }
+            spawnPos[0] = a;
+            spawnPos[1] = b;
+            placed = true;
+        }
+        if (!placed) {
+            // 回退：8×8 网格上找第一对同时满足「不压障碍 + 间距」的点。
+            constexpr int kGrid = 8;
+            for (int gx = 0; gx < kGrid && !placed; ++gx) {
+                for (int gy = 0; gy < kGrid && !placed; ++gy) {
+                    const Vec2 a{usable.x + usable.w * (static_cast<float>(gx) + 0.5f) /
+                                                   static_cast<float>(kGrid),
+                                 usable.y + usable.h * (static_cast<float>(gy) + 0.5f) /
+                                                   static_cast<float>(kGrid)};
+                    if (blocked(a)) {
+                        continue;
+                    }
+                    for (int hx = 0; hx < kGrid && !placed; ++hx) {
+                        for (int hy = 0; hy < kGrid; ++hy) {
+                            const Vec2 b{usable.x + usable.w * (static_cast<float>(hx) + 0.5f) /
+                                                       static_cast<float>(kGrid),
+                                         usable.y + usable.h * (static_cast<float>(hy) + 0.5f) /
+                                                       static_cast<float>(kGrid)};
+                            if (blocked(b) || lengthSq(a - b) < minDistanceSq) {
+                                continue;
+                            }
+                            spawnPos[0] = a;
+                            spawnPos[1] = b;
+                            placed = true;
+                            break;
+                        }
                     }
                 }
             }
-            log::warn("出生点重抽 " + std::to_string(kSpawnPickRetries) +
-                      " 次仍不满足最小间距，回退到池里第一对合法点");
         }
-        spawns[0] = map.spawns[static_cast<std::size_t>(first)];
-        spawns[1] = map.spawns[static_cast<std::size_t>(second)];
+        if (!placed) {
+            // 最后一招：可用区域的对角两端。加载期已保证对角线够最小间距。
+            log::warn("随机出生点找不到合法组合，退回可用区域的对角两端");
+            spawnPos[0] = Vec2{usable.x, usable.y};
+            spawnPos[1] = Vec2{usable.x + usable.w, usable.y + usable.h};
+        }
     } else {
-        const Vec2 center = bounds.center();
+        // 3 球以上沿内圈均分（纯随机在小场地摆不下 8 个），起始角随机让每局不同。
         const float ringRadius = std::min(bounds.w, bounds.h) * 0.32f;
+        const float startAngle = spawnRng.range(0.0f, 2.0f * kPi);
         for (int i = 0; i < count_; ++i) {
-            const float angle =
-                2.0f * kPi * static_cast<float>(i) / static_cast<float>(count_);
-            spawns[static_cast<std::size_t>(i)].pos = center + fromAngle(angle) * ringRadius;
-            // 朝场地中心出发：多球没有「左右」可言，往外飞就开局撞墙
-            spawns[static_cast<std::size_t>(i)].dir =
-                normalized(center - spawns[static_cast<std::size_t>(i)].pos);
+            const float angle = startAngle + 2.0f * kPi * static_cast<float>(i) /
+                                              static_cast<float>(count_);
+            spawnPos[static_cast<std::size_t>(i)] = center + fromAngle(angle) * ringRadius;
         }
     }
 
     for (int i = 0; i < count_; ++i) {
         const CharacterDef& def = *defs[static_cast<std::size_t>(i)];
-        const SpawnDef& spawn = spawns[static_cast<std::size_t>(i)];
+        const Vec2 pos = spawnPos[static_cast<std::size_t>(i)];
 
-        Vec2 direction = normalized(spawn.dir);
+        // 一律朝场地中心出发：多球没有「左右」可言，往外飞就开局撞墙。
+        // 再偏 ±kSpawnDirJitterDeg —— 原来的 ±4° 防僵局抖动已被它覆盖。
+        Vec2 direction = normalized(center - pos);
         if (lengthSq(direction) < 0.5f) {
             direction = Vec2{1.0f, 0.0f};
         }
-        // 朝向随机：在 spawn.dir 的基准上偏 ±kSpawnDirJitterDeg。
-        // 原来的 ±4° 防僵局抖动已被它覆盖（两球走平行线的概率更低）。
         direction = rotated(direction, degToRad(spawnRng.range(-kSpawnDirJitterDeg, kSpawnDirJitterDeg)));
         log::info("spawn #" + std::to_string(i) + " pos=(" +
-                  std::to_string(static_cast<int>(spawn.pos.x)) + "," +
-                  std::to_string(static_cast<int>(spawn.pos.y)) + ") dir=" +
+                  std::to_string(static_cast<int>(pos.x)) + "," +
+                  std::to_string(static_cast<int>(pos.y)) + ") dir=" +
                   std::to_string(static_cast<int>(radToDeg(angleOf(direction)))) + "deg");
 
         Body body;
-        body.pos = spawn.pos;
+        body.pos = pos;
         body.vel = direction * def.stats.startSpeed;
         body.radius = def.hitbox.radius;
         body.mass = def.stats.mass;

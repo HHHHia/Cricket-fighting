@@ -1,15 +1,17 @@
 #pragma once
 
 // 地图编辑器页（editor 层）。玩家在地图页点「新建地图 / 编辑」进来，往场地里放圆形和长条形障碍物，
-// 拖出生点与初始朝向，选场地尺寸 / 配色 / 缩圈节奏，保存成 content/maps/custom-*/map.json。
+// 选场地尺寸 / 配色 / 缩圈节奏，保存成 content/maps/custom-*/map.json。
+//
+// 出生点不归编辑器管：2026-11-16 起由引擎在开局随机生成（见 Match::setup）。
 //
 // 不变量：
 //   1. 只改内存里的 MapDraft；落盘只发生在点「保存」时（走 MapWriter）。
 //   2. 内置地图永远只读：openExisting 收到非 custom- 的 id 时当成新建，不覆盖原图。
 //   3. 不推进时钟与物理：编辑器帧不算对局时间。
 //   4. 页面切换由 Game 决定，编辑器只把 finish() 置成 Saved / Canceled / Deleted。
-//   5. 障碍物中心与出生点任何时候都吸附在格线交点上（除非被 clampObstacle / clampSpawn
-//      夹回场地内）——放置、拖动、改尺寸都走同一条 snapToGrid。
+//   5. 障碍物中心任何时候都吸附在格线交点上（除非被 clampObstacle 夹回场地内）——
+//      放置、拖动、改尺寸都走同一条 snapToGrid。
 
 #include <string>
 
@@ -25,7 +27,7 @@ public:
     enum class Tool { Select = 0, Circle = 1, BarH = 2, BarV = 3 };
     enum class Finish { None, Saved, Canceled, Deleted };
 
-    // 新图：1280x720、赛博配色、中速缩圈，两个出生点在左右 1/6 处对着。
+    // 新图：1280x720、赛博配色、中速缩圈，场地里不放任何障碍物。
     void openNew(const ContentPack& pack, const std::string& contentRoot);
     // 重新编辑已有的自建图；内置图会退回 openNew。
     void openExisting(const MapDef& map, const std::string& contentRoot);
@@ -85,16 +87,13 @@ private:
     void doDelete();
 
     Rect clampObstacle(const ObstacleDef& obstacle) const;
-    Vec2 clampSpawn(Vec2 pos) const;
 
     std::string contentRoot_;
     MapDraft draft_;
     Tool tool_ = Tool::Select;
     int obstacleTier_ = 1;      // 0 小 / 1 中 / 2 大
     int selectedObstacle_ = -1;
-    int selectedSpawn_ = -1;
     bool dragging_ = false;
-    bool draggingDir_ = false;
     bool confirmDelete_ = false;
     bool existing_ = false;
     Finish finish_ = Finish::None;

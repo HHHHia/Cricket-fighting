@@ -97,21 +97,6 @@ std::string nextCustomId(const std::vector<fs::path>& roots) {
     return std::string(kCustomMapPrefix) + std::to_string(highest + 1);
 }
 
-bool circleOverlapsObstacle(Vec2 pos, float radius, const ObstacleDef& obstacle) {
-    if (obstacle.shape == "circle") {
-        const float reach = radius + obstacle.radius;
-        return lengthSq(pos - obstacle.pos) < reach * reach;
-    }
-    // 圆-矩形：把圆心夹到矩形上取最近点，再比距离（和 Collision.cpp 的思路一致）
-    const float halfW = obstacle.size.x * 0.5f;
-    const float halfH = obstacle.size.y * 0.5f;
-    const Vec2 nearest{
-        clampf(pos.x, obstacle.pos.x - halfW, obstacle.pos.x + halfW),
-        clampf(pos.y, obstacle.pos.y - halfH, obstacle.pos.y + halfH),
-    };
-    return lengthSq(pos - nearest) < radius * radius;
-}
-
 bool obstacleInsideBounds(const ObstacleDef& obstacle, Vec2 size) {
     if (obstacle.shape == "circle") {
         return obstacle.pos.x - obstacle.radius >= -0.5f &&
@@ -200,17 +185,6 @@ MapDraft draftFromMap(const MapDef& map) {
     }
 
     draft.obstacles = map.obstacles;
-    const std::size_t spawnCount = std::min<std::size_t>(map.spawns.size(), 2);
-    for (std::size_t i = 0; i < spawnCount; ++i) {
-        draft.spawns[i] = map.spawns[i];
-    }
-    if (spawnCount < 2) {
-        // 内容里出生点不足两个时补默认值，编辑器自己保证始终有两个
-        draft.spawns[0].pos = Vec2{map.size.x * 0.17f, map.size.y * 0.5f};
-        draft.spawns[0].dir = Vec2{1.0f, 0.0f};
-        draft.spawns[1].pos = Vec2{map.size.x * 0.83f, map.size.y * 0.5f};
-        draft.spawns[1].dir = Vec2{-1.0f, 0.0f};
-    }
     return draft;
 }
 
@@ -224,17 +198,6 @@ DraftIssue validateDraft(const MapDraft& draft) {
     for (const ObstacleDef& obstacle : draft.obstacles) {
         if (!obstacleInsideBounds(obstacle, draft.size)) {
             return DraftIssue::ObstacleOutOfBounds;
-        }
-    }
-    for (const SpawnDef& spawn : draft.spawns) {
-        if (spawn.pos.x < kSpawnClearance || spawn.pos.x > draft.size.x - kSpawnClearance ||
-            spawn.pos.y < kSpawnClearance || spawn.pos.y > draft.size.y - kSpawnClearance) {
-            return DraftIssue::SpawnOutOfBounds;
-        }
-        for (const ObstacleDef& obstacle : draft.obstacles) {
-            if (circleOverlapsObstacle(spawn.pos, kSpawnClearance, obstacle)) {
-                return DraftIssue::SpawnBlocked;
-            }
         }
     }
     return DraftIssue::None;
@@ -256,7 +219,6 @@ MapDef buildMap(const MapDraft& draft) {
     map.theme.wallColor = palette.wall;
     map.theme.wallThickness = 6.0f;
 
-    map.spawns = {draft.spawns[0], draft.spawns[1]};
     map.obstacles = draft.obstacles;
 
     // 和 duel-basic 保持同一套：撞击不掉血（伤害只来自技能和缩圈）
@@ -299,15 +261,6 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
         {"wallThickness", map.theme.wallThickness},
     };
 
-    nlohmann::json spawns = nlohmann::json::array();
-    for (const SpawnDef& spawn : map.spawns) {
-        nlohmann::json entry;
-        entry["pos"] = {spawn.pos.x, spawn.pos.y};
-        entry["dir"] = {spawn.dir.x, spawn.dir.y};
-        spawns.push_back(entry);
-    }
-    root["spawns"] = spawns;
-
     nlohmann::json obstacles = nlohmann::json::array();
     for (const ObstacleDef& obstacle : map.obstacles) {
         nlohmann::json entry;
@@ -344,8 +297,8 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
 
     // 随机事件（hazards）是手写内容，编辑器不认识：保存时把原文件里的这个字段原样搬回来，
     // 否则在编辑器里改一次图就把随机事件弄丢了。新图没有旧文件，自然也没有 hazards。
-    // 出生点候选池同理：编辑器只画前两个点，第 3 个之后的候选点和 spawnMinDistanceRatio
-    // 原样搬回来，不然手写过池的图在编辑器里存一次就只剩 2 点（随机出生静默消失）。
+    // 出生点不再写进地图（运行时随机生成），所以旧文件的 spawns 也一并丢弃；
+    // 只有 spawnMinDistanceRatio 还生效，手调过的值要保住。
     {
         const fs::path existing = dir / "map.json";
         std::ifstream in(existing, std::ios::binary);
@@ -359,12 +312,6 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
             if (old.is_object()) {
                 if (old.contains("hazards")) {
                     root["hazards"] = old["hazards"];
-                }
-                if (old.contains("spawns") && old["spawns"].is_array() &&
-                    old["spawns"].size() > 2) {
-                    for (std::size_t i = 2; i < old["spawns"].size(); ++i) {
-                        root["spawns"].push_back(old["spawns"][i]);
-                    }
                 }
                 if (old.contains("spawnMinDistanceRatio")) {
                     root["spawnMinDistanceRatio"] = old["spawnMinDistanceRatio"];
