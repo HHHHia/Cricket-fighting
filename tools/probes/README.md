@@ -1,0 +1,74 @@
+# tools/probes — 一次性探针
+
+`build.ps1` / CMake **不编译**这里。这些是回归和排查用的手工探针：改物理、改事件、调平衡、
+查 SDL 现象时临时跑一次，跑完把结论抄进 `docs/STATUS.md` 的验证表。
+
+## 约定
+
+- **工作目录必须是仓库根**：探针里的 `content/`、`build/bin/orbduel.exe`、`-Iinclude`、`src/...`
+  全是相对仓库根的路径。
+- **源码进仓库，产物不进**：`*.exe` / `*.png` / 日志都在 `.gitignore` 里。要留证据就挑一张图进
+  `docs/`，不要把整批截图塞进仓库。
+- C++ 探针尽量**不链 SDL**：只编用到的 `src/*.cpp` + `-Iinclude`，编译命令写在各文件头上，直接复制。
+- 只在 Windows + g++（w64devkit）上实测过，MSVC 没试。
+- 一次性探针（`background_probe` / `editor_snap_probe` / `ring_probe*` …）是当时查一个具体现象用的，
+  留着当「怎么复现」的参考，不保证一直能编过。
+
+## C++ 探针
+
+| 文件 | 覆盖什么 |
+|---|---|
+| `hazard_probe.cpp` | 随机事件全流程：生成 / 预警 / 伤害 / 传送 / 拾取 / 名额 / spike / kind 开关 / 同 seed |
+| `trail_probe.cpp` | 地面痕迹（ADR-031）：铺痕、成长、上限、减速、冰冻、翻倍伤害 |
+| `orbit_probe.cpp` | 火雨 `meteor` + 环绕小球 `orbit`（ADR-034）：落点、结算、槽位补充 |
+| `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
+| `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除 |
+| `editor_snap_probe.cpp` | 编辑器网格均分 + 格线交点吸附 + resize 后居中 |
+| `letterbox_probe.cpp` | 三种 letterbox 实现在 SDL 2.32 下的实际落点 |
+| `offset_probe.cpp` | `setScale + 手动偏移` 的 letterbox 方案 |
+| `render_probe.cpp` / `resize_probe.cpp` | `setLogicalSize` + viewport/scale 的落点、resize 后像素 bbox |
+| `clip_probe.cpp` / `line_probe.cpp` | 长线在哪被裁剪、哪种画法不被裁 |
+| `ring_probe.cpp` / `ring_probe2.cpp` / `ring_probe3.cpp` | 圆环缺口：单环 / 多半径 / 1920 逻辑尺寸 A/B |
+| `save_probe.cpp` | 模拟点 SAVE，走完整的 `trySave → saveDraft` |
+| `stress_probe.cpp` | resize / 全屏 / 绘制混合压力，找卡死 |
+| `background_probe.cpp` | 背景球与菜单各页的实际观感截图 |
+
+编译模板（以 `hazard_probe` 为例，完整命令见文件头）：
+
+```powershell
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
+    src/match/Hazard.cpp src/match/Match.cpp src/match/Meteor.cpp src/match/Skill.cpp `
+    src/match/Zone.cpp src/match/StallGuard.cpp src/match/MatchRule.cpp src/match/Trail.cpp `
+    src/physics/Arena.cpp src/physics/World.cpp src/physics/Collision.cpp `
+    src/core/Event.cpp src/core/Log.cpp src/core/Rng.cpp -o tools/probes/hazard_probe.exe
+.\tools\probes\hazard_probe.exe
+```
+
+`Match` 现在会引用 `Meteor` / `Trail`，所以链 `Match.cpp` 的探针都要带上这两个；
+读 `content/` 的探针（`default_probe`、`editor_probe`）还要 `-Ithird_party` 找 nlohmann。
+`hazard_probe`（53 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`default_probe`（9 项）
+在 2026-11-15 的 HEAD 上重新编过并跑通，其余一次性探针没复核。
+
+## Python 探针
+
+需要 Python 3 + `Pillow`；截图 / 交互类还依赖 Windows 的 `user32`，只能在本机跑。
+
+| 文件 | 用途 |
+|---|---|
+| `balance.py` | 串行跑对局做平衡测量（**必须串行**，并行会丢物理步） |
+| `sweep.py` / `ablate.py` | 小网格搜数值 / 关掉某个伤害源看占比 |
+| `ui_shot.py` / `events_shot.py` / `events_interact.py` | 抓菜单页截图、点事件页开关 |
+| `focus_shot.py` / `d3d_shot.py` / `burst_shot.py` | 对局截图（带焦点、D3D 窗口、连拍） |
+| `click_probe.py` / `mouse_probe.py` / `drag_probe.py` / `ops_probe.py` | 模拟点击 / 拖窗口 / F11 / R，检查无响应 |
+| `focus_probe.py` / `minimize_probe.py` / `watch_probe.py` | Alt+Tab、最小化、整局轮询卡顿 |
+| `diff_menu.py` | 两张截图的差异像素数与差异图 |
+
+```powershell
+python tools\probes\balance.py magma lancer,singularity,cryo 6    # 从仓库根跑
+```
+
+## 已知缺口
+
+- `gravity_probe`：只剩编译产物（原 `build-verify/gravity_probe.exe`），源码没留下来；
+  `docs/STATUS.md` 里那 24 项只能当历史结论看。
+- `make_skins.py` 不在本目录：贴图生成脚本在 `tools/make_skins.py`。

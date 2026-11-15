@@ -22,3 +22,7 @@ user/
 
 # 临时留档：原 mindreader，之后会删
 legacy-mindreader/
+
+# 探针产物（tools/probes/ 下源码进仓库，exe / 截图 / 输出不进）
+tools/probes/*.png
+tools/probes/out/
