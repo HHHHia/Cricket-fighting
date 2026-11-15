@@ -56,6 +56,22 @@ Vec2 readVec2(const json& object, const char* key, Vec2 fallback) {
     return Vec2{(*it)[0].get<float>(), (*it)[1].get<float>()};
 }
 
+// 出生点是否压到障碍（含净空）。rect 的 pos 是中心、size 是宽高（和 Arena 同口径）；
+// circle 用中心 + radius。加载期用它把「地图写错」和「抽签运气差」分开。
+bool spawnTouchesObstacle(Vec2 pos, float radius, const ObstacleDef& obstacle, float clearance) {
+    const float limit = radius + clearance;
+    if (obstacle.shape == "circle") {
+        const float reach = obstacle.radius + limit;
+        return lengthSq(pos - obstacle.pos) < reach * reach;
+    }
+    // rect：先把点夹到矩形外沿，再看离最近点的距离够不够净空。
+    const float halfW = obstacle.size.x * 0.5f;
+    const float halfH = obstacle.size.y * 0.5f;
+    const float dx = std::max(std::fabs(pos.x - obstacle.pos.x) - halfW, 0.0f);
+    const float dy = std::max(std::fabs(pos.y - obstacle.pos.y) - halfH, 0.0f);
+    return dx * dx + dy * dy < limit * limit;
+}
+
 bool readBool(const json& object, const char* key, bool fallback) {
     auto it = object.find(key);
     if (it == object.end() || !it->is_boolean()) {
@@ -734,6 +750,9 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
             }
         }
 
+        def.spawnMinDistanceRatio = clampf(
+            readFloat(root, "spawnMinDistanceRatio", kSpawnMinDistanceRatio), 0.05f, 0.9f);
+
         if (root.contains("obstacles") && root["obstacles"].is_array()) {
             for (const json& item : root["obstacles"]) {
                 ObstacleDef obstacle;
@@ -791,8 +810,65 @@ void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& is
 
         def.seed = static_cast<std::uint32_t>(readInt(root, "seed", 0));
 
-        if (def.spawns.size() != 2) {
-            addIssue(issues, IssueSeverity::Error, source, "spawns 必须恰好 2 个");
+        // spawns 是候选池：至少 2 个点，2 球开局从池里不放回抽 2 个。
+        if (def.spawns.size() < 2) {
+            addIssue(issues, IssueSeverity::Error, source,
+                     "spawns 至少 2 个（候选池；只写 2 个 = 固定出生），当前 " +
+                         std::to_string(def.spawns.size()) + " 个");
+            continue;
+        }
+
+        // 静态合法性：加载期还不知道哪个点配哪个角色，球半径按全体角色的最大值算。
+        float maxRadius = 18.0f;
+        for (const CharacterDef& character : pack.characters) {
+            maxRadius = std::max(maxRadius, character.hitbox.radius);
+        }
+        const float wallInset = def.theme.wallThickness;
+        const float spawnInset = wallInset + maxRadius + kSpawnWallMargin;
+        bool spawnsLegal = true;
+        for (std::size_t i = 0; i < def.spawns.size(); ++i) {
+            const SpawnDef& spawn = def.spawns[i];
+            if (spawn.pos.x < spawnInset || spawn.pos.y < spawnInset ||
+                spawn.pos.x > def.size.x - spawnInset || spawn.pos.y > def.size.y - spawnInset) {
+                addIssue(issues, IssueSeverity::Error, source,
+                         "spawns[" + std::to_string(i) + "] 离墙太近：离四边至少要 " +
+                             std::to_string(static_cast<int>(spawnInset)) +
+                             " px（球半径按最大角色算）");
+                spawnsLegal = false;
+            }
+            for (const ObstacleDef& obstacle : def.obstacles) {
+                if (spawnTouchesObstacle(spawn.pos, maxRadius, obstacle,
+                                         kSpawnObstacleClearance)) {
+                    addIssue(issues, IssueSeverity::Error, source,
+                             "spawns[" + std::to_string(i) + "] 压在障碍上（净空 " +
+                                 std::to_string(static_cast<int>(kSpawnObstacleClearance)) + " px）");
+                    spawnsLegal = false;
+                }
+            }
+        }
+
+        // 池里至少要有一对能同时用的点，否则开局必然抽不出合法组合（Match 的回退也救不了）。
+        const float shortSide =
+            std::max(64.0f, std::min(def.size.x, def.size.y) - wallInset * 2.0f);
+        const float minDistance = shortSide * def.spawnMinDistanceRatio;
+        bool pairOk = false;
+        for (std::size_t i = 0; i < def.spawns.size() && !pairOk; ++i) {
+            for (std::size_t j = i + 1; j < def.spawns.size(); ++j) {
+                if (lengthSq(def.spawns[i].pos - def.spawns[j].pos) >=
+                    minDistance * minDistance) {
+                    pairOk = true;
+                    break;
+                }
+            }
+        }
+        if (!pairOk) {
+            addIssue(issues, IssueSeverity::Error, source,
+                     "spawns 里没有任何一对点间距 ≥ " +
+                         std::to_string(static_cast<int>(minDistance)) +
+                         " px（开局会贴脸；改 spawnMinDistanceRatio 或加点）");
+        }
+
+        if (!spawnsLegal || !pairOk) {
             continue;
         }
 

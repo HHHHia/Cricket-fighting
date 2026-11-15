@@ -425,7 +425,11 @@ content/
   "theme": { "bgColor": [16, 17, 24, 255], "wallColor": [90, 120, 255, 255], "wallThickness": 6 },
   "spawns": [
     { "pos": [220, 360], "dir": [1, 0] },
-    { "pos": [1060, 360], "dir": [-1, 0] }
+    { "pos": [1060, 360], "dir": [-1, 0] },
+    { "pos": [220, 120], "dir": [0.87, 0.5] },
+    { "pos": [1060, 600], "dir": [-0.87, -0.5] },
+    { "pos": [220, 600], "dir": [0.87, -0.5] },
+    { "pos": [1060, 120], "dir": [-0.87, 0.5] }
   ],
   "obstacles": [
     { "shape": "rect", "pos": [640, 140], "size": [260, 24], "restitution": 0.9 },
@@ -444,9 +448,10 @@ content/
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 |---|---|---|---|---|
 | `size` | int[2] | ✔ | 640–3840 × 480–2160 | 场地原始尺寸 = 窗口尺寸 |
-| `spawns` | object[2] | ✔ | 恰好 2 个 | 出生点与朝向 |
-| `spawns[].pos` | float[2] | ✔ | 在场地内 | 出生坐标 |
-| `spawns[].dir` | float[2] | ✔ | 非零向量 | 初始方向（会归一化） |
+| `spawns` | object[2–12] | ✔ | 至少 2 个 | **候选池**：2 球开局从池里不放回抽 2 个点（只写 2 个 = 固定出生，老地图行为不变） |
+| `spawns[].pos` | float[2] | ✔ | 离四边 ≥ 最大角色半径 + 8 | 出生坐标 |
+| `spawns[].dir` | float[2] | ✔ | 非零向量 | **基准**朝向；开局会在它基础上随机偏 ±30° |
+| `spawnMinDistanceRatio` | float | ✘ | 0.05–0.9，默认 0.25 | 两球最小间距 = 场地短边 × 这个比例 |
 | `obstacles[]` | object[] | ✘ | 0–12 个 | 静态障碍 |
 | `obstacles[].shape` | string | ✔ | `rect` / `circle` | — |
 | `physics.wallRestitution` | float | ✘ | 0–1，默认 0.98 | 墙的弹性 |
@@ -466,6 +471,12 @@ content/
 | `hazards[]` | array | ✘ | 0–8 条，见 §3.1 | 随机事件模板；**不写 = 整套继承 `content/hazards/default.json`**，写空数组 = 主动关掉所有事件 |
 | `seed` | int | ✘ | 任意 | `--headless` / `--screenshot` 用地图的 `seed`（没有就用固定 `20261124`，同一份内容每次都是同一局）；**手动开局不传 `--seed` 时用时钟**，所以每局事件位置都不同 |
 
+> **出生点怎么抽**（`Match::setup`）：从池里**不放回**抽 2 个点，中心距 < `短边 × spawnMinDistanceRatio`
+> 就重抽，最多 20 次；仍不合格就回退到池里第一对合法点并打一行 `warn`。朝向 = 该点的 `dir` 再随机偏
+> **±30°**（所以 `dir` 只是「基准」，写得再准也会偏）。加载期已经拦掉三类硬伤：离墙太近、压在障碍上
+> （净空 30 px）、池里没有任何一对点满足最小间距。抽样用独立 `Rng`（种子取自本局随机源），所以
+> `--seed` 决定出生位置，而抽样本身不消耗物理/技能那条流。
+
 > 两个「只解析、不生效」的字段：`theme.bgTexture`（背景目前只有 `bgColor`，图不会加载）和
 > `spawns[].character`（出生点固定角色，`Match` 不读）。写它们不会报错，但也不会有任何效果。
 
@@ -473,7 +484,9 @@ content/
 > 三档之一，`theme` 只写 `bgColor` / `wallColor` / `wallThickness`，`obstacles` 只有**轴对齐**的
 > `rect` 与 `circle`，`shrink` 来自「尺寸 × 节奏」预设表。文件落在 `content/maps/custom-N/`，
 > `id` 与显示名（`Custom Map N` / `自定地图 N`）自动生成——手改 `id` 会和目录名对不上，
-> `validate_content.ps1` 会拦。
+> `validate_content.ps1` 会拦。编辑器只画**前两个**出生点：手写进 `map.json` 的第 3 个之后的候选点
+> 和 `spawnMinDistanceRatio` 在保存时会被原样搬回来（和 `hazards` 同一套做法），所以池不会因为
+> 在编辑器里存一次就丢——但如果改了障碍或尺寸让旧候选点变非法，加载期会报 error，得手改 JSON。
 
 ### 3.1 hazards（随机事件模板）
 
@@ -485,9 +498,9 @@ content/
 > `hazards` 字段时整套继承它——包括编辑器新建的地图，所以「新地图也有随机事件」不需要
 > 每张图抄一份（ADR-027）。地图写了就整体覆盖，写 `"hazards": []` 就是主动关掉。
 >
-> **整局数量**不写在内容里：那是运行时设置（`HazardSettings`，游戏主菜单 EVENTS 页可调，
-> 存在 `%LOCALAPPDATA%\OrbDuel\events.json`）。`maxPerMatch = 0` 时按各条模板自己的
-> `firstAt` / `interval` 刷，和加设置之前完全一样（见 §3.1 末尾）。
+> **整局数量 / 间隔**不写在内容里：都是运行时设置（`HazardSettings`，游戏主菜单 EVENTS 页可调，
+> 存在 `%LOCALAPPDATA%\OrbDuel\events.json`）。`maxPerMatch = 0` 且 `intervalSec = 0` 时按各条
+> 模板自己的 `firstAt` / `interval` 刷，和加设置之前完全一样（见 §3.1 末尾）。
 
 位置**不写进数据**——运行时才抽。抽样用一条**独立的 `Rng`**，种子从本局随机源派生
 （所以 `--seed` 也决定位置），但抽样本身不吃物理/技能那条流：同 seed 每局位置一致，
@@ -570,6 +583,10 @@ content/
   第一次出现在「启用模板里最早的 `firstAt`」，之后每次从开着的 kind 里**均匀抽**一条，
   再用这条模板的 `interval` 决定下一拍（`interval = 0` 时兜底 12 秒）。
   抽不到合法位置不占名额（1 秒后重试）。`maxPerMatch = 0` = 不限，回到逐条时间轴。
+- **间隔**：`HazardSettings::intervalSec > 0` 时改用固定拍距 —— 每 `intervalSec` 秒生成一个，
+  不再看抽到的那条模板的 `interval`（`firstAt` 仍决定第一次出现）。它和名额正交：
+  名额管「整局几个」，间隔管「多久一个」；名额 0 + 间隔 > 0 = 只受间隔限制、整局一直刷。
+  两个都 0 才是原来的逐模板时间轴。
 
 ### 3.2 crush（缩圈压碎障碍的爆伤）
 
@@ -614,7 +631,8 @@ content/
 | `hazards[]` 的 `kind` / `op` | error | error |
 | `hazards[]` 的数值范围（radius / warnTime / factor / pairDist …） | error | 不查（解析时只保默认值） |
 | `crush` 的 `radius` / `damage` | error | 不查 |
-| 数值范围（radius 6–120、size 640–3840 × 480–2160 等） | error | 部分（如 `radius < 6`、`spawns ≠ 2`） |
+| 数值范围（radius 6–120、size 640–3840 × 480–2160 等） | error | 部分（如 `radius < 6`、`spawns < 2`） |
+| 出生点离墙 / 压障碍 / 池里有没有满足最小间距的一对 | error | error |
 | `characters/` 或 `maps/` 为空 | error | error |
 | 数组元素类型错（如 `"pos": ["a","b"]`） | 可能漏（依赖 PowerShell 强转） | warn + 退回默认值，不崩 |
 | 未知字段 / 贴图与 `bgTexture` 是否存在 / `radius < min(size)/4` / 障碍在场地内 | **未实现** | **未实现** |

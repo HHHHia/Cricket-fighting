@@ -23,7 +23,7 @@
 | `trail_probe.cpp` | 地面痕迹（ADR-031）：铺痕、成长、上限、减速、冰冻、翻倍伤害 |
 | `orbit_probe.cpp` | 火雨 `meteor` + 环绕小球 `orbit`（ADR-034）：落点、结算、槽位补充 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
-| `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除 |
+| `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除、出生点候选池（第 3 个之后的点保存时保留） |
 | `editor_snap_probe.cpp` | 编辑器网格均分 + 格线交点吸附 + resize 后居中 |
 | `letterbox_probe.cpp` | 三种 letterbox 实现在 SDL 2.32 下的实际落点 |
 | `offset_probe.cpp` | `setScale + 手动偏移` 的 letterbox 方案 |

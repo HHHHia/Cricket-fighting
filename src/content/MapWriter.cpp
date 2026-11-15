@@ -344,6 +344,8 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
 
     // 随机事件（hazards）是手写内容，编辑器不认识：保存时把原文件里的这个字段原样搬回来，
     // 否则在编辑器里改一次图就把随机事件弄丢了。新图没有旧文件，自然也没有 hazards。
+    // 出生点候选池同理：编辑器只画前两个点，第 3 个之后的候选点和 spawnMinDistanceRatio
+    // 原样搬回来，不然手写过池的图在编辑器里存一次就只剩 2 点（随机出生静默消失）。
     {
         const fs::path existing = dir / "map.json";
         std::ifstream in(existing, std::ios::binary);
@@ -354,8 +356,19 @@ bool writeMapTo(const fs::path& dir, const MapDef& map, std::string& error) {
             } catch (const std::exception&) {
                 // 旧文件坏了就当没有，不阻止保存
             }
-            if (old.is_object() && old.contains("hazards")) {
-                root["hazards"] = old["hazards"];
+            if (old.is_object()) {
+                if (old.contains("hazards")) {
+                    root["hazards"] = old["hazards"];
+                }
+                if (old.contains("spawns") && old["spawns"].is_array() &&
+                    old["spawns"].size() > 2) {
+                    for (std::size_t i = 2; i < old["spawns"].size(); ++i) {
+                        root["spawns"].push_back(old["spawns"][i]);
+                    }
+                }
+                if (old.contains("spawnMinDistanceRatio")) {
+                    root["spawnMinDistanceRatio"] = old["spawnMinDistanceRatio"];
+                }
             }
         }
     }

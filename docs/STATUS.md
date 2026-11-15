@@ -330,7 +330,7 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 ## 已知缺口
 
 - 地图随机事件的判定全是**圆形**：弹射板的「板面」只是画出来的，碰撞/触发范围还是圆。
-  移动障碍、开局随机（出生点 / 障碍布局）没做。
+  移动障碍、开局的**障碍布局**随机没做（出生点随机 2026-11-16 已做，见文末）。
 - `pickup` 的 op 只有 `heal` / `shield` / `add_speed` / `bounce_boost` / `cooldown_reset` 生效；
   `lifesteal` / `slow_field` / `resize` / `teleport` / `pierce` 配了只解析、日志提示一次。
 - 随机事件的绘制已实拍确认（ADR-026）；只剩圆边锯齿消不掉——`SDL_Renderer` 没有抗锯齿，
@@ -521,4 +521,32 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 设了间隔之后模板自己的 `interval` 不再参与（`firstAt` 仍决定第一次），这是可以预期的代价；
 - `maxPerMatch = 0` + `intervalSec = 0`（两个都是 AUTO）才是老行为，探针 16 / 17 走的就是这条路径；
 - 相邻两拍抽到同一条模板时，`maxAlive = 1` 会让那一拍落空、1 秒后重试；
+
+## 2026-11-16 出生点随机池：候选点 + 朝向 ±30°
+
+每局出生点固定是「同一张图看起来永远一样」的主要原因。`spawns` 从「恰好 2 个点」放宽为
+「≥ 2 个点的候选池」，旧图只写 2 个点就还是固定出生，行为不变。
+
+| 项 | 内容 |
+|---|---|
+| 数据 | `MapDef::spawnMinDistanceRatio`（默认 0.25，可被 `map.json` 覆盖）+ `DataModel.hpp` 五个常量：`kSpawnDirJitterDeg = 30` / `kSpawnPickRetries = 20` / `kSpawnMinDistanceRatio = 0.25` / `kSpawnWallMargin = 8` / `kSpawnObstacleClearance = 30` |
+| 抽样 | `Match::setup()` 从池里不放回抽 2 个；中心距 < 短边 × 比例就重抽，20 次后回退到池里第一对合法点并 `warn` |
+| 朝向 | 该点 `dir` 再随机 ±30°（取代原来的 ±4° 防僵局抖动，两球走平行线更难） |
+| 随机源 | 独立 `Rng`（种子取自本局随机源）：`--seed` 决定出生位置，抽样不消耗物理/技能那条流 |
+| 加载期硬校验 | 离墙 ≥ 最大角色半径(30)+8=38 px；不压障碍（净空 30 px）；池里至少一对满足间距；否则整张图 error、退出码 3 |
+| 校验脚本 | `validate_content.ps1` 同步这三条（半径取 `characters/*/character.json` 的最大值） |
+| 内容 | `duel-basic` 出生点 2 → 6 个（四角 + 左右中场，朝场地中心）；`custom-1` / `custom-2` 仍是 2 点 = 固定 |
+| 日志 | 每次开局 `spawn #0/#1 pos=(x,y) dir=Ndeg`，配合 `seed = N` 可重放 |
+| 未做 | 编辑器仍只写 2 个点（加池要手写 JSON）；开场动画在下一节 |
+
+验证（本机跑过）：
+
+| 项 | 结果 |
+|---|---|
+| `build.ps1 -SkipRun` | ✅ 通过 |
+| `tools/validate_content.ps1` | ✅ 5 characters / 12 skills / 3 maps 全过 |
+| 负向测试（临时 content 副本，测完已删） | ✅ 贴墙点 → 加载期 `spawns[0] 离墙太近` + 退出码 3；间距不足 → 两个入口都报「没有任何一对点的间距 ≥ 177 px」；压矩形障碍 → 两个入口都报「压在矩形障碍上」 |
+| `--headless --seed 1..6` | ✅ 6 局抽出 6 种不同组合（含两球同侧），两点间距都 ≥ 177 px |
+| `tools/probes/editor_probe.cpp` | ✅ 30 项全过（新增：手写第 3/4 个候选点 → 编辑器再存一次 → 读回仍是 4 个） |
+| `--headless --seconds 60 --seed 1..12` | ✅ 12 局全部在 60 s 内出赢家（18.5–58.1 s），无卡死、无 error |
 

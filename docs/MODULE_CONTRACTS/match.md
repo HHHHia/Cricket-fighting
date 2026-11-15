@@ -112,9 +112,11 @@
     把速度设成 `escapeBoost`（沿当前方向；几乎停住时朝远离对手的方向），然后冷却 `escapeCooldown`。
 42. `HazardSystem::setSettings()` **必须在 `setup()` 之前**调用：`setup()` → `configure()` → `reset()`
     时按设置排名额（`resetBudget()`）。设置不是内容数据，`configure()` 不覆盖它。
-    `maxPerMatch = 0` = 不限，按各模板 `firstAt` / `interval` 刷（老行为）；`> 0` 时整局只有这么多名额：
-    第一次在「启用模板里最早的 `firstAt`」，之后从开着的 kind 里均匀抽一条、用它的 `interval` 定下一拍，
-    抽不到合法位置**不占名额**（1 秒后重试）。抽签只吃 `HazardSystem` 自己的 `Rng`。
+    `maxPerMatch = 0` 且 `intervalSec = 0` = 不限、按各模板 `firstAt` / `interval` 刷（老行为）；
+    名额 `> 0` 时整局只有这么多名额：第一次在「启用模板里最早的 `firstAt`」，之后从开着的 kind 里
+    均匀抽一条、用它的 `interval` 定下一拍，抽不到合法位置**不占名额**（1 秒后重试）。
+    `intervalSec > 0` 时改走固定拍距：下一拍 = `elapsed + intervalSec`，模板自己的 `interval` 不参与
+    （`firstAt` 仍决定第一次）；名额为 0 时只受间隔限制，整局一直刷。抽签只吃 `HazardSystem` 自己的 `Rng`。
 43. `spike`（地刺）是唯一**不落在场地内部**的事件：位置沿四条边之一、贴墙（圆心距墙正好一个 `radius`，
     这样判定圆和墙相切），`HazardInstance.inward` 记刺尖朝向（生成时算一次，`update()` 不重算）。
     扎到一次发一个 `HazardEffect` 并把整排刺回收（一次性）；伤害走
@@ -146,8 +148,14 @@
 51. 「对手」一律通过 `opponentOf(i)` 取：**最近的、活着的、不同队的**那个球。技能（`SkillSystem`）、
     引力井、吸力场、环绕小球、爆伤、脱困方向都只针对它；只有真正的 AoE（大招爆炸、冰爆、火球落点）
     才遍历所有对手。2 球时 `opponentOf()` 恒等于老的 `1 - i`，所以 1v1 行为不变。
-52. 出生点：N = 2 时沿用地图的 `spawns[0..1]`（老行为）；N > 2 时在场地内圈按 N 等分并朝场地中心出发，
-    因为内容格式里的 `spawns` 只有两个。
+52. 出生点：N = 2 时从地图 `spawns` **候选池**里不放回抽 2 个点，中心距 < `场地短边 ×
+    MapDef.spawnMinDistanceRatio` 就重抽，最多 `kSpawnPickRetries = 20` 次；仍不合格回退到池里
+    第一对合法点并 `warn`。朝向 = 该点的 `dir` 再随机偏 ±`kSpawnDirJitterDeg = 30°`（覆盖老的
+    ±4° 防僵局抖动）。抽样用**独立 `Rng`**（种子取自本局随机源），所以 `--seed` 决定出生位置，
+    抽样不消耗物理/技能那条流（与 hazards 同口径，ADR-023）。N > 2 时仍在场地内圈按 N 等分并朝
+    场地中心，不看 `spawns`。
+53. `setup()` 是唯一写出生点的地方：它先按上面的规则算出 `spawns[0..N-1]`，再逐个建 `Body`；
+    外部（`Game`）不要自己摆 `body.pos`，否则重开一局时位置会跟 seed 对不上。
 
 ## 禁止
 

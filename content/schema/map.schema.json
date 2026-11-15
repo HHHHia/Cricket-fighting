@@ -45,7 +45,8 @@
     "spawns": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 2,
+      "maxItems": 12,
+      "description": "候选出生池：2 球开局从池里不放回抽 2 个",
       "items": {
         "type": "object",
         "required": ["pos", "dir"],
@@ -65,6 +66,12 @@
           "character": { "type": "string" }
         }
       }
+    },
+    "spawnMinDistanceRatio": {
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 0.9,
+      "description": "两个出生点最小间距 = 场地短边 × 这个比例，默认 0.25"
     },
     "obstacles": {
       "type": "array",

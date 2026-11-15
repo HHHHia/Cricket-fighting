@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动 |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `SpawnDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；出生点规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 | `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
@@ -54,8 +54,14 @@
     整体覆盖（`[]` 表示主动关掉）。`parseHazardList()` 是两条路径共用的解析函数，字段默认值只写一处。
     默认表缺失记 **warning**（地图仍然能加载，只是继承不到事件），`validate_content.ps1` 把它当 error。
 19. `MapDef.crush` 不写就是关的（`enabled = false`）。`MapWriter` 只写编辑器认识的那批字段，但保存前会把**旧 map.json 里的
-    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。**旧文件没有 `hazards` 时不要凭空写一个空数组**：
+    `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。`spawns` 第 3 个之后的
+    候选点与 `spawnMinDistanceRatio` 同理（编辑器只画前两个点）：搬回来之后如果和改过的障碍/尺寸冲突，
+    加载期会报 error，改法是手改 JSON，不是让写盘静默丢掉。**旧文件没有 `hazards` 时不要凭空写一个空数组**：
     空数组的语义是「显式关掉所有事件」，会把默认表继承也一起关掉。
+20. `spawns` 是候选池（≥ 2 个）：加载期按**全体角色的最大半径** `+ kSpawnWallMargin` 查离墙、
+    按 `kSpawnObstacleClearance` 查是否压在障碍上，并检查池里至少有一对点间距 ≥
+    `场地短边 × MapDef.spawnMinDistanceRatio`；任一不满足记 **error**，整张图不进包。
+    抽样（不放回抽 2 个 + 重抽 / 回退）是 `match` 的活，`content` 只保证「池里存在合法组合」。
 
 ## 禁止
 

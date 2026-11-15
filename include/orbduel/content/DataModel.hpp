@@ -280,11 +280,21 @@ struct ObstacleDef {
     float restitution = 1.0f;
 };
 
+// 一个候选出生点。地图的 spawns 是**候选池**：2 球开局从池里不放回抽 2 个点，
+// 各自按 dir 的基准朝向前进。只写 2 个点 = 固定出生（老地图行为不变）。
 struct SpawnDef {
     Vec2 pos{};
-    Vec2 dir{1.0f, 0.0f};
+    Vec2 dir{1.0f, 0.0f};        // 基准朝向；实际朝向还会随机偏 ±kSpawnDirJitterDeg
     std::string character;       // 可选：指定该出生点固定角色
 };
+
+// 出生点规则。除了间距比例可以按图覆盖（MapDef::spawnMinDistanceRatio），
+// 其余都是引擎行为，不写进 map.json。
+constexpr float kSpawnDirJitterDeg = 30.0f;       // 朝向相对 dir 的随机幅度（度，±）
+constexpr int kSpawnPickRetries = 20;             // 间距不合格时最多重抽几次
+constexpr float kSpawnMinDistanceRatio = 0.25f;   // 默认最小间距 = 场地短边 × 这个比例
+constexpr float kSpawnWallMargin = 8.0f;          // 离墙余量（球半径之外，加载期校验用）
+constexpr float kSpawnObstacleClearance = 30.0f;  // 与障碍的净空（加载期校验用）
 
 struct ThemeDef {
     std::string bgTexture;       // 可为空
@@ -410,7 +420,8 @@ struct MapDef {
     LocalizedText name;
     Vec2 size{1280.0f, 720.0f};
     ThemeDef theme;
-    std::vector<SpawnDef> spawns;
+    std::vector<SpawnDef> spawns;           // 候选池（≥ 2 个）
+    float spawnMinDistanceRatio = kSpawnMinDistanceRatio;  // 可被 map.json 覆盖
     std::vector<ObstacleDef> obstacles;
     PhysicsDef physics;
     ShrinkDef shrink;

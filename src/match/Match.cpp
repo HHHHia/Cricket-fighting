@@ -134,12 +134,54 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
     world_.setWallParams(map.physics.wallRestitution, map.physics.bounceJitterDeg);
     rng_ = &rng;
 
-    // 出生点：2 球沿用地图的 spawns（老行为一字不改）；多于 2 个球时在场地内圈均分，
-    // 否则只有两个出生点的图上会挤成一坨。
+    // 出生点：spawns 是候选池。2 球时从池里不放回抽 2 个，间距不够就重抽；
+    // 多于 2 个球时仍在场地内圈均分，否则只有两个出生点的图上会挤成一坨。
+    // 抽样用独立 Rng（种子取自本局随机源）：--seed 决定出生位置，抽样本身
+    // 不消耗物理/技能那条流（和 hazards 同一套口径，ADR-023）。
+    Rng spawnRng(matchSeed ^ 0xA24BAED4963EE407ULL);
     std::vector<SpawnDef> spawns(static_cast<std::size_t>(count_));
-    if (count_ == 2) {
-        spawns[0] = map.spawns[0];
-        spawns[1] = map.spawns[1];
+    if (count_ == 2 && map.spawns.size() >= 2) {
+        const int poolSize = static_cast<int>(map.spawns.size());
+        const float shortSide = std::max(64.0f, std::min(bounds.w, bounds.h));
+        const float minDistance = shortSide * map.spawnMinDistanceRatio;
+        const float minDistanceSq = minDistance * minDistance;
+
+        int first = 0;
+        int second = 1;
+        bool picked = false;
+        for (int attempt = 0; attempt < kSpawnPickRetries; ++attempt) {
+            const int a = spawnRng.rangeInt(0, poolSize);
+            const int b = spawnRng.rangeInt(0, poolSize - 1);
+            const int c = (b < a) ? b : b + 1;   // 跳过 a：不放回
+            if (c >= poolSize) {
+                continue;
+            }
+            if (lengthSq(map.spawns[static_cast<std::size_t>(a)].pos -
+                         map.spawns[static_cast<std::size_t>(c)].pos) >= minDistanceSq) {
+                first = a;
+                second = c;
+                picked = true;
+                break;
+            }
+        }
+        if (!picked) {
+            // 回退：池里第一对满足间距的组合（加载期已保证至少存在一对）。
+            for (int i = 0; i < poolSize && !picked; ++i) {
+                for (int j = i + 1; j < poolSize; ++j) {
+                    if (lengthSq(map.spawns[static_cast<std::size_t>(i)].pos -
+                                 map.spawns[static_cast<std::size_t>(j)].pos) >= minDistanceSq) {
+                        first = i;
+                        second = j;
+                        picked = true;
+                        break;
+                    }
+                }
+            }
+            log::warn("出生点重抽 " + std::to_string(kSpawnPickRetries) +
+                      " 次仍不满足最小间距，回退到池里第一对合法点");
+        }
+        spawns[0] = map.spawns[static_cast<std::size_t>(first)];
+        spawns[1] = map.spawns[static_cast<std::size_t>(second)];
     } else {
         const Vec2 center = bounds.center();
         const float ringRadius = std::min(bounds.w, bounds.h) * 0.32f;
@@ -161,8 +203,13 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         if (lengthSq(direction) < 0.5f) {
             direction = Vec2{1.0f, 0.0f};
         }
-        // 防僵局 L0：初始方向抖 ±4°，避免两球走平行线
-        direction = rotated(direction, degToRad(rng.range(-4.0f, 4.0f)));
+        // 朝向随机：在 spawn.dir 的基准上偏 ±kSpawnDirJitterDeg。
+        // 原来的 ±4° 防僵局抖动已被它覆盖（两球走平行线的概率更低）。
+        direction = rotated(direction, degToRad(spawnRng.range(-kSpawnDirJitterDeg, kSpawnDirJitterDeg)));
+        log::info("spawn #" + std::to_string(i) + " pos=(" +
+                  std::to_string(static_cast<int>(spawn.pos.x)) + "," +
+                  std::to_string(static_cast<int>(spawn.pos.y)) + ") dir=" +
+                  std::to_string(static_cast<int>(radToDeg(angleOf(direction)))) + "deg");
 
         Body body;
         body.pos = spawn.pos;

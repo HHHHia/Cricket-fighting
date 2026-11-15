@@ -1,7 +1,10 @@
 // 一次性探针（源码进仓库，exe 不进）：验证地图写盘 / 校验 / 读回 / 删除。
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
+
+#include <nlohmann/json.hpp>
 
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
@@ -76,6 +79,32 @@ int main(int argc, char** argv) {
         MapDraft again = draftFromMap(*map);
         check(again.palette == 2, "palette detected from file");
         check(again.shrinkPreset == 0, "shrink preset detected from file");
+    }
+
+    // 出生点候选池：手写在 map.json 里的第 3 个之后的点，编辑器存一次不能丢。
+    // 做法和 hazards 一样：写盘时把旧文件里的多余候选点原样搬回来。
+    {
+        const fs::path file = mapsDir / draft.id / "map.json";
+        nlohmann::json doc;
+        {
+            std::ifstream in(file, std::ios::binary);
+            in >> doc;
+        }
+        check(doc.contains("spawns") && doc["spawns"].is_array(),
+              "custom map has a spawns array");
+        if (doc.contains("spawns") && doc["spawns"].is_array()) {
+            doc["spawns"].push_back({{"pos", {220.0f, 120.0f}}, {"dir", {0.87f, 0.5f}}});
+            doc["spawns"].push_back({{"pos", {1060.0f, 600.0f}}, {"dir", {-0.87f, -0.5f}}});
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << doc.dump(2) << "\n";
+        }
+        MapDraft pooled = draft;
+        check(saveDraft(root, pooled, error), "resave map that had a spawn pool");
+        ContentLoader pooledLoader(root);
+        check(pooledLoader.loadAll(), "content reloads with the spawn pool");
+        const MapDef* pooledMap = pooledLoader.pack().findMap(pooled.id);
+        check(pooledMap != nullptr && pooledMap->spawns.size() == 4,
+              "extra spawn candidates survive editor save");
     }
 
     MapDraft bad = draft;
