@@ -62,6 +62,7 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 | `sweep.py` / `ablate.py` | 小网格搜数值 / 关掉某个伤害源看占比 |
 | `ui_shot.py` / `events_shot.py` / `events_interact.py` | 抓菜单页截图、点事件页开关 |
 | `focus_shot.py` / `d3d_shot.py` / `burst_shot.py` | 对局截图（带焦点、D3D 窗口、连拍） |
+| `result_shot.py` | 跑一局直到**结算页**再抓窗（`--screenshot` 会因窗口失焦全黑）；参数透传给 `orbduel`，例：`python tools/probes/result_shot.py 3.0 --seed 4 --speed 8` |
 | `click_probe.py` / `mouse_probe.py` / `drag_probe.py` / `ops_probe.py` | 模拟点击 / 拖窗口 / F11 / R，检查无响应 |
 | `focus_probe.py` / `minimize_probe.py` / `watch_probe.py` | Alt+Tab、最小化、整局轮询卡顿 |
 | `diff_menu.py` | 两张截图的差异像素数与差异图 |
