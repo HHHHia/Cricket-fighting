@@ -121,7 +121,7 @@
 |---|---|---|
 | 全量源码编译（24 个 `.cpp`） | ✅ | `-Wall -Wextra` 零警告 |
 | `tools/validate_content.ps1` | ✅ | `3 characters, 7 skills, 1 maps` |
-| `build-verify/gravity_probe.exe`（不在仓库里） | ✅ | 24 项全过：核心伤害 6 / 传送 ≥ 220 且落在场地内 / 1.5 s 保护期 / 穿透不弹开但 `Hit` 照发 / 只有黑洞挨撞掉血 / 无敌期间扣血无效 / 吸的时候被动失效 / 炸完冷却 8 s / 范围与伤害按时间长满 / 场内 DPS 半程 2、边缘 1 / 质量 2.6→3.8→5.0 |
+| `gravity_probe.exe`（源码未留存） | ✅ | 24 项全过：核心伤害 6 / 传送 ≥ 220 且落在场地内 / 1.5 s 保护期 / 穿透不弹开但 `Hit` 照发 / 只有黑洞挨撞掉血 / 无敌期间扣血无效 / 吸的时候被动失效 / 炸完冷却 8 s / 范围与伤害按时间长满 / 场内 DPS 半程 2、边缘 1 / 质量 2.6→3.8→5.0 |
 | `--headless --seconds 130` | ✅ | 49 s 结算：Lancer 死亡，黑洞 5/250，`hits=17` |
 | 1x / 8x 结果一致 | ✅ | 同 seed 42：两种倍速都是 `elapsed=54s / hits=9 / hp0=0 / hp1=48`；8x 实际 12.1 s（1x 60.2 s） |
 | 窗口缩放 / F11 全屏 | ✅ | 探针在 1600×720 / 1000×500 / 640×480 / 900×1000 / 1920×1080 五组窗口下读回像素：内容等比且居中，不再贴左上；全屏 1920×1200 截图上下各 60px 黑边、HUD 在四角 |
@@ -150,7 +150,7 @@
 |---|---|
 | 构建（`-Wall -Wextra`，新增 `MapWriter` / `MapEditor`） | ✅ 0 警告 |
 | `validate_content.ps1`（仓库 content） | ✅ `3 characters, 7 skills, 1 maps` |
-| 写盘探针 `build-verify/editor_probe.cpp`（不进仓库） | ✅ 27 项全过：自动分配 `custom-1` / `custom-2`、JSON 被 `ContentLoader` 读回、尺寸 / 配色 / 缩圈往返一致、出生点压障碍 / 贴墙 / 13 个障碍 / 内置 id 全部拒绝、重复保存 id 不变、拒绝删除内置图、删除后目录消失 |
+| 写盘探针 `tools/probes/editor_probe.cpp` | ✅ 27 项全过：自动分配 `custom-1` / `custom-2`、JSON 被 `ContentLoader` 读回、尺寸 / 配色 / 缩圈往返一致、出生点压障碍 / 贴墙 / 13 个障碍 / 内置 id 全部拒绝、重复保存 id 不变、拒绝删除内置图、删除后目录消失 |
 | 自建图能真的开局 | ✅ `--map custom-2`（1920×1080）+ `--headless --seconds 45 --seed 7` → `hits=2 hp0=83 hp1=238`，正常结算 |
 | 编辑器界面 | ✅ 截图：英文 / 中文两版布局；重进已有自建图（森林配色、FAST 缩圈、2 个障碍、`DELETE` 按钮） |
 | 地图页入口 | ✅ 截图：`CUSTOM` 角标、右下角 `EDIT` + `NEW MAP`、详情显示尺寸与缩圈 |
@@ -229,7 +229,7 @@
 | `validate_content.ps1` | ✅ `3 characters, 7 skills, 2 maps` |
 | **新基准** `--headless 120 --seed 42` | `35s hits=7 hp0=70 hp1=0`，中途 1 次压碎爆伤（旧基准 `38s hits=16 hp0=14 hp1=0` 已作废） |
 | 种子分布（1–5，120 s） | 54 / 60 / 61 / 34 / 55 s 结算，每局吃到 1–7 次拾取物；seed 42 那一局一个都没吃到（拾取物半径 30–34 在 1268×708 的场地里不是必中的） |
-| 探针 `build-verify/hazard_probe.exe`（不进仓库） | ✅ **38 项全过**：预警先于生效 / 区内掉血 / 区外不掉血 / 传送门落点在场地内 / 停在门口不被来回弹 / 拾取后实例消失 / heal / shield / cooldown_reset 冷却归零并立刻重放 / bounce_boost 写进 Body 且到期归零 / 泥沼减速且不粘死 / 压碎爆伤按距离衰减且圈外不掉血 / `crush.enabled=false` 不炸 / `enabled=false` 与 `setKindEnabled(false)` 都不生成 / 同 seed 位置一致 / 无 hazards 时零影响 |
+| 探针 `tools/probes/hazard_probe.cpp` | ✅ **38 项全过**：预警先于生效 / 区内掉血 / 区外不掉血 / 传送门落点在场地内 / 停在门口不被来回弹 / 拾取后实例消失 / heal / shield / cooldown_reset 冷却归零并立刻重放 / bounce_boost 写进 Body 且到期归零 / 泥沼减速且不粘死 / 压碎爆伤按距离衰减且圈外不掉血 / `crush.enabled=false` 不炸 / `enabled=false` 与 `setKindEnabled(false)` 都不生成 / 同 seed 位置一致 / 无 hazards 时零影响 |
 | 坏 kind 门禁 | ✅ `zone_fire`：`validate` 退出码 1，游戏加载退出码 3 |
 | 编辑器保存不丢事件 | ✅ `MapWriter` 保存前把旧 `map.json` 的 `hazards` 原样搬回（代码改动，未跑编辑器实测） |
 | 画面 | ✅ **已实拍确认**（`--no-menu --screenshot`，五次截图）：回血 = 绿菱形 + 十字、护盾 = 蓝菱形 + 六边形、减 CD = 金菱形 + 环形箭头、反弹糖 = 橙菱形 + 双箭头、泥沼 = 土黄扩散波纹（不叠光晕）。见 ADR-026 |
@@ -253,8 +253,8 @@
 | 构建（`-Wall -Wextra`） | ✅ 0 警告 |
 | `validate_content.ps1` | ✅ `3 characters, 7 skills, 2 maps` |
 | **新基准** `--headless 60 --seed 42` | `60s hits=14 hp0=35 hp1=107`（这局没死人；旧基准 `35s hits=7 hp0=70 hp1=0` 作废，事件表变了） |
-| 探针 `build-verify/hazard_probe.exe` | ✅ **44 项全过**（新增：炮击落地只结算一次 `value=20` + 击退 300 / 落地后不再掉血 / 弹射板按 `angle=180` 弹飞 `vx=-700` / 离开再进能再弹 / 停在板上不被每帧弹） |
-| 探针 `build-verify/default_probe.exe` | ✅ **9 项全过**：`duel-basic` 与 `custom-1` 都继承 9 条、炮击/弹射板/传送门都在、一块板配角度一块没配 |
+| 探针 `tools/probes/hazard_probe.cpp` | ✅ **44 项全过**（新增：炮击落地只结算一次 `value=20` + 击退 300 / 落地后不再掉血 / 弹射板按 `angle=180` 弹飞 `vx=-700` / 离开再进能再弹 / 停在板上不被每帧弹） |
+| 探针 `tools/probes/default_probe.cpp` | ✅ **9 项全过**：`duel-basic` 与 `custom-1` 都继承 9 条、炮击/弹射板/传送门都在、一块板配角度一块没配 |
 | 每局换 seed | ✅ 两次手动开局的 `seed =` 分别是 `1344136224` / `574352928`；两次 `--headless` 都是 `20261124` |
 | 画面 | ✅ 已实拍确认（`--no-menu --screenshot --shot-at 25 --seed 3`）：玫红弹射板带方向箭头、紫色成对传送门、土黄泥沼、橙色反弹糖同屏 |
 
@@ -283,7 +283,7 @@ cast 那一瞬生效，可以在场上留下有生命期的区域。
 |---|---|
 | 构建（`-Wall -Wextra`） | ✅ 0 警告 |
 | `validate_content.ps1` | ✅ `4 characters, 9 skills, 2 maps` |
-| 探针 `build-verify/trail_probe.exe` | ✅ **23 项全过**（铺痕间距 / 生命期成长 / 数量上限 / 对手减速 / 自己加速 / 冻结触发 / 冻住时撞击翻倍而环境伤害不翻 / 磨血与碎冰 / 主动在脚下铺块） |
+| 探针 `tools/probes/trail_probe.cpp` | ✅ **23 项全过**（铺痕间距 / 生命期成长 / 数量上限 / 对手减速 / 自己加速 / 冻结触发 / 冻住时撞击翻倍而环境伤害不翻 / 磨血与碎冰 / 主动在脚下铺块） |
 | Cryo vs Lancer | seed 42：60 s 88 vs 105；seed 7：60 s 88 vs 23；seed 2024 / 99：Cryo 在 45~53 s 获胜 |
 | Cryo vs Singularity | 4 个 seed 全部 Cryo 占优（32 / 37 / 56 s 结束；seed 2024 打到 60 s 是 189 vs 13） |
 | Cryo vs 木人桩 | 60 s，木人桩 1000 → 764（纯磨血，没有击杀） |
@@ -351,7 +351,7 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 8x 下球基本一闪而过，只适合赶进度；想看清关键帧要降回 1x/2x。
 - 窗口比例不是 16:9 时四周留背景色边（不是纯黑，`SDL_RenderClear` 清整窗）；**放大窗口 / 全屏时文字会变糊**——`SDL_RenderSetScale` 用的是浮点比例，非整数倍放大等于把已渲染好的字再插值一遍（1280×720 窗口下是 1:1，最清楚）；`--screenshot` 截的是 backbuffer 实际尺寸（全屏下是显示器分辨率）。
 - 缩圈边界压到球的持续伤害（`damagePerSec`）仍未接。
-- 没有单元测试：物理回归靠 `--headless --seconds N` + 日志，技能机制靠 `build-verify/` 里的探针（该目录不进仓库）。
+- 没有单元测试：物理回归靠 `--headless --seconds N` + 日志，技能机制靠 `tools/probes/` 里的探针（源码进仓库，exe 和截图不进）。
 - `hitbox.offset` 还没进物理（现在只按半径算）。
 - 没有音效。
 - 中文名走**系统字体**（`C:/Windows/Fonts/msyh.ttc`，找不到再试 `msyhbd.ttc` / `simhei.ttf`）：默认仍显示英文，`--lang zh` 才切中文；一个字体都打不开就自动退回英文名，不会崩；换平台要在 `content/fonts/` 打包一个 CJK 字体。
@@ -375,37 +375,39 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 菜单布局的固定尺寸（预览 272、网格 208、图鉴文字列 `panel.x + 280`、编辑器工具栏 y 到 466）按 1280×720 设计；ADR-018 之后菜单**永远**是 1280×720 逻辑分辨率，所以小地图不会再压按钮。反过来：**1920×1080 的地图在对局里 HUD 文字会偏小**（1920 逻辑缩进 1280 窗口），想看清得放大窗口。
 - 版本号两处不一致：`versionString()` 返回 `0.1.0-skeleton`，`CMakeLists.txt` 是 `0.1.0`；`VERSION.txt` 已改成构建/运行说明，不再写版本来源。
 
-## 2026-11-15 ����¼�����ҳ + ÿ������ + �ߴ� + ������֣�ADR-033��
+## 2026-11-15 变更记录（事件页 + 每局数量 + 边刺 + 结算名字，ADR-033）
 
-�û��������١�һ���������������ɣ����� / ��Щ�����ܵ���ÿ��ֻ�� 3 �����ڡ����������ԶЩ��
-�ۡ���ͼ��������һ���Լ�̣��̶��� 5 �㡹�ܡ�����ҳʤ������̫С��Ҫ�����ʾ����
+把随机事件从「地图写死、每局全放」改成可控：每局几个、哪几类开，主菜单里点；地图不写 `hazards`
+时整套继承 `content/hazards/default.json`。另外补了贴墙边刺，结算页的胜者名字放大一档。
 
-| �Ķ� | ��� |
+> 注：本节原文在提交 `2483914` 里编码损坏（U+FFFD），这段按代码与提交说明重写，措辞不是原文。
+
+| 改动 | 内容 |
 |---|---|
-| ÿ������ | `HazardSettings{ maxPerMatch, kindEnabled[6] }`��`HazardSystem::setSettings()` + `spawnsLeft()`��`maxPerMatch=0` = ����Ϊ |
-| ����ҳ | `Menu::Page::Events`�����˵��� 4 ����ť EVENTS����`Game` �������ã����� `game/UserSettings.hpp` |
-| ��� | `HazardKind::Spike`��`pickEdgeSpot()` ��ǽ��㣻`drawSpikeRow()` ��һ�����ǣ��̶� 5 �㣨`Environment`�� |
-| ������ | `content/hazards/default.json` �� `pairDist` 380 �� 640�������ݣ� |
-| ������� | 16 �� 56px�����ֹ����� 8 �ݼ������� 24������ɫ `WINS` ����һ�� |
+| 每局数量 | `HazardSettings{ maxPerMatch, kindEnabled[6] }`（`content/DataModel.hpp`），上限 20；`HazardSystem::setSettings()` + `spawnsLeft()`；`maxPerMatch = 0`（默认）= 不限 |
+| 事件页 | `Menu::Page::Events`：每种 kind 一行开关 + 每局数量 `[-]` / `[+]`；落盘归 `Game`，读 `game/UserSettings.hpp`，`Menu` 只拿副本 |
+| 边刺 | `HazardKind::Spike`：`pickEdgeSpot()` 贴四条边抽点并给出 `inward`，`drawSpikeRow()` 画一排刺；扎中固定 5 点（`DamageSource::Environment`），扎一次整排消失 |
+| 默认表 | `content/hazards/default.json`：传送门 `pairDist` 380 → 640；其余模板不动 |
+| 结算名字 | 胜者名字 16 → 56 px（按 8 递减，最小 24 px），`WINS` 那一行保持小字号 |
 
-��֤�����ڱ����ܹ�����
+验证（本机跑过）：
 
-| �� | ��� |
+| 项 | 结果 |
 |---|---|
-| `build.ps1 -SkipRun` | ? �㾯�� |
-| `tools/validate_content.ps1` | ? `4 characters, 10 skills, 2 maps` |
-| `build-verify/hazard_probe.exe` | ? **53 ��ȫ��**��������spike �������� / ��¼ inward / ��һ�ι̶� 5 �� / ������ʧ / ���� 2 ���꼴ͣ / kind ȫ��ʱ�������ϣ� |
-| `--headless --seconds 60`��Ĭ�� 3 ���� | ? ÿ������ 3 �� `hazard spawn:`������ seed 42��`zone_damage 6s` �� `zone_damage 17s` �� `pickup 27s` |
-| ����ҳ��ͼ | ? `EVENTS` ҳ�������� + `PER MATCH 3`����� SPIKE���������� 0 ����ʾ `UNLIMITED` |
-| �������� | ? `user\events.json`������ `%LOCALAPPDATA%` ��ɳ���ﲻ��дʱ�Զ��˵���ǰĿ¼�� |
-| �����ͼ | ? `Singularity` 56px + `WINS`��seed 2024 ������ vs �ڶ���20 s ������ |
+| `build.ps1 -SkipRun` | ✅ 零警告 |
+| `tools/validate_content.ps1` | ✅ `4 characters, 10 skills, 2 maps` |
+| `tools/probes/hazard_probe.cpp` | ✅ **53 项全过**：边刺贴墙生成 / `inward` 朝向 / 一次固定 5 点 / 拾取后实例消失 / 名额 2 个用完即停 / kind 全关时名额作废 |
+| `--headless --seconds 60`（默认 3 个） | ✅ 每局 3 条 `hazard spawn:`；seed 42 下 `zone_damage 6s`、`zone_damage 17s`、`pickup 27s` |
+| 事件页截图 | ✅ `EVENTS` 页点得动、`PER MATCH 3`；SPIKE 关掉后数量显示 `UNLIMITED` |
+| 设置落盘 | ✅ `<cwd>\user\events.json`；`%LOCALAPPDATA%` 在沙箱里写不进时自动退到当前目录 |
+| 对局截图 | ✅ `Singularity` 的胜者名字 56px + `WINS` 正常显示（seed 2024） |
 
-��֪ȡ�᣺
+已知取舍：
 
-- ����ģʽ�� `firstAt` ֻ����**��һ��**��`interval` ֻ�������鵽����֮����á���������ÿ��ģ��
-  ���߸���ʱ���� ���� �� `CONTENT_FORMAT.md` ��3.1 ĩβ��
-- ��ǩ��λ�ó������� `HazardSystem` �� `Rng`����һ�� kind �Ŀ��ؼ��������ı������¼���λ�ã�ͬ seed �£���
-- ��������󳤾ֺ��ڻ����԰�����������ָоͰ��������� 0��
-- `spike` �ж���Բ��`radius`����`length` ֻӰ�컭�����Ĵ̴����ȡ�
-- Ĭ��ÿ�� 3 ��ֻ��**��Ϸ**����Ч��`usersettings::kDefaultMaxPerMatch`��������Ĭ�����ǡ����ޡ���
-  ����̽��� `--headless` �ع�ļ������ֲ���Ӱ�졣
+- 名额模式（`maxPerMatch > 0`）只管「整局放几个」，不再按模板各走各的 `firstAt` / `interval`：
+  第一次沿用启用模板里最早的 `firstAt`，之后每拍用抽到那条的 `interval`；
+- 位置抽签走 `HazardSystem` 自己的 `Rng`，所以同一个 kind 的开关只改变事件位置，不吃物理那条随机流；
+- 名额用完之后不再出现新事件，长局后期画面会变安静；想回到原来那种密度就把每局数量设成 0；
+- `spike` 的判定是圆（`radius`），`length` 只影响画出来的刺长，和地图边界不一定严丝合缝；
+- 默认每局 3 个只在**游戏**里生效（`usersettings::kDefaultMaxPerMatch = 3`）；探针和 `--headless`
+  不读这份设置，仍是「不限」，所以回归数字不受 UI 默认值影响。

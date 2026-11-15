@@ -234,6 +234,6 @@ orbduel/
 ├── src/                        实现（各模块 .cpp，共 24 个）
 ├── content/                    数据包 + schema
 ├── docs/                       文档
-├── tools/                      校验脚本
+├── tools/                      校验脚本 + 探针（probes/，不参与构建）
 └── third_party/sdl2/          离线预编译（mingw / msvc）
 ```

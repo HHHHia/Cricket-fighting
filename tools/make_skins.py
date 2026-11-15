@@ -1,5 +1,5 @@
-# build-verify/make_skins.py —— 生成三张角色贴图（128x128，4x 超采样后缩小）。
-# 不进仓库的辅助脚本；产物直接覆盖 content/characters/<id>/skin.png。
+# tools/make_skins.py —— 生成角色贴图（128x128，4x 超采样后缩小）。
+# 辅助脚本（不参与构建）；产物直接覆盖 content/characters/<id>/skin.png。
 #
 # 设计原则（为什么不是"更精细的渐变"）：
 #   游戏里 60 px 显示，128 的图缩 2.1 倍。大面积柔和渐变在缩小时会糊成一块色斑，
