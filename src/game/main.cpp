@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/game/Game.hpp"
 #include "orbduel/version.hpp"
 
@@ -159,6 +160,10 @@ int main(int argc, char** argv) {
             options.fullscreen = true;
         } else if (arg == "--ffa" && i + 1 < argc) {
             options.fighters = std::atoi(argv[++i]);
+        } else if (arg == "--no-audio") {
+            options.noAudio = true;
+        } else if (arg == "--audio-log") {
+            options.audioLog = true;
         } else if (arg == "--help" || arg == "-h") {
             std::printf("OrbDuel %s\n", orbduel::versionString());
             std::printf("用法:\n");
@@ -174,6 +179,8 @@ int main(int argc, char** argv) {
             std::printf("  orbduel --ffa 4                 4 个球自由混战（2~8，默认 2）\n");
             std::printf("  orbduel --seconds 5             游戏时间跑满 5 秒后自动退出\n");
             std::printf("  orbduel --screenshot a.png --shot-at 11   游戏时间第 11 秒存图后退出\n");
+            std::printf("  orbduel --no-audio              静音启动（录屏 / 排查用）\n");
+            std::printf("  orbduel --audio-log             每放一次音效打一行日志（回归用）\n");
             std::printf("  orbduel --lang zh               角色/技能名显示中文（默认英文）\n");
             return 0;
         }
@@ -186,7 +193,13 @@ int main(int argc, char** argv) {
         std::printf("OrbDuel %s\n", orbduel::versionString());
         std::printf("SDL         %d.%d.%d\n", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL);
         std::printf("content     %s\n", root.string().c_str());
-        printIds("characters", listDirs(root / "characters"));
+        // 角色列表以「真正加载进来的包」为准：hidden 的角色不出现在这里，
+        // 否则 tools/probes 那种按 --list 排阵容的脚本会挑到加载期被跳过的角色。
+        std::vector<std::string> characterIds = listDirs(root / "characters");
+        if (orbduel::ContentLoader probe(root.string()); probe.loadAll()) {
+            characterIds = probe.characterIds();
+        }
+        printIds("characters", characterIds);
         printIds("skills", listJsonFiles(root / "skills"));
         printIds("maps", listDirs(root / "maps"));
 

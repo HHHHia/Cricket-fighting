@@ -22,12 +22,12 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng)`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`escapeReady(i)`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[] }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, stunLeft }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
-| `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`；`evaluate(const std::vector<FightStatus>&, elapsed)` |
+| `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
-| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState` |
+| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
 | `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`setSettings(HazardSettings)`、`reset(seed)`、`update(dt, elapsed, arena, targets, count)`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`spawnsLeft()`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[kMaxFighters], inward }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 | `match/Trail.hpp` | `TrailField::clear()`、`reset()`、`attachSource(owner, const SkillDef*)`、`update(dt, elapsed, bodies, count)`、`castPatch(owner, pos, elapsed, const SkillDef*)`、`covering(owner, pos, bodyRadius, selfClaim)`、`patches()`；`TrailPatch{ pos, radius, life, left, age, owner, source, permanent, spec }` |
 | `match/Meteor.hpp` | `MeteorField::clear()`、`cast(owner, const MeteorDef&, const Rect& field, Rng&)`、`update(dt)`、`rocks()`、`landed()`；`MeteorRock{ pos, radius, damage, selfHeal, fall, left, owner }` |
@@ -135,6 +135,8 @@
     `orbCap` 按 `elapsed / growthSeconds` 从 `count` 线性长到 `countMax`（最多 `kMaxOrbitSlots = 8`）。
 47. 小球撞到对手：`applyDamage(damage, true, Skill)` + 沿「从小球指向对手」的法线加 `push` 速度，
     然后**只消耗那一个槽位**（`orbSpent[slot] = true`，`orbRespawn[slot] = respawn`），到点自动点亮。
+    `orbit.contactCooldown > 0` 时改走「不消耗、只进冷却」：`orbSpent` 保持 false、
+    `orbRespawn[slot] = contactCooldown`，冷却期间这块板不结算接触伤害（板仍然画在绕身位置）。
     槽位是固定的：球不会重新排布，数量变化只体现在 `orbCap` 上。
 48. 火球、小球都是「被动/主动技能的输出」，因此伤害默认算 `DamageSource::Skill`（冻住时照样翻倍）；
     自愈不是伤害，不经过 `applyDamage()`。
@@ -142,9 +144,12 @@
     `value` = 真正从 HP 里减掉的值（护盾吃掉的不算），`value2` = 本次结算后的剩余 HP。
     它在下一次 `dispatch()` 才被订阅者看到（事件总线不递归），所以订阅者读到的可能是本步更晚的 HP，
     需要「准确地」的数值时读事件本身，不要读 `fighter(i).hp`。
-50. 多球（自由混战）：`setup()` 拿到 N 个 `CharacterDef*`，`count_ = clamp(N, 2, kMaxFighters)`，
-    球序号就是传入顺序。每个 `Fighter` 带一个 `team`，自由混战时 `team = i`（各打各的）；
-    以后加团队战只需要在 `setup()` 里把同队写成同一个号，其余逻辑不用动。
+50. 多球 / 团队：`setup()` 拿到 N 个 `CharacterDef*`，`count_ = clamp(N, 2, kMaxFighters)`，
+    球序号就是传入顺序。每个 `Fighter` 带一个 `team`：`teams` 传空时 `team = i`（自由混战，各打各的）；
+    传了就和 `defs` 一一对应，同号互为队友。队友之间**不互相伤害**：撞击 / 技能 / AoE / 缩圈这些
+    扣血入口都先判 `team` 相等就返回，`opponentOf()` 也只找不同队的目标。
+    `HpRule` 按队判终局（`FightStatus.team`），所以 2v2 里两个队友都活着也会正常结束。
+    已知限制：冰面痕迹仍按「谁铺的」区分，队友的冰面照样会滑（`Trail.cpp` 里标了 shortcut）。
 51. 「对手」一律通过 `opponentOf(i)` 取：**最近的、活着的、不同队的**那个球。技能（`SkillSystem`）、
     引力井、吸力场、环绕小球、爆伤、脱困方向都只针对它；只有真正的 AoE（大招爆炸、冰爆、火球落点）
     才遍历所有对手。2 球时 `opponentOf()` 恒等于老的 `1 - i`，所以 1v1 行为不变。
@@ -158,6 +163,64 @@
     起始角随机（纯随机在小场地摆不下 8 个）。
 53. `setup()` 是唯一写出生点的地方：它先按上面的规则算出 `spawnPos[0..N-1]`，再逐个建 `Body`；
     外部（`Game`）不要自己摆 `body.pos`，否则重开一局时位置会跟 seed 对不上。
+54. 撞墙增值（`wall_gain`）是**常驻被动**：`setup()` 读一次存进 `Fighter.wallGain`（钳到 `[0, 0.5]`），
+    `update()` 每步把 `fighter.alive ? wallGain : 0` 写进 `Body.wallGain`，物理在墙反弹后按它放大速度。
+    它和 `bounce_boost` 是两条路：后者加的是「墙的恢复系数」（钳到 1.0，只能少损失），
+    前者乘在反射之后（可以真的变快）。
+55. 钩锁（`SkillDef::hook`，ADR-038）：`SkillSystem::cast()` 只把定义挂到 `hookCastPending_`，
+    真正的飞行 / 拉拽 / 结算在 `Match::updateHooks()`。钩头从自己身上朝「对手当前位置 + 速度 × 0.12」
+    直线飞，**不追踪**；命中判定圆 = `hook.radius + 对手身体半径`。到点没碰到（飞行时间
+    `range / speed`）算打空：`SkillSystem::scaleCooldown(hookSkill, 0.5)`，下次来得早一点。
+56. 拽人 = 每步给对手 `Body.force` 加一个**恒定**加速度 `pullAccel`（**不按质量缩放**，重球也拽得动）；
+    一次钩锁最长 `pullSeconds`，对手中心距超过 `pullMaxDist` 或对手死亡都直接断链。
+    **一次钩锁只结算一次**：撞上即松链，不会反复结算。
+57. 撞上那一帧：伤害 = `damage + damageStep × 本局撞中次数`（封顶 `damageMax`），
+    眩晕 = `stunSeconds + stunStep × 次数`（封顶 `stunMax`）；伤害走
+    `applyDamage(..., countsForCombo = true, DamageSource::Skill)`，所以**冻住的目标照样翻倍**；
+    目标被这一下打死就不上眩晕。成长只按本局撞中次数，重开一局归零。
+58. 眩晕（`Fighter.stunLeft`）是**独立状态**，和冰冻不是一回事：
+    - 每步把 `Body.vel` / `Body.force` 清零（在 `update()` 最后一步做，前面所有加力逻辑都先算完），
+      被别的球撞到仍会被挤开；
+    - 眩晕期间**不调用** `skills_[i].update()`：不能放技能，也不推进蓄力 / 冷却；
+    - 调 `interruptCharge()`（放够 `interruptImmuneCasts` 的蓄力照样免打断，和撞击同一条规则）；
+    - **不翻倍伤害**；和冰冻可以同时存在；
+    - 结束那一帧补一个 320 px/s 的向外速度（远离最近的对手），防止停在 0 速后被
+      「低速脱困」白送一次弹射。
+59. 钩头与链子**不进物理**：不挡路、不产生撞击伤害、不改 `Body.pos`；只有「撞上自己」那一帧改 HP。
+60. `Match::update()` 在 `World::step()` **之前**跑（`Game` 的步进顺序就是这样），所以钩锁的拉力和
+    眩晕的清零都是「下一步生效」；`updateHooks()` 里读到的位置是这一步物理积分前的位置。
+61. 装甲板齐射（`orbit.launchInterval > 0`，ADR-039）：`Match::updatePlates()` 在 orbit 块之后、
+    钩锁之前跑。到点把 `!orbSpent` 的槽位按各自角度（`orbitAngle + 360 × slot / orbCap`）生成
+    `PlateShot`（起点 = 身体中心 + `orbit.radius`），槽位置为 `orbSpent = true`、`orbRespawn = respawn`。
+    到点但一块板都不在（都被打掉 / 正在补）就空射，计时照常重置。
+62. `PlateShot` **只在 `Match` 里推进**：`pos += vel × dt`、`left -= dt`；命中判定 = 圆 + 圆
+    （`launchRadius + 身体半径`），命中走 `applyDamage(..., true, DamageSource::Skill)` 并发
+    `EventType::SkillImpact`，然后该板移除；飞完射程也移除。板不进物理：不挡路、不反弹、不判遮挡。
+63. 齐射**不检查对手位置**（固定节拍，空射也是节奏）；`launchInterval = 0` 时完全不发射，
+    这时 `orbit` 就是纯环绕（和 ADR-034 的老行为逐位一致）。
+64. 主动块（ADR-040）走「`SkillSystem` 挂 pending → `Match::castActiveBlock()` 结算」：
+    `siphon` 每个命中目标各回一次 `selfHeal`；`slam` 前摇期间清零速度并进 CD（被撞打断），
+    放大只改 `Body.radius`、到点还原；`beam` 用点到线段距离判定，灼烧带复用 `TrailField::castPatch()`；
+    `mine` 只被对手点火，`maxAlive` 超了拆最老的；`boomerang` 命中即折返、接回返 CD、撞障碍消失；
+    `detonate` 按 `min(毒层, maxStacks)` 结算后清空；`mark` 只放大非环境伤害。
+65. 毒层（`Fighter.poisonStacks`）挂在受害者身上，`aura` 每 `stackInterval` 秒叠一层；
+    离开所有光环 `stackClear` 秒后清零。**不许**把毒层挂在施法者身上（FFA 里分不清谁叠的）。
+66. `applyDamage()` 的第 5 个参数 `sourceBodyId` 只用于**吸血归属**：撞击 / 缩圈 / 随机事件传 -1，
+    所以它们不给吸血供血；吸血回血直接改 `Fighter.hp`，不经过 `applyDamage()`（不递归）。
+    技能伤害一律要传施法者的 `bodyId`（orbit 贴身、burst、meteor、hook、plate 也算），否则
+    「血债」这种常驻吸血只对一部分技能生效。
+67. `strike` 的预警圈是纯视觉；伤害只看 `warnTime` 到点那一帧的圆（`follow` 时圆心每步跟着对手）。
+    地雷 / 回旋镖 / 光束都不进物理。
+68. **同一步的效果不分先后**：`update()` 是按球序号逐球结算的，所以新原语（siphon / slam / beam /
+    mine / boomerang / detonate / aura / strike / plate）的伤害走 `deferDamage()` 记账，
+    步末 `flushDeferred()` 统一调 `applyDamage()`；吸血回血也先记账，等伤害全部落地后
+    `flushHeals()` 再加。理由：立刻结算会让 1 号位先扣血、先回血，镜像局（同一角色对同一角色）
+    的胜负被序号决定（判据：judge 镜像 28/32、leeches 镜像 0/32）。同一步里互相打死的按平局算
+    （`HpRule::evaluate` 的 `aliveTeams == 0` 分支）。外部直接调 `applyDamage()`（撞击事件、探针）
+    不受影响：伤害落地即回血。
+69. `on_hit` / `on_hit_by` 只判「我在不在这次 `Hit` 里」（`event.a` 或 `event.b` 等于自己）。
+    球-球相撞是双向的，`Hit` 事件里的 a / b 只是按球序号随手定的，**不能**拿它当「谁是攻击者」——
+    否则 1 号位永远不触发 `on_hit_by`、2 号位永远不触发 `on_hit`。
 
 ## 禁止
 

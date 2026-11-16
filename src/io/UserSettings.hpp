@@ -2,6 +2,15 @@
 
 // 随机事件设置的落地文件（不进 content/，也不进 git）：
 //   %LOCALAPPDATA%\OrbDuel\events.json
+// 音量与 BGM 开关的落地文件（同一个目录）：
+//   %LOCALAPPDATA%\OrbDuel\sound.json
+//   长这样：{"format": 1, "volume": 66, "bgm": true}（bgm = 背景音乐总开关）
+// 音效绑定的落地文件（同一个目录）：
+//   %LOCALAPPDATA%\OrbDuel\sound_map.json
+//
+// 音效绑定长这样（手改也行，坏掉就当没有，绝不阻止启动）：
+//   {"format": 1, "slots": {"hit_heavy": "audio/kenney/impact-sounds/impactPunch_heavy_000.ogg"}}
+// 路径一律相对 content 根，换机器 / 换盘符还能用；文件被删了由 audio 回退内置默认。
 //
 // 为什么单独一层 io：这是「用户偏好落盘」，既不是角色 / 技能那种内容数据，
 // 也不是 game 层该操心的界面逻辑；换内容包、换地图都应该沿用同一份设置。
@@ -20,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -53,17 +63,21 @@ inline const char* kindKey(HazardKind kind) {
 }
 
 // 存档位置，按顺序尝试：
-//   1. %LOCALAPPDATA%\OrbDuel\events.json（正式位置）
-//   2. <当前目录>\user\events.json（用户目录写不进去时的退路：绿色版 / 受限环境）
+//   1. %LOCALAPPDATA%\OrbDuel\<file>（正式位置）
+//   2. <当前目录>\user\<file>（用户目录写不进去时的退路：绿色版 / 受限环境）
 // 没有 LOCALAPPDATA（非 Windows）只用第 2 个。
-inline std::vector<std::filesystem::path> settingsCandidates() {
+inline std::vector<std::filesystem::path> settingsCandidatesFor(const char* fileName) {
     std::vector<std::filesystem::path> paths;
     if (const char* base = std::getenv("LOCALAPPDATA")) {
-        paths.push_back(std::filesystem::path(base) / "OrbDuel" / "events.json");
+        paths.push_back(std::filesystem::path(base) / "OrbDuel" / fileName);
     }
     std::error_code ec;
-    paths.push_back(std::filesystem::current_path(ec) / "user" / "events.json");
+    paths.push_back(std::filesystem::current_path(ec) / "user" / fileName);
     return paths;
+}
+
+inline std::vector<std::filesystem::path> settingsCandidates() {
+    return settingsCandidatesFor("events.json");
 }
 
 // 读设置：没有存档 = 用默认值（不记日志）；坏掉 / 缺字段 = 尽量读，读不了的项留默认。
@@ -84,7 +98,9 @@ inline HazardSettings loadHazardSettings() {
             break;
         }
     }
-    if (!stream) {
+    // 注意用 is_open() 而不是 !stream：默认构造的 ifstream 没有 failbit，
+    // 一个候选都没打开时 `!stream` 仍然是 false，会误记一行「loaded」再解析空流。
+    if (!stream.is_open()) {
         return settings;
     }
     log::info("events settings: loaded " + file.string());
@@ -155,6 +171,181 @@ inline bool saveHazardSettings(const HazardSettings& settings) {
         return true;
     }
     log::warn("events settings: cannot save (" + lastError + ")");
+    return false;
+}
+
+// ---- 音量与 BGM 开关 ----
+// volume：0..100，0 = 全静音；默认 66（和 Menu 的初始档一致）。
+// bgm：背景音乐总开关，默认开。关掉只停 BGM，音效照放。
+// 坏文件、越界值一律回到默认/边界，绝不因为设置文件坏了就让游戏没声音或者崩。
+
+inline constexpr int kDefaultSoundVolume = 66;
+inline constexpr bool kDefaultBgmEnabled = true;
+
+struct SoundSettings {
+    int volume = kDefaultSoundVolume;
+    bool bgmEnabled = kDefaultBgmEnabled;
+};
+
+inline bool isValidSoundVolume(int volume) {
+    return volume >= 0 && volume <= 100;
+}
+
+// 读设置：没有存档或读不出来 = 默认值；缺字段的那一项留默认。
+inline SoundSettings loadSoundSettings() {
+    SoundSettings settings;
+    std::ifstream stream;
+    std::filesystem::path file;
+    for (const std::filesystem::path& candidate : settingsCandidatesFor("sound.json")) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(candidate, ec)) {
+            continue;
+        }
+        stream.open(candidate);
+        if (stream) {
+            file = candidate;
+            break;
+        }
+    }
+    if (!stream.is_open()) {
+        return settings;
+    }
+    nlohmann::json root;
+    try {
+        stream >> root;
+    } catch (const std::exception&) {
+        log::warn("sound settings unreadable, using default: " + file.string());
+        return settings;
+    }
+    if (root.contains("volume") && root["volume"].is_number_integer()) {
+        // 手改的越界值夹回 0..100，而不是整份丢掉
+        settings.volume = std::max(0, std::min(100, root["volume"].get<int>()));
+    }
+    if (root.contains("bgm") && root["bgm"].is_boolean()) {
+        settings.bgmEnabled = root["bgm"].get<bool>();
+    }
+    return settings;
+}
+
+// 写设置：写不进去只记日志（设置丢了就丢了，不能卡住游戏）。
+inline bool saveSoundSettings(const SoundSettings& settings) {
+    nlohmann::json root;
+    root["format"] = 1;
+    root["volume"] = std::max(0, std::min(100, settings.volume));
+    root["bgm"] = settings.bgmEnabled;
+    const std::string body = root.dump(2) + "\n";
+
+    std::string lastError;
+    for (const std::filesystem::path& file : settingsCandidatesFor("sound.json")) {
+        std::error_code ec;
+        if (!file.parent_path().empty()) {
+            std::filesystem::create_directories(file.parent_path(), ec);
+        }
+        if (ec) {
+            lastError = file.parent_path().string() + " (" + ec.message() + ")";
+            continue;
+        }
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            lastError = file.string() + " (open failed)";
+            continue;
+        }
+        out << body;
+        if (!out) {
+            lastError = file.string() + " (write failed)";
+            continue;
+        }
+        return true;
+    }
+    log::warn("sound settings: cannot save (" + lastError + ")");
+    return false;
+}
+
+// ---- 音效绑定 ----
+// 键是 game 那边的槽位名（hit_light / hit_heavy / wall / skill_impact / skill_burst /
+// ko / round_start / round_win / round_lose），值是相对 content 根的路径。
+// 读不出来 = 空表（全部用内置默认）；单项坏掉只跳过那一项。
+
+inline std::vector<std::pair<std::string, std::string>> loadSoundMap() {
+    std::vector<std::pair<std::string, std::string>> entries;
+    std::ifstream stream;
+    std::filesystem::path file;
+    for (const std::filesystem::path& candidate : settingsCandidatesFor("sound_map.json")) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(candidate, ec)) {
+            continue;
+        }
+        stream.open(candidate);
+        if (stream) {
+            file = candidate;
+            break;
+        }
+    }
+    if (!stream.is_open()) {
+        return entries;
+    }
+
+    nlohmann::json root;
+    try {
+        stream >> root;
+    } catch (const std::exception&) {
+        log::warn("sound map unreadable, using defaults: " + file.string());
+        return entries;
+    }
+    if (!root.contains("slots") || !root["slots"].is_object()) {
+        return entries;
+    }
+    for (const auto& item : root["slots"].items()) {
+        if (!item.value().is_string()) {
+            continue;
+        }
+        const std::string path = item.value().get<std::string>();
+        if (!path.empty()) {
+            entries.emplace_back(item.key(), path);
+        }
+    }
+    if (!entries.empty()) {
+        log::info("sound map: loaded " + file.string());
+    }
+    return entries;
+}
+
+// 写绑定表。写不进去只记日志：绑定丢了就丢了，不能卡住游戏。
+inline bool saveSoundMap(const std::vector<std::pair<std::string, std::string>>& entries) {
+    nlohmann::json slots = nlohmann::json::object();
+    for (const auto& [key, path] : entries) {
+        if (!path.empty()) {
+            slots[key] = path;
+        }
+    }
+    nlohmann::json root;
+    root["format"] = 1;
+    root["slots"] = slots;
+    const std::string body = root.dump(2) + "\n";
+
+    std::string lastError;
+    for (const std::filesystem::path& file : settingsCandidatesFor("sound_map.json")) {
+        std::error_code ec;
+        if (!file.parent_path().empty()) {
+            std::filesystem::create_directories(file.parent_path(), ec);
+        }
+        if (ec) {
+            lastError = file.parent_path().string() + " (" + ec.message() + ")";
+            continue;
+        }
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            lastError = file.string() + " (open failed)";
+            continue;
+        }
+        out << body;
+        if (!out) {
+            lastError = file.string() + " (write failed)";
+            continue;
+        }
+        return true;
+    }
+    log::warn("sound map: cannot save (" + lastError + ")");
     return false;
 }
 

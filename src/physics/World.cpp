@@ -213,6 +213,11 @@ void World::step(float dt) {
         }
 
         if (bounced) {
+            // 撞墙增值（光系被动）：反射之后再把整体速度放大，方向保持不变。
+            // 上限靠每步开头那次 maxSpeed 夹紧兜住，所以这里不另做钳制。
+            if (b.wallGain > 0.0f) {
+                b.vel = b.vel * (1.0f + b.wallGain);
+            }
             b.vel = applyJitter(b.vel, jitterDeg_, rng_);
             Event event;
             event.type = EventType::WallBounce;

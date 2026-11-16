@@ -38,6 +38,23 @@ inline constexpr Rgba kGrid{255, 255, 255, 22};
 inline constexpr Rgba kGridDot{255, 255, 255, 80};
 inline constexpr Rgba kSnapHint{255, 190, 120, 150};
 
+// 团队作战的四支队伍色：菜单里的队伍框标题 / 描边、对局里球外面那圈队伍色环共用。
+inline constexpr Rgba kTeamColors[4] = {
+    {224, 78, 78, 255},   // RED
+    {78, 132, 232, 255},  // BLUE
+    {92, 200, 124, 255},  // GREEN
+    {230, 196, 80, 255},  // YELLOW
+};
+
+// 队伍号 → 颜色；越界按 0 号队算，别让一个坏下标把颜色表读到界外。
+inline Rgba teamColor(int team) {
+    constexpr int count = static_cast<int>(sizeof(kTeamColors) / sizeof(kTeamColors[0]));
+    if (team < 0) {
+        return kTeamColors[0];
+    }
+    return kTeamColors[team % count];
+}
+
 namespace widgets {
 
 // 点是否落在矩形内（含边界）。

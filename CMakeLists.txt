@@ -22,7 +22,8 @@ if(MSVC)
         "${SDL2_ROOT}/lib/SDL2main.lib"
         "${SDL2_ROOT}/lib/SDL2.lib"
         "${SDL2_ROOT}/lib/SDL2_image.lib"
-        "${SDL2_ROOT}/lib/SDL2_ttf.lib")
+        "${SDL2_ROOT}/lib/SDL2_ttf.lib"
+        "${SDL2_ROOT}/lib/SDL2_mixer.lib")
 else()
     set(SDL2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl2/mingw")
     set(SDL2_INCLUDE_DIR "${SDL2_ROOT}/include/SDL2")
@@ -31,7 +32,8 @@ else()
         "${SDL2_ROOT}/lib/libSDL2main.a"
         "${SDL2_ROOT}/lib/libSDL2.dll.a"
         "${SDL2_ROOT}/lib/libSDL2_image.dll.a"
-        "${SDL2_ROOT}/lib/libSDL2_ttf.dll.a")
+        "${SDL2_ROOT}/lib/libSDL2_ttf.dll.a"
+        "${SDL2_ROOT}/lib/libSDL2_mixer.dll.a")
 endif()
 
 foreach(lib ${SDL2_LINK_LIBS})
@@ -56,6 +58,7 @@ add_library(orbduel_engine STATIC
     src/physics/Collision.cpp
     src/physics/World.cpp
     src/render/AssetCache.cpp
+    src/audio/Audio.cpp
     src/render/Fx.cpp
     src/render/Renderer.cpp
     src/content/ContentLoader.cpp
@@ -104,6 +107,26 @@ if(MSVC)
 else()
     target_compile_options(orbduel PRIVATE -Wall -Wextra)
 endif()
+
+# ---------------------------------------------------------------------------
+# 批量胜率采集器：不建窗口、不按帧等时间的纯逻辑循环（tools/tournament/main.cpp）。
+# 自己只编一个 .cpp，其余复用引擎静态库；输出与 orbduel.exe 同目录，方便脚本找。
+# ---------------------------------------------------------------------------
+add_executable(orbduel_tournament tools/tournament/main.cpp)
+target_link_libraries(orbduel_tournament PRIVATE orbduel_engine)
+target_include_directories(orbduel_tournament PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
+
+if(MSVC)
+    target_compile_options(orbduel_tournament PRIVATE /W3 /utf-8)
+else()
+    target_compile_options(orbduel_tournament PRIVATE -Wall -Wextra)
+endif()
+
+foreach(cfg "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
+    set_target_properties(orbduel_tournament PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY${cfg} "${CMAKE_BINARY_DIR}/bin")
+endforeach()
 
 # 所有配置都输出到 build/bin，方便脚本与文档统一路径
 foreach(cfg "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)

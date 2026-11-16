@@ -28,6 +28,7 @@ class EventBus;
 class World;
 class Arena;
 class Rng;
+struct Body;
 struct CharacterDef;
 struct MapDef;
 struct ContentPack;
@@ -85,6 +86,7 @@ struct Fighter {
     GravityMod gravity{};
     float wallBounceBoost = 0.0f;  // 反弹糖：额外的墙恢复系数 [0,1]，写进 Body
     float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
+    float wallGain = 0.0f;         // 撞墙增值：墙反弹后速度放大 (1 + 本值)，被动读一次
     float coreTick = 0.0f;    // 自己作为黑洞，距离下次核心伤害还要多久
     float coreGuard = 0.0f;   // 自己作为受害者，距离下次能被核心伤害/传送还要多久
 
@@ -95,6 +97,23 @@ struct Fighter {
     int orbCap = 0;                              // 当前槽位数（按对局时间从 count 长到 countMax）
     bool orbSpent[kMaxOrbitSlots] = {};           // 这个槽位撞掉了、正在补
     float orbRespawn[kMaxOrbitSlots] = {};        // 还要多久补回来
+    float launchTimer = 0.0f;                     // 距离下一次齐射还有多久（orbit.launchInterval）
+
+    // 钩锁（主动，参数在 SkillDef::hook）
+    HookDef hook{};
+    bool hookEnabled = false;
+    const SkillDef* hookSkill = nullptr;  // 打空要缩短冷却，得按它找到 SkillState
+    int hookLanded = 0;                   // 本局成功撞中几次（伤害 / 眩晕按它成长）
+    bool hookFlying = false;              // 钩头还在飞
+    Vec2 hookPos{};                       // 钩头当前位置
+    Vec2 hookVel{};                       // 钩头速度（直线，不追踪）
+    float hookFlightLeft = 0.0f;          // 还能飞多久（到点算打空）
+    bool hookTethered = false;            // 钩头已经咬住，正在拽
+    int hookTarget = -1;                  // 被拽的是谁
+    float hookTetherLeft = 0.0f;          // 还能拽多久
+
+    // 眩晕（钩锁撞中）：速度清零、不能放技能、打断蓄力；和冰冻（减速 + 双倍伤害）不是一回事
+    float stunLeft = 0.0f;
 
     // 地面痕迹（冰面）留下的状态
     float chill = 0.0f;             // 冰冻累积（秒）：站在对手的痕迹上才涨
@@ -112,6 +131,72 @@ struct Fighter {
     // 低速脱困：所有球通用，参数在地图 physics.escape
     float escapeAccum = 0.0f;  // 速度低于阈值的累计时长
     float escapeCd = 0.0f;     // 脱困冷却剩余
+
+    // 护膜 / 护盾：shield 是吸收点数（沿用老字段），shieldLeft 是剩余时间
+    float shieldLeft = 0.0f;
+
+    // 血债（lifesteal）：造成伤害按比例回血，每 lifestealWindow 秒最多回
+    // lifestealCap × maxHp（cap = 0 表示不封顶）
+    float lifestealPct = 0.0f;
+    float lifestealCap = 0.0f;
+    float lifestealCapWindow = 3.0f;
+    float lifestealWindow = 0.0f;
+    float lifestealHealed = 0.0f;
+
+    // 崩地：放大后的半径与剩余时间（只改 Body 半径，质量不动）
+    float baseRadius = 0.0f;
+    float growLeft = 0.0f;
+    float growScale = 1.0f;
+
+    // 腐蚀光环（被动）：参数开局读一次；毒层挂在受害者身上
+    AuraDef aura{};
+    bool auraEnabled = false;
+    int poisonStacks = 0;   // 被这具身体叠上的毒层
+    float poisonLeft = 0.0f; // 离开光环后清零倒计时
+    float auraTick = 0.0f;   // 光环自己的叠层节拍
+
+    // 定罪标记（挂在受害者身上）
+    float markLeft = 0.0f;
+    float markScale = 1.0f;
+
+    // 落雷（被动）：参数开局读一次
+    StrikeDef strike{};
+    bool strikeEnabled = false;
+    float strikeTimer = 0.0f;     // 距离下一次亮圈还有多久
+    float strikeWarnLeft = 0.0f;  // 预警圈剩余时间
+    Vec2 strikePos{};
+
+    // 回旋镖（主动）：同一时间只有一发
+    bool boomerangActive = false;
+    bool boomerangOut = true;   // true = 去程，false = 回程
+    BoomerangDef boomerangSpec{};
+    Vec2 boomerangPos{};
+    Vec2 boomerangVel{};
+    float boomerangLeft = 0.0f; // 去程还能飞多远（px）
+    bool boomerangHitOut = false;
+    bool boomerangHitBack = false;
+    float boomerangBonus = 0.0f;     // 下一发伤害倍率加成（接回来的奖励）
+    float boomerangShotBonus = 0.0f; // 这一发的加成（发射时从 bonus 转过来）
+    const SkillDef* boomerangSkill = nullptr;
+};
+
+// 地雷：进物理世界，只做「圆 + 圆」判定。fuse < 0 表示还没点火。
+struct Mine {
+    int owner = -1;
+    Vec2 pos{};
+    float fuse = -1.0f;
+    MineDef spec{};
+};
+
+// 装甲板齐射：板离开身体之后的飞行状态。不是物理实体，只做「圆 + 圆」判定，
+// 不挡路、不反弹；命中或飞完射程就消失（ADR-039）。
+struct PlateShot {
+    int owner = -1;      // 谁的球序号（伤害归属）
+    Vec2 pos{};
+    Vec2 vel{};
+    float left = 0.0f;   // 还能飞多久（秒）
+    float damage = 0.0f;
+    float radius = 0.0f;
 };
 
 class Match {
@@ -124,12 +209,14 @@ public:
 
     void setRule(std::unique_ptr<IMatchRule> rule);
 
-    // 建 N 个 Body、挂技能、重置 HP。defs 的顺序就是球序号；自由混战每个球一个 team。
+    // 建 N 个 Body、挂技能、重置 HP。defs 的顺序就是球序号。
+    // teams 和 defs 一一对应：同一个队号互为队友，队友之间不互相伤害；传空 = 每个球自成一队（自由混战）。
     // rng 用于初始偏角抖动（防僵局）。
     void setup(const std::vector<const CharacterDef*>& defs,
                const MapDef& map,
                const ContentPack& pack,
-               Rng& rng);
+               Rng& rng,
+               const std::vector<int>& teams = {});
 
     void start();
     void reset();
@@ -142,8 +229,9 @@ public:
 
     // 唯一扣血入口。countsForCombo=false 时用于缩圈等环境伤害。
     // source 决定冻住目标时要不要翻倍伤害（环境伤害不翻）。
+    // sourceBodyId ≥ 0 时伤害算这个人的（吸血从这里回血），-1 表示无归属。
     void applyDamage(int victimBodyId, float amount, bool countsForCombo,
-                     DamageSource source = DamageSource::Skill);
+                     DamageSource source = DamageSource::Skill, int sourceBodyId = -1);
 
     MatchPhase phase() const;
     int hitCount() const;
@@ -173,6 +261,21 @@ public:
     // 天降火球。只读：落点与倒计时由 MeteorField 自己推进，对外只暴露给渲染看。
     const MeteorField& meteors() const;
 
+    // 装甲板齐射：正在飞的板。只读，给渲染画。
+    const std::vector<PlateShot>& plateShots() const;
+
+    // 地雷：场上还埋着的（含已点火的）。只读，给渲染画。
+    const std::vector<Mine>& mines() const;
+
+    // 落雷预警：还在预警期时填 pos / radius / ratio（0→1 表示收圈进度），否则返回 false。
+    bool strikeWarning(int index, Vec2& pos, float& radius, float& ratio) const;
+
+    // 回旋镖：正在飞时填 pos / radius，否则返回 false。
+    bool boomerangView(int index, Vec2& pos, float& radius) const;
+
+    // 腐蚀光环半径（没有光环返回 0），给渲染画一圈范围。
+    float auraRadius(int index) const;
+
     // 低速脱困是否可用（HUD 上的白点：亮 = 可用，暗 = 冷却中）。
     bool escapeReady(int index) const;
 
@@ -195,6 +298,63 @@ private:
     // 障碍被缩圈压碎：以障碍位置为圆心做一次范围伤害（地图配了 crush 才生效）。
     void applyCrushBlast(const Event& event);
 
+    // 钩锁：甩出钩头、飞行判定、拉拽、撞中自己那一帧的眩晕 + 伤害（ADR-038）。
+    void updateHooks(float dt, Body* bodies[]);
+
+    // 眩晕：每步清零速度与外力；结束那一帧补一段向外速度，避免被「低速脱困」白送一次弹射。
+    void updateStun(float dt, Body* bodies[]);
+
+    // 装甲板齐射：到点把亮着的板沿各自朝向射出去，再推进飞行中的板（命中 / 飞完）。
+    void updatePlates(float dt, Body* bodies[]);
+
+    // 主动块（siphon / slam / beam / mine / boomerang / detonate / mark）：施放那一步统一在这里结算。
+    void castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodies[]);
+
+    // 崩地的体型回弹：到点把半径还原。
+    void updateGrow(float dt, Body* bodies[]);
+
+    // 地雷：点火、引信、爆炸、连锁。
+    void updateMines(float dt, Body* bodies[]);
+
+    // 一颗雷爆炸：范围伤害 + 击退 + 给 chainRadius 内还没点火的雷点火。
+    void explodeMine(const Mine& mine, Body* bodies[]);
+
+    // 回旋镖撞障碍判定（圆 vs 障碍，和 teleportRandom 同一套几何）。
+    bool boomerangBlocked(Vec2 pos, float radius) const;
+
+    // 回旋镖：去程 / 回程、命中、接回返还冷却、撞障碍消失。
+    void updateBoomerang(int index, float dt, Body* bodies[]);
+
+    // 腐蚀光环：范围内每秒掉血 + 叠毒层；离开光环 stackClear 秒后毒层清零。
+    void updateAura(float dt, Body* bodies[]);
+
+    // 落雷：计时 → 预警圈（可选跟人）→ 落地伤害。
+    void updateStrike(int index, float dt, Body* bodies[]);
+
+    // 一步之内的延迟伤害：先记「谁打谁多少」，步末统一走 applyDamage()。
+    // 为什么：update() 是「按球序号逐球」结算的，同一步里两个球的效果本该同时发生；
+    // 立刻结算会让 1 号位先扣血、先回血，镜像局（同一角色对同一角色）的胜负被序号决定。
+    // 延迟到步末之后，双方伤害都基于步初状态，同时死就是平局（HpRule 已经这么判）。
+    struct PendingHit {
+        int victimBodyId = -1;
+        float amount = 0.0f;
+        bool countsForCombo = true;
+        DamageSource source = DamageSource::Skill;
+        int sourceBodyId = -1;
+    };
+    void deferDamage(int victimBodyId, float amount, bool countsForCombo,
+                     DamageSource source = DamageSource::Skill, int sourceBodyId = -1);
+    // 结算这一步攒下的全部伤害；在 update() 末尾、判胜负之前调用。
+    void flushDeferred();
+
+    // 吸血回血也先记账、步末统一加。否则同一步里「谁先挨打」决定吸血管不管用：
+    // 先被打的那边还在满血，回血被上限吃掉，另一边就白赚一次治疗（镜像局又变成序号决定）。
+    struct PendingHeal {
+        int fighterIndex = -1;
+        float amount = 0.0f;
+    };
+    void flushHeals();
+
     EventBus& events_;
     World& world_;
     Arena& arena_;
@@ -210,6 +370,15 @@ private:
     HazardSystem hazards_;
     TrailField trails_;
     MeteorField meteors_;
+    std::vector<PlateShot> plateShots_;
+    std::vector<Mine> mines_;
+    // 本步攒下的伤害（见 PendingHit）。每步清空，容量按球数预留不用管。
+    std::vector<PendingHit> pendingHits_;
+    // 本步攒下的吸血回血（见 PendingHeal），在伤害全部结算之后再加。
+    std::vector<PendingHeal> pendingHeals_;
+    // true = 正在批量结算本步伤害：吸血回血先记账。false（外部直接调 applyDamage，比如
+    // 撞击事件或探针）就直接加，保持「伤害落地即回血」的老语义。
+    bool batchingHits_ = false;
     // 每个 hazard 模板只提示一次「这个 op 还没实现」，避免日志被刷屏
     std::vector<char> pickupOpWarned_;
     Rng* rng_ = nullptr;

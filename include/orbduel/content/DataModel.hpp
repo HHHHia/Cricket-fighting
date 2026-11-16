@@ -75,7 +75,8 @@ enum class ModifierOp {
     BounceBoost,
     Heal,
     Pierce,           // 贯穿：撞到对手不弹开、直接穿过，并按 value/minSpeed/push 结算
-    CooldownReset     // 清空主动技能的冷却（目前只有拾取物在用）
+    CooldownReset,    // 清空主动技能的冷却（目前只有拾取物在用）
+    WallGain          // 撞墙增值：墙反弹后再把速度乘 (1 + value)，value > 0 才生效
 };
 
 enum class Curve {
@@ -113,6 +114,9 @@ struct ModifierDef {
     float factor = 1.0f;
     float minSpeed = 0.0f;   // pierce：自身速度 ≥ 它才贯穿
     float push = 0.0f;       // pierce：穿过时给对手加的速度（沿碰撞法线）
+    // lifesteal：每 capWindow 秒最多回 cap 比例的自身最大 HP（0 = 不封顶）。
+    float cap = 0.0f;
+    float capWindow = 3.0f;
     Curve curve = Curve::Linear;
 };
 
@@ -242,6 +246,135 @@ struct OrbitDef {
     float damage = 14.0f;      // 碰一次对手掉多少血
     float push = 140.0f;       // 碰一次沿法线推开的速度
     float respawn = 2.5f;      // 撞掉之后多久补回来
+
+    // 接触冷却：> 0 时「碰到对手」不再消耗这块板，只让它进 contactCooldown 秒冷却
+    // （板还在身上转，只是这段时间不再结算接触伤害）。0 = 老行为（碰一次就消失、等 respawn）。
+    // 堡垒的装甲板需要它：板子被接触吃掉的话，齐射的那一刻「朝对手那块」恰好不在，
+    // 齐射会永远打不中贴身的目标（ADR-039）。
+    float contactCooldown = 0.0f;
+
+    // 齐射（可选）：每隔 launchInterval 秒，把当时还亮着的板沿各自朝向射出去；
+    // 射出去的板命中对手造成 launchDamage，然后按 respawn 补回（ADR-039）。
+    // launchInterval = 0 表示不齐射，退回纯环绕。
+    float launchInterval = 0.0f;  // 间隔（秒）；0 = 关闭
+    float launchSpeed = 700.0f;   // 飞出去的初速
+    float launchRange = 380.0f;   // 最远飞多远
+    float launchDamage = 7.0f;    // 命中一次掉多少血
+    float launchRadius = 12.0f;   // 板的判定半径
+};
+
+// 钩锁（主动）：朝对手甩出一根带链的钩子，命中后把对手往自己这边拽；
+// 对手撞到自己身上那一帧结算「眩晕 + 伤害」。伤害和眩晕都随本局成功撞中的次数成长（ADR-038）。
+// 只能挂在 cooldown 触发上（观战型没有玩家输入）。
+struct HookDef {
+    bool enabled = false;
+    float range = 720.0f;        // 钩子最远飞行距离（到点没碰到就消失）
+    float speed = 1300.0f;       // 钩头飞行速度
+    float radius = 16.0f;        // 钩头判定半径（再叠加对手身体半径）
+    float pullAccel = 2400.0f;   // 拽人时给对手的加速度（px/s²，恒定，不按质量缩放）
+    float pullSeconds = 1.2f;    // 一次拽最多持续多久
+    float pullMaxDist = 900.0f;  // 链子最长多长：超过就断（拽不动就放弃）
+    float damage = 45.0f;        // 撞上自己那一帧的伤害（起始值）
+    float stunSeconds = 0.7f;    // 眩晕时长（起始值）
+    float damageStep = 3.0f;     // 每成功撞中一次 +多少伤害
+    float damageMax = 90.0f;     // 伤害上限
+    float stunStep = 0.03f;      // 每成功撞中一次 +多少眩晕
+    float stunMax = 1.1f;        // 眩晕上限
+};
+
+// 虹吸（主动）：范围内每个对手掉 damage，自己回 selfHeal（每个命中目标各回一次，不封顶到 maxHp）。
+struct SiphonDef {
+    bool enabled = false;
+    float radius = 200.0f;
+    float damage = 16.0f;
+    float selfHeal = 16.0f;
+};
+
+// 崩地（主动）：原地 windup 秒（速度清零），然后以自己为圆心 AoE 一次；
+// 同一帧把自己放大 selfScale 倍、持续 selfScaleSeconds 秒（改的是 Body 半径，质量不动）。
+struct SlamDef {
+    bool enabled = false;
+    float windup = 0.8f;
+    float radius = 180.0f;
+    float damage = 25.0f;
+    float push = 240.0f;
+    float selfScale = 1.5f;
+    float selfScaleSeconds = 2.0f;
+};
+
+// 贯穿光束（主动）：windup 秒后沿瞄准方向打一条长 length、宽 width 的光束，
+// 命中造成 damage + 沿光束方向 push。路径上的灼烧带复用 trail 块（本技能同时写一个 trail）。
+struct BeamDef {
+    bool enabled = false;
+    float windup = 1.2f;
+    float length = 900.0f;
+    float width = 36.0f;
+    float damage = 30.0f;
+    float push = 180.0f;
+};
+
+// 布雷（主动）：每放一次丢一颗雷，同一时间最多 maxAlive 颗（超了拆最老的）。
+// 对手进入 triggerRadius + 身体半径 后点火，fuse 秒后爆炸：blastRadius 内 damage + push。
+// 连锁：一颗炸了会立刻给 chainRadius 内的其他雷点火。自己踩不炸 —— 只认对手。
+struct MineDef {
+    bool enabled = false;
+    int maxAlive = 3;
+    float triggerRadius = 90.0f;
+    float fuse = 0.4f;
+    float blastRadius = 140.0f;
+    float damage = 35.0f;
+    float push = 200.0f;
+    float chainRadius = 120.0f;
+};
+
+// 回旋镖（主动）：飞 range（距离，不是时间）或命中后折返；去程 / 回程各 damage。
+// 自己接回：返还 catchRefund 比例的剩余冷却，下一发伤害 ×(1 + catchBonus)。
+// 撞到障碍：直接消失，不返还、也不算接回。
+struct BoomerangDef {
+    bool enabled = false;
+    float range = 500.0f;
+    float speed = 900.0f;
+    float radius = 18.0f;
+    float damage = 25.0f;
+    float catchBonus = 0.4f;
+    float catchRefund = 0.4f;
+};
+
+// 腐蚀光环（被动）：radius 内对手每秒掉 dps；待在光环里每 stackInterval 秒叠一层毒（上限 stackMax）。
+// 离开光环 stackClear 秒后毒层清零（余毒）。
+struct AuraDef {
+    bool enabled = false;
+    float radius = 200.0f;
+    float dps = 6.0f;
+    float stackInterval = 1.0f;
+    int stackMax = 4;
+    float stackClear = 2.0f;
+};
+
+// 疫爆（主动）：引爆 radius 内每个对手身上的毒层，每层 damagePerStack（最多 maxStacks 层），引爆后清空。
+struct DetonateDef {
+    bool enabled = false;
+    float radius = 200.0f;
+    float damagePerStack = 8.0f;
+    int maxStacks = 4;
+};
+
+// 落雷（被动）：每 interval 秒在对手位置亮 warnTime 秒预警圈（radius），到时砸 damage。
+// follow = true：预警圈跟着对手走（跑不掉，靠冷却限频）；false：钉在亮圈时的位置（能躲）。
+struct StrikeDef {
+    bool enabled = false;
+    float interval = 5.0f;
+    float warnTime = 0.8f;
+    float radius = 90.0f;
+    float damage = 28.0f;
+    bool follow = true;
+};
+
+// 定罪（主动）：标记最近的一个对手 seconds 秒，期间它受到的非环境伤害 ×damageScale。
+struct MarkDef {
+    bool enabled = false;
+    float seconds = 4.0f;
+    float damageScale = 1.2f;
 };
 
 struct SkillDef {
@@ -258,11 +391,24 @@ struct SkillDef {
     BurstDef burst;
     MeteorDef meteor;
     OrbitDef orbit;
+    HookDef hook;
+    SiphonDef siphon;
+    SlamDef slam;
+    BeamDef beam;
+    MineDef mine;
+    BoomerangDef boomerang;
+    AuraDef aura;
+    DetonateDef detonate;
+    StrikeDef strike;
+    MarkDef mark;
     std::vector<ModifierDef> modifiers;
     std::vector<VfxDef> vfx;
     bool stackRefresh = true;
     int priority = 10;
     std::string sourceFile;      // 例如 "skills/dash.json"
+    // 施放音色（ADR-041）：空 = 不出声（默认）。只认引擎内置的几个 id
+    // （laser / energy / dark），内容包暂时不能自带音频文件。
+    std::string sfx;
 };
 
 // 主动技能 = 会被「放」一次、有施放动作/冷却的：cooldown / manual。

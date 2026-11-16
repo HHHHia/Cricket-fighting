@@ -88,7 +88,7 @@ function CheckColor($obj, [string]$name, [string]$src) {
 
 # ---------------------------------------------------------------------------
 $SkillKinds = @('cooldown', 'on_hit', 'on_hit_by', 'on_low_hp', 'on_wall_bounce', 'manual', 'passive')
-$SkillOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'resize', 'bounce_boost', 'heal', 'pierce')
+$SkillOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'resize', 'bounce_boost', 'heal', 'pierce', 'wall_gain')
 $VfxTypes = @('trail', 'burst', 'ring', 'flash', 'screen_shake', 'hit_stop')
 $VfxOns = @('cast', 'hit', 'expire')
 # 地图随机事件（ADR-023）：kind 决定用哪些字段，op 复用技能那套修饰器
@@ -249,8 +249,23 @@ if (Test-Path $SkillDir) {
         $burst = Prop $d 'burst'
         $meteor = Prop $d 'meteor'
         $orbit = Prop $d 'orbit'
-        if ($mods.Count -eq 0 -and $null -eq $charge -and $null -eq $gravity -and $null -eq $omnipull -and $null -eq $trail -and $null -eq $burst -and $null -eq $meteor -and $null -eq $orbit) {
-            Fail $src "modifiers 不能为空（没有 charge/gravity/omnipull/trail/burst/meteor/orbit 时）"
+        $hook = Prop $d 'hook'
+        $siphon = Prop $d 'siphon'
+        $slam = Prop $d 'slam'
+        $beam = Prop $d 'beam'
+        $mine = Prop $d 'mine'
+        $boomerang = Prop $d 'boomerang'
+        $aura = Prop $d 'aura'
+        $detonate = Prop $d 'detonate'
+        $strike = Prop $d 'strike'
+        $mark = Prop $d 'mark'
+        $hasBlock = $null -ne $charge -or $null -ne $gravity -or $null -ne $omnipull -or
+            $null -ne $trail -or $null -ne $burst -or $null -ne $meteor -or $null -ne $orbit -or
+            $null -ne $hook -or $null -ne $siphon -or $null -ne $slam -or $null -ne $beam -or
+            $null -ne $mine -or $null -ne $boomerang -or $null -ne $aura -or
+            $null -ne $detonate -or $null -ne $strike -or $null -ne $mark
+        if ($mods.Count -eq 0 -and -not $hasBlock) {
+            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/slam/beam/mine/boomerang/aura/detonate/strike/mark）"
         }
         foreach ($m in $mods) {
             if ($null -eq $m) { continue }
@@ -264,6 +279,11 @@ if (Test-Path $SkillDir) {
             if ($op -eq 'pierce' -and [double](Prop $m 'value') -le 0) {
                 Fail $src "pierce 的 value（每次穿过的伤害）必须大于 0"
             }
+            if ($op -eq 'wall_gain' -and ([double](Prop $m 'value') -lt 0 -or [double](Prop $m 'value') -gt 0.5)) {
+                Fail $src "wall_gain 的 value（撞墙增速比例）必须落在 0~0.5"
+            }
+            InRange $m 'cap' 0.0 1.0 $src
+            InRange $m 'capWindow' 0.0 60 $src
         }
 
         if ($null -ne $gravity) {
@@ -373,11 +393,115 @@ if (Test-Path $SkillDir) {
             InRange $orbit 'damage' 0 500 $src
             InRange $orbit 'push' 0 600 $src
             InRange $orbit 'respawn' 0 30 $src
+            InRange $orbit 'contactCooldown' 0 30 $src
+            InRange $orbit 'launchInterval' 0 30 $src
+            InRange $orbit 'launchSpeed' 0 3000 $src
+            InRange $orbit 'launchRange' 0 2000 $src
+            InRange $orbit 'launchDamage' 0 500 $src
+            InRange $orbit 'launchRadius' 0 60 $src
+            if ([double](Prop $orbit 'launchInterval') -gt 0) {
+                if ([double](Prop $orbit 'launchSpeed') -le 0) {
+                    Fail $src "orbit.launchSpeed 必须大于 0（否则板射不出去）"
+                }
+                if ([double](Prop $orbit 'launchRange') -le 0) {
+                    Fail $src "orbit.launchRange 必须大于 0（否则板一出膛就消失）"
+                }
+            }
             $orbCount = Prop $orbit 'count'
             $orbMax = Prop $orbit 'countMax'
             if ($null -ne $orbCount -and $null -ne $orbMax -and [int]$orbMax -lt [int]$orbCount) {
                 Fail $src "orbit.countMax 不能小于 count（否则球会越打越少）"
             }
+        }
+
+        if ($null -ne $hook) {
+            InRange $hook 'range' 1 2000 $src
+            InRange $hook 'speed' 1 3000 $src
+            InRange $hook 'radius' 1 60 $src
+            InRange $hook 'pullAccel' 1 6000 $src
+            InRange $hook 'pullSeconds' 0.05 3 $src
+            InRange $hook 'pullMaxDist' 0 3000 $src
+            InRange $hook 'damage' 0 500 $src
+            InRange $hook 'stunSeconds' 0 3 $src
+            InRange $hook 'damageStep' 0 100 $src
+            InRange $hook 'damageMax' 0 1000 $src
+            InRange $hook 'stunStep' 0 0.5 $src
+            InRange $hook 'stunMax' 0 5 $src
+            if ($SkillTriggerKinds[$id] -ne 'cooldown') {
+                Fail $src "hook 只能配 trigger.kind = cooldown"
+            }
+            if ([double](Prop $hook 'damageMax') -lt [double](Prop $hook 'damage')) {
+                Fail $src "hook.damageMax 不能小于 damage（否则伤害不成长）"
+            }
+            if ([double](Prop $hook 'stunMax') -lt [double](Prop $hook 'stunSeconds')) {
+                Fail $src "hook.stunMax 不能小于 stunSeconds（否则眩晕不成长）"
+            }
+        }
+
+        # ---- ADR-040 的九个新块 ----
+        if (($null -ne $siphon -or $null -ne $slam -or $null -ne $beam -or $null -ne $mine -or
+             $null -ne $boomerang -or $null -ne $detonate -or $null -ne $mark) -and
+            $SkillTriggerKinds[$id] -ne 'cooldown') {
+            Fail $src "siphon/slam/beam/mine/boomerang/detonate/mark 只能配 trigger.kind = cooldown"
+        }
+        if ($null -ne $siphon) {
+            InRange $siphon 'radius' 1 2000 $src
+            InRange $siphon 'damage' 0 500 $src
+            InRange $siphon 'selfHeal' 0 500 $src
+        }
+        if ($null -ne $slam) {
+            InRange $slam 'windup' 0 10 $src
+            InRange $slam 'radius' 1 1000 $src
+            InRange $slam 'damage' 0 500 $src
+            InRange $slam 'push' 0 1000 $src
+            InRange $slam 'selfScale' 1 2 $src
+            InRange $slam 'selfScaleSeconds' 0 10 $src
+        }
+        if ($null -ne $beam) {
+            InRange $beam 'windup' 0 10 $src
+            InRange $beam 'length' 1 4000 $src
+            InRange $beam 'width' 1 400 $src
+            InRange $beam 'damage' 0 500 $src
+            InRange $beam 'push' 0 1000 $src
+        }
+        if ($null -ne $mine) {
+            InRange $mine 'maxAlive' 1 8 $src
+            InRange $mine 'triggerRadius' 1 500 $src
+            InRange $mine 'fuse' 0 5 $src
+            InRange $mine 'blastRadius' 1 600 $src
+            InRange $mine 'damage' 0 500 $src
+            InRange $mine 'push' 0 1000 $src
+            InRange $mine 'chainRadius' 0 600 $src
+        }
+        if ($null -ne $boomerang) {
+            InRange $boomerang 'range' 1 2000 $src
+            InRange $boomerang 'speed' 1 3000 $src
+            InRange $boomerang 'radius' 1 60 $src
+            InRange $boomerang 'damage' 0 500 $src
+            InRange $boomerang 'catchBonus' 0 4 $src
+            InRange $boomerang 'catchRefund' 0 1 $src
+        }
+        if ($null -ne $aura) {
+            InRange $aura 'radius' 1 1000 $src
+            InRange $aura 'dps' 0 100 $src
+            InRange $aura 'stackInterval' 0.05 10 $src
+            InRange $aura 'stackMax' 1 20 $src
+            InRange $aura 'stackClear' 0 30 $src
+        }
+        if ($null -ne $detonate) {
+            InRange $detonate 'radius' 1 1000 $src
+            InRange $detonate 'damagePerStack' 0 500 $src
+            InRange $detonate 'maxStacks' 1 20 $src
+        }
+        if ($null -ne $strike) {
+            InRange $strike 'interval' 0.1 120 $src
+            InRange $strike 'warnTime' 0.05 10 $src
+            InRange $strike 'radius' 1 600 $src
+            InRange $strike 'damage' 0 500 $src
+        }
+        if ($null -ne $mark) {
+            InRange $mark 'seconds' 0.1 60 $src
+            InRange $mark 'damageScale' 1 5 $src
         }
 
         $vfxs = ArrOf $d 'vfx'

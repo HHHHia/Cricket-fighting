@@ -39,6 +39,10 @@ void SkillSystem::reset() {
     elapsed_ = 0.0f;
     trailCastPending_ = nullptr;
     meteorCastPending_ = nullptr;
+    hookCastPending_ = nullptr;
+    castPending_ = nullptr;
+    castDir_ = Vec2{1.0f, 0.0f};
+    shieldPending_ = nullptr;
 }
 
 void SkillSystem::attach(int bodyId, const std::vector<const SkillDef*>& skills) {
@@ -46,6 +50,10 @@ void SkillSystem::attach(int bodyId, const std::vector<const SkillDef*>& skills)
     elapsed_ = 0.0f;
     trailCastPending_ = nullptr;
     meteorCastPending_ = nullptr;
+    hookCastPending_ = nullptr;
+    castPending_ = nullptr;
+    castDir_ = Vec2{1.0f, 0.0f};
+    shieldPending_ = nullptr;
     states_.clear();
     for (const SkillDef* def : skills) {
         if (def == nullptr) {
@@ -122,6 +130,20 @@ void SkillSystem::update(float dt,
             continue;
         }
 
+        if (state.winding) {
+            // 原地前摇：速度清零（和蓄力同一套观感），光束每步重新瞄准
+            state.windupLeft -= dt;
+            self.vel = Vec2{0.0f, 0.0f};
+            if (state.def->beam.enabled) {
+                state.aimDir = aimAt(self, enemy, 0.1f);
+            }
+            if (state.windupLeft <= 0.0f) {
+                state.winding = false;
+                cast(static_cast<int>(i), self, events);
+            }
+            continue;
+        }
+
         if (state.cooldownLeft > 0.0f || state.def->trigger.kind != TriggerKind::Cooldown) {
             continue;
         }
@@ -147,6 +169,22 @@ void SkillSystem::update(float dt,
             event.value = static_cast<float>(i);
             events.publish(event);
             log::info("omnipull start: " + state.def->id);
+            continue;
+        }
+
+        // 崩地 / 贯穿光束：先原地站 windup 秒，时间到了才走 cast 那一套（pending 由 Match 取走）
+        if (state.def->slam.enabled || state.def->beam.enabled) {
+            const float windup = state.def->slam.enabled ? state.def->slam.windup
+                                                         : state.def->beam.windup;
+            if (windup <= 0.0f) {
+                cast(static_cast<int>(i), self, events);
+                continue;
+            }
+            state.winding = true;
+            state.windupLeft = windup;
+            state.aimDir = aimAt(self, enemy, 0.1f);
+            self.vel = Vec2{0.0f, 0.0f};
+            log::info("windup start: " + state.def->id);
             continue;
         }
 
@@ -209,7 +247,17 @@ void SkillSystem::release(int slot, Body& self, EventBus& events) {
 
 void SkillSystem::interruptCharge() {
     for (SkillState& state : states_) {
-        if (!state.charging || state.def == nullptr) {
+        if (state.def == nullptr) {
+            continue;
+        }
+        if (state.winding) {
+            state.winding = false;
+            state.windupLeft = 0.0f;
+            state.cooldownLeft = std::max(0.25f, state.def->trigger.cooldown);
+            log::info("windup interrupted: " + state.def->id);
+            continue;
+        }
+        if (!state.charging) {
             continue;
         }
         // 放够次数之后就打不断了
@@ -308,6 +356,46 @@ bool SkillSystem::consumeMeteorCast(const SkillDef*& out) {
     return true;
 }
 
+bool SkillSystem::consumeHookCast(const SkillDef*& out) {
+    if (hookCastPending_ == nullptr) {
+        return false;
+    }
+    out = hookCastPending_;
+    hookCastPending_ = nullptr;
+    return true;
+}
+
+bool SkillSystem::consumeCast(const SkillDef*& out, Vec2& dir) {
+    if (castPending_ == nullptr) {
+        return false;
+    }
+    out = castPending_;
+    dir = castDir_;
+    castPending_ = nullptr;
+    return true;
+}
+
+bool SkillSystem::consumeShieldCast(const ModifierDef*& out) {
+    if (shieldPending_ == nullptr) {
+        return false;
+    }
+    out = shieldPending_;
+    shieldPending_ = nullptr;
+    return true;
+}
+
+void SkillSystem::scaleCooldown(const SkillDef* def, float factor) {
+    if (def == nullptr) {
+        return;
+    }
+    const float keep = clampf(factor, 0.0f, 1.0f);
+    for (SkillState& state : states_) {
+        if (state.def == def) {
+            state.cooldownLeft *= keep;
+        }
+    }
+}
+
 void SkillSystem::resetCooldowns() {
     for (SkillState& state : states_) {
         state.cooldownLeft = 0.0f;
@@ -333,7 +421,12 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
             self.vel += direction * modifier.value;
             appliedAny = true;
         }
-        // 其余原语（shield / lifesteal / slow_field / teleport / resize / bounce_boost）
+        if (modifier.op == ModifierOp::Shield) {
+            // 护盾点数与时限存在 Fighter 里，等 Match 取走
+            shieldPending_ = &modifier;
+            appliedAny = true;
+        }
+        // 其余原语（lifesteal / slow_field / teleport / resize / bounce_boost）
         // 需要 Match 的上下文，MVP 先留空，下一步接（见 docs/STATUS.md）。
     }
 
@@ -341,14 +434,30 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     state.active = true;
     state.activeLeft = 0.25f;
 
-    // 铺痕技能：把定义挂起来，等 Match 在场上铺一块（不在这里改世界）
-    if (state.def->trail.enabled) {
+    // 铺痕技能：把定义挂起来，等 Match 在场上铺一块（不在这里改世界）。
+    // 光束的灼烧带由 Match 沿光束铺，不走这条「脚下铺一块」。
+    if (state.def->trail.enabled && !state.def->beam.enabled) {
         trailCastPending_ = state.def;
+    }
+
+    // 主动块（虹吸 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪）：挂起来，等 Match 结算
+    const bool activeBlock = state.def->siphon.enabled || state.def->slam.enabled ||
+                             state.def->beam.enabled || state.def->mine.enabled ||
+                             state.def->boomerang.enabled || state.def->detonate.enabled ||
+                             state.def->mark.enabled;
+    if (activeBlock) {
+        castPending_ = state.def;
+        castDir_ = state.aimDir;
     }
 
     // 火雨技能：同样挂起来，等 Match 把一整轮火球排进 MeteorField
     if (state.def->meteor.enabled) {
         meteorCastPending_ = state.def;
+    }
+
+    // 钩锁：挂起来，等 Match 从自己身上甩出钩头（飞行、拉拽、眩晕都在 Match 里）
+    if (state.def->hook.enabled) {
+        hookCastPending_ = state.def;
     }
 
     Event event;
@@ -359,7 +468,7 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     events.publish(event);
 
     if (!appliedAny && !state.def->charge.enabled && !state.def->trail.enabled &&
-        !state.def->meteor.enabled) {
+        !state.def->meteor.enabled && !state.def->hook.enabled && !activeBlock) {
         static std::set<std::string> warned;
         if (warned.insert(state.def->id).second) {
             log::warn("skill '" + state.def->id + "' 的原语在 MVP 里还没实现");
@@ -367,10 +476,31 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     }
 }
 
-void SkillSystem::onEvent(const Event& event, Body& self) {
-    (void)event;
-    (void)self;
-    // on_hit / on_hit_by 等事件触发留给下一步；当前只有 Cooldown 生效。
+void SkillSystem::onEvent(const Event& event, Body& self, EventBus& events) {
+    if (event.type != EventType::Hit) {
+        return;
+    }
+    // 球-球相撞是**双向**的：两个球都撞了对方、也都被对方撞。World 的 Hit 事件只是随手
+    // 定了个 a / b（按球序号），把它当「谁是攻击者」会让 1 号位永远不触发 on_hit_by、
+    // 2 号位永远不触发 on_hit —— 镜像局（同一角色对同一角色）就成了序号决定胜负。
+    // 所以这里只判「我在不在这次相撞里」，on_hit / on_hit_by 都按这个口径触发。
+    if (event.a != bodyId_ && event.b != bodyId_) {
+        return;
+    }
+    for (std::size_t i = 0; i < states_.size(); ++i) {
+        SkillState& state = states_[i];
+        if (state.def == nullptr) {
+            continue;
+        }
+        const TriggerKind kind = state.def->trigger.kind;
+        if (kind != TriggerKind::OnHit && kind != TriggerKind::OnHitBy) {
+            continue;
+        }
+        if (state.cooldownLeft > 0.0f) {
+            continue;
+        }
+        cast(static_cast<int>(i), self, events);
+    }
 }
 
 const std::vector<SkillState>& SkillSystem::states() const { return states_; }

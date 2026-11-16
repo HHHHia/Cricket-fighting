@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, phasePush, ghost, active }` |
+| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
 | `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()` |
@@ -40,6 +40,8 @@
     `Hit` 事件照发（只算刚接触那一步），所以穿透不是「隐身」，撞击伤害对双方都成立。
 11. 墙反弹的恢复系数 = `min(1, 全局 wallRestitution + Body.wallBounceBoost)`；
     只作用于**场地边界**，不影响障碍与球-球碰撞。`wallBounceBoost` 由 `match` 每步写入。
+    反弹之后再乘 `(1 + Body.wallGain)`（`> 0` 时撞墙不衰减反而加速，方向不变），
+    超出的速度由每步开头的 `maxSpeed` 夹紧兜住。`wallGain` 同样由 `match` 写入。
 12. `Arena::update(dt)` 返回本步被缩圈压出边界的障碍**副本**（已经从场地移除），
     副本带 `id` 与实际位置 —— 调用方要用它发 `ObstacleCrushed`，压碎爆伤靠这个位置当圆心。
     返回 id 是不够的：障碍那一刻已经被 erase 了。

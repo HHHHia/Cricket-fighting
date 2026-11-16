@@ -31,6 +31,8 @@ struct Options {
     float speed = 1.0f;         // 起始倍速（1/2/4/8 档；对局中还可点按钮切）
     bool fullscreen = false;    // 启动即全屏（--fullscreen；对局中 F11 也能切）
     int fighters = 2;           // 一局几个球（--ffa N；2 = 传统 1v1）
+    bool noAudio = false;       // 不初始化音频（--no-audio；headless / 截图模式本来就不开）
+    bool audioLog = false;      // 每放一次音效打一行日志（--audio-log，回归用）
 };
 
 class Game {

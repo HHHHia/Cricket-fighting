@@ -46,10 +46,21 @@ if (-not $Generator) {
 }
 
 $cache = Join-Path $Build 'CMakeCache.txt'
-if (-not (Test-Path $cache)) {
+$cacheExists = Test-Path $cache
+$needConfigure = -not $cacheExists
+if ($cacheExists) {
+    # CMakeLists.txt 动过（新增 target、改源文件列表）就必须重跑 configure：否则 build.ninja
+    # 里没有新 target，构建照样「成功」，产物却永远停在旧版本。
+    # 2026-11-16 踩过：orbduel_tournament 的 target 加了，但 build/ 没重配，采集器一直是
+    # 手工编的旧 exe，胜率数字和对账全错。
+    $listsTime = (Get-Item (Join-Path $Root 'CMakeLists.txt')).LastWriteTimeUtc
+    $needConfigure = $listsTime -gt (Get-Item $cache).LastWriteTimeUtc
+}
+if ($needConfigure) {
     Write-Host "配置构建目录: $Build" -ForegroundColor Cyan
     $cmakeArgs = @('-S', $Root, '-B', $Build, "-DCMAKE_BUILD_TYPE=$BuildType")
-    if ($Generator) { $cmakeArgs += @('-G', $Generator) }
+    # 已有 cache 时不传 -G：让 CMake 沿用原来的生成器，传错会直接报错
+    if ($Generator -and -not $cacheExists) { $cmakeArgs += @('-G', $Generator) }
     & $CMake @cmakeArgs
     if ($LASTEXITCODE -ne 0) { Write-Host 'cmake configure 失败' -ForegroundColor Red; exit 2 }
 }

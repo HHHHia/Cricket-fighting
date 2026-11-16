@@ -60,6 +60,7 @@ Magma（熔岩，165 血）靠火活命：被动「熔火环」有 4 颗熔岩�
 `%LOCALAPPDATA%\OrbDuel\events.json`（写不进去退到 exe 目录的 `user\events.json`），**下一局**生效。
 对局中屏幕底部中央有个 `SPEED` 按钮：点一下按 1x → 2x → 4x → 8x → 1x 循环，整局（物理、技能冷却、缩圈、特效）一起快进；结算画面仍停满 5 秒真实时间。
 窗口可以随便拖大小，按 `F11`（或启动加 `--fullscreen`）切全屏；画面始终按 16:9 等比缩放居中，窗口比例不对时两侧留黑边，不改游戏逻辑。
+**声音**（ADR-041）：撞墙 / 轻·重撞击 / 技能命中与爆开 / KO / 开场与结算都有音效，菜单与对局各有一段可无缝循环的 BGM（自制 CC0，`tools/make_sfx.py` 生成）；主菜单右上角 `SOUND` 按钮循环 `OFF / 33% / 66% / 100%`，对局里按 `M` 一键静音，音量存到 `%LOCALAPPDATA%\OrbDuel\sound.json`；8 倍速下音效按 1x 节奏限流；没声卡或内容缺音频文件时自动静音照常玩（`SDL2_mixer.dll` 和其他 SDL2 DLL 一样必须跟 exe 同目录，CMake 会自动拷）。
 
 ![screenshot](docs/screenshot.png)
 
@@ -76,6 +77,8 @@ Magma（熔岩，165 血）靠火活命：被动「熔火环」有 4 颗熔岩�
 | `--headless`                   | 隐藏窗口跑逻辑（跳过菜单；仍需图形/渲染驱动，CI 无显卡会失败） |
 | `--no-menu`                    | 跳过主菜单，直接开局（脚本用） |
 | `--lang <en\|zh>`              | 界面语言（菜单 / HUD / 名字），默认 `en`；`zh` 需要系统中文字体；菜单右上角按钮可热切换 |
+| `--no-audio`                   | 静音启动（不初始化音频，录屏 / 排查用） |
+| `--audio-log`                  | 每放一次音效打一行日志（回归 / 调音量用） |
 
 ## 内容长什么样 / What content looks like
 
@@ -113,7 +116,7 @@ content/characters/lancer/
 ## 技术栈 / Stack
 
 - C++17，CMake + Ninja
-- SDL2 2.32.10 + SDL2_image + SDL2_ttf（动态链接，MinGW / MSVC 两套预编译包，DLL 自动拷贝；MSVC 那套是 32 位）
+- SDL2 2.32.10 + SDL2_image + SDL2_ttf + SDL2_mixer（动态链接，MinGW / MSVC 两套预编译包，DLL 自动拷贝；MSVC 那套是 32 位）
 - 自研圆-圆物理（无重力、固定步长 120 Hz、seeded 随机）
 
 ## 作者 / Author

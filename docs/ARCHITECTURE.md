@@ -28,17 +28,18 @@
 │ game      装配、主循环、输入、场景切换          │  ← 唯一知道"这是一局游戏"的地方
 ├──────────────────────┬────────────────────────┤
 │ editor   地图编辑器    │ io       用户偏好落盘  │
-├──────────────────────┴────────────────────────┤
+├──────────────────────┼────────────────────────┤
 │ match     HP、伤害、连击、技能冷却、缩圈、防僵局 │  ← 规则层，不画东西
-├──────────────────────┬────────────────────────┤
+├──────────────────────┼────────────────────────┤
 │ physics               │ render                 │
 │ 圆体、弹性碰撞、场地   │ SDL2 封装、精灵、粒子   │
 │                       │ ui/ 控件、文案、玻璃卡  │
-├──────────────────────┴────────────────────────┤
+├──────────────────────┼────────────────────────┤
 │ content   JSON 模型、加载、校验、热重载          │
-├───────────────────────────────────────────────┤
+├──────────────────────┼────────────────────────┤
 │ core      Vec2/Rect、固定步长时钟、RNG、事件总线 │
-└───────────────────────────────────────────────┘
+└──────────────────────┴────────────────────────┘
+                       audio：SDL2_mixer 音效 + BGM（只依赖 core）
 ```
 
 **依赖只能向下。** 反向依赖一律视为设计错误。
@@ -49,6 +50,7 @@
 - `render` 不推进物理、不改状态，只读。`render/ui/` 是菜单和编辑器共用的控件工具箱（私有头，不进 `include/`）。
 - `editor` 只改内存里的 `MapDraft`，落盘走 `content/MapWriter`；不推进时钟、不认识对局规则（ADR-035）。
 - `io` 只管「读 / 写用户偏好文件」；文件坏了退回默认、写不进去只记日志，不挡启动（ADR-035）。
+- `audio` 和 `render` 一样是表现层：只吃事件总线，不认识 `Match` / 内容规则；没声卡时整层降级为静音（ADR-041）。
 
 ## 3. 一帧的生命周期
 
@@ -63,7 +65,8 @@ frame(frameSeconds)
  │   ├─ World.step(dt)                  # 积分 → 碰撞检测 → 碰撞响应 → 产生事件
  │   ├─ Zone.update(dt)                 # 缩圈计时、Arena 插值、障碍碎裂
  │   ├─ EventBus.dispatch()             # 统一派发本步产生的事件
- │   └─ Match.onEvent(e) / Fx 的事件订阅 # 结算伤害、播特效
+ │   └─ Match.onEvent(e) / Fx / Audio 的事件订阅 # 结算伤害、播特效、出声
+ ├─ Audio.setBgm(按当前屏幕)             # 幂等：菜单曲 / 对局曲 / 静音
  ├─ Renderer.beginFrame()
  ├─ 画背景 → 障碍 → 球 → 粒子 → HUD（调试层未实现）
  └─ Renderer.endFrame()
@@ -167,13 +170,15 @@ target  目标矩形（缩圈时被设置）
 
 | 事件 | 载荷 | 谁发 | 谁关心 |
 |---|---|---|---|
-| `hit` | 双方 id、接触点、相对速度 | physics | match（结算）、fx（火花/震屏）、hud |
-| `wall_bounce` | 球 id、位置、速度 | physics | fx（拖尾/灰尘） |
+| `hit` | 双方 id、接触点、相对速度 | physics | match（结算）、fx（火花/震屏）、audio（轻/重撞击）、hud |
+| `wall_bounce` | 球 id、位置、速度 | physics | fx（拖尾/灰尘）、audio（撞墙） |
 | `obstacle_crushed` | 障碍 id、位置 | zone | fx（碎裂） |
 | `skill_cast` | 施法者 id、技能 id | match | fx（光环/拖尾）、hud（冷却条） |
-| `skill_expire` | 施法者 id、中心点、半径 | match（大招炸完） | fx（爆炸环/粒子/震屏） |
-| `zone_shrink` | 新矩形、档位 | zone | fx（边界红光）、hud（警告） |
-| `death` | 球 id | match | game（结算） |
+| `skill_expire` | 施法者 id、中心点、半径 | match（大招炸完） | fx（爆炸环/粒子/震屏）、audio |
+| `skill_impact` | 施法者 id、命中点、半径 | match（火球落地 / 小珠撞人一类） | fx、audio |
+| `zone_shrink` | 新矩形、档位 | zone（**至今没人 publish**） | fx（边界红光）、hud（警告） |
+| `death` | 球 id | match | game（结算）、audio（KO 音） |
+| `round_end` | 胜者 id（-1 = 平局） | match（一局结束） | game（结算页）、fx、audio（胜利/低沉旋律） |
 
 **"技能特效怎么盖在角色身上"的答案**：
 
@@ -218,6 +223,8 @@ target  目标矩形（缩圈时被设置）
 | 新的场地实体（会留在场上、有生命期） | 参照 `match/Trail.hpp`：只回答问题，不改 `Body`，由 `Match` 施加效果 | 否 |
 | 不在地面上的东西（坠落物 / 绕身物） | 参照 `match/Meteor.hpp`（`MeteorField` 只管时间与位置，伤害归 `Match`）与 `Fighter.orbit`（纯极坐标跟随，不进物理） | 否 |
 | 换渲染后端 | `render/` 整个目录 | 是（有意为之，见 ADR-002） |
+| 换音频后端 | `audio/` 整个目录（`Audio.hpp` 里没有 SDL 类型） | 否，只动 `Audio.cpp` |
+| 加一个音效 | 文件放 `content/audio/orbduel/sfx/`，`Audio.cpp` 的表里加一行 + 需要的话扩 `Sfx` | 是，但只有一处 |
 | 游戏内编辑器 | `editor/`（2026-11-15 已拆成独立模块，见 ADR-035） | 否 |
 
 > 玩家操作**不在计划里**（ADR-016）：`game/Input.hpp` 的接口只是预留，不排期。
@@ -238,10 +245,11 @@ orbduel/
 │   ├── match/      Match MatchRule StallGuard Zone Skill Hazard Trail Meteor Limits
 │   ├── editor/     MapEditor
 │   └── game/       Game Menu BackgroundBalls Input
-├── src/                        实现（各模块 .cpp，共 27 个）
+├── src/                        实现（各模块 .cpp，共 28 个）
 │   ├── render/ui/              菜单 / 编辑器共用的控件箱（私有头：GlassCard UiText Widgets）
+│   ├── audio/                  音效与 BGM（私有头：Audio.hpp）
 │   └── io/                     用户偏好落盘（私有头：UserSettings）
-├── content/                    数据包 + schema
+├── content/                    数据包 + schema（音效在 content/audio/）
 ├── docs/                       文档
 ├── tools/                      校验脚本 + 探针（probes/，不参与构建）
 └── third_party/sdl2/          离线预编译（mingw / msvc）

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 #include "orbduel/content/DataModel.hpp"
 #include "orbduel/core/Event.hpp"
@@ -38,8 +39,21 @@ const char* opName(ModifierOp op) {
         case ModifierOp::Heal: return "heal";
         case ModifierOp::Pierce: return "pierce";
         case ModifierOp::CooldownReset: return "cooldown_reset";
+        case ModifierOp::WallGain: return "wall_gain";
     }
     return "?";
+}
+
+// 点到线段的距离：光束命中判定用（宽 36 的矩形按「线段 + 半宽」判，别真去建多边形）。
+float pointSegmentDist(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 ab = b - a;
+    const float len2 = ab.x * ab.x + ab.y * ab.y;
+    if (len2 < 1e-4f) {
+        return lengthOf(p - a);
+    }
+    float t = ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2;
+    t = clampf(t, 0.0f, 1.0f);
+    return lengthOf(p - (a + ab * t));
 }
 
 } // namespace
@@ -68,7 +82,8 @@ void Match::setRule(std::unique_ptr<IMatchRule> rule) {
 void Match::setup(const std::vector<const CharacterDef*>& defs,
                   const MapDef& map,
                   const ContentPack& pack,
-                  Rng& rng) {
+                  Rng& rng,
+                  const std::vector<int>& teams) {
     world_.clear();
     for (SkillSystem& skills : skills_) {
         skills.reset();
@@ -276,11 +291,12 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         Fighter& fighter = fighters_[i];
         fighter = Fighter{};
         fighter.bodyId = bodyId;
-        fighter.team = i;  // 自由混战：每个球自成一队（团队战在这里改成同一队号）
+        fighter.team = i < static_cast<int>(teams.size()) ? teams[static_cast<std::size_t>(i)] : i;
         fighter.def = &def;
         fighter.hp = def.stats.maxHp;
         fighter.maxHp = def.stats.maxHp;
         fighter.alive = true;
+        fighter.baseRadius = def.hitbox.radius;
 
         std::vector<const SkillDef*> skillDefs;
         for (const std::string& skillId : def.skills) {
@@ -314,10 +330,34 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 fighter.orbitEnabled = true;
                 fighter.orbitAngle = 0.0f;
                 fighter.orbCap = std::max(1, std::min(skill->orbit.count, kMaxOrbitSlots));
+                fighter.launchTimer = skill->orbit.launchInterval;
                 for (int slot = 0; slot < kMaxOrbitSlots; ++slot) {
                     fighter.orbSpent[slot] = false;
                     fighter.orbRespawn[slot] = 0.0f;
                 }
+            }
+            // 钩锁：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
+            if (skill->hook.enabled && !fighter.hookEnabled) {
+                fighter.hook = skill->hook;
+                fighter.hookEnabled = true;
+                fighter.hookSkill = skill;
+            }
+            // 腐蚀光环（被动）：开局读一次参数
+            if (skill->aura.enabled && !fighter.auraEnabled) {
+                fighter.aura = skill->aura;
+                fighter.auraEnabled = true;
+            }
+            // 落雷（被动）：开局读一次参数，第一发从 interval 之后开始
+            if (skill->strike.enabled && !fighter.strikeEnabled) {
+                fighter.strike = skill->strike;
+                fighter.strikeEnabled = true;
+                fighter.strikeTimer = skill->strike.interval;
+                fighter.strikeWarnLeft = 0.0f;
+            }
+            // 回旋镖：记下定义（接回来要按比例缩冷却）与参数
+            if (skill->boomerang.enabled && fighter.boomerangSkill == nullptr) {
+                fighter.boomerangSkill = skill;
+                fighter.boomerangSpec = skill->boomerang;
             }
         }
 
@@ -327,6 +367,20 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 continue;
             }
             for (const ModifierDef& modifier : skill->modifiers) {
+                if (modifier.op == ModifierOp::WallGain) {
+                    // 撞墙增值：钳到 [0, 0.5] —— 再大一圈墙就能把球顶到速度上限
+                    fighter.wallGain = clampf(modifier.value, 0.0f, 0.5f);
+                    continue;
+                }
+                if (modifier.op == ModifierOp::Lifesteal) {
+                    // 血债：常驻吸血，按窗口封顶（cap = 0 表示不封顶）
+                    fighter.lifestealPct = clampf(modifier.value, 0.0f, 1.0f);
+                    fighter.lifestealCap = clampf(modifier.cap, 0.0f, 1.0f);
+                    fighter.lifestealCapWindow = std::max(0.1f, modifier.capWindow);
+                    fighter.lifestealWindow = 0.0f;
+                    fighter.lifestealHealed = 0.0f;
+                    continue;
+                }
                 if (modifier.op != ModifierOp::Pierce) {
                     continue;
                 }
@@ -375,6 +429,10 @@ void Match::reset() {
     stall_.reset();
     trails_.reset();
     meteors_.clear();
+    plateShots_.clear();
+    mines_.clear();
+    pendingHits_.clear();
+    pendingHeals_.clear();
     if (map_ != nullptr) {
         const std::uint64_t matchSeed = rngRef().state();
         hazards_.reset(static_cast<std::uint32_t>(matchSeed ^ (matchSeed >> 32)));
@@ -441,8 +499,9 @@ void Match::update(float dt) {
         if (fighter.alive) {
             const float ratio = fighter.maxHp > 0.0f ? fighter.hp / fighter.maxHp : 0.0f;
             // 技能只认「最近的对手」：把一个目标当敌人用，N 个球时也是这套逻辑
+            // 眩晕期间不推进技能：既不能放，也不推进蓄力/冷却（被砸晕的人不该越被砸越准）
             const int foe = opponentOf(i);
-            if (foe >= 0) {
+            if (foe >= 0 && fighter.stunLeft <= 0.0f) {
                 skills_[i].update(dt, ratio, *bodies[i], *bodies[foe], rngRef(), events_);
             }
         }
@@ -458,6 +517,45 @@ void Match::update(float dt) {
         }
         if (fighter.coreGuard > 0.0f) {
             fighter.coreGuard = std::max(0.0f, fighter.coreGuard - dt);
+        }
+    }
+
+    // 主动块（虹吸 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪）：技能系统只负责「放出去」，
+    // 世界效果在这里统一结算 —— 和 trail / meteor / hook 同一套分工。
+    for (int i = 0; i < count_; ++i) {
+        if (!fighters_[i].alive) {
+            continue;
+        }
+        const SkillDef* castDef = nullptr;
+        Vec2 castDir{1.0f, 0.0f};
+        if (skills_[i].consumeCast(castDef, castDir) && castDef != nullptr) {
+            castActiveBlock(i, *castDef, castDir, bodies);
+        }
+        const ModifierDef* shieldMod = nullptr;
+        if (skills_[i].consumeShieldCast(shieldMod) && shieldMod != nullptr) {
+            Fighter& fighter = fighters_[i];
+            fighter.shield += std::max(0.0f, shieldMod->value);
+            fighter.shieldLeft = std::max(0.0f, shieldMod->duration);
+        }
+    }
+
+    // 状态计时：护膜（护盾到点消失）、血债窗口、定罪标记
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.shieldLeft > 0.0f) {
+            fighter.shieldLeft = std::max(0.0f, fighter.shieldLeft - dt);
+            if (fighter.shieldLeft <= 0.0f) {
+                fighter.shield = 0.0f;
+            }
+        }
+        if (fighter.lifestealWindow > 0.0f) {
+            fighter.lifestealWindow = std::max(0.0f, fighter.lifestealWindow - dt);
+            if (fighter.lifestealWindow <= 0.0f) {
+                fighter.lifestealHealed = 0.0f;
+            }
+        }
+        if (fighter.markLeft > 0.0f) {
+            fighter.markLeft = std::max(0.0f, fighter.markLeft - dt);
         }
     }
 
@@ -597,6 +695,8 @@ void Match::update(float dt) {
             }
         }
         bodies[i]->wallBounceBoost = fighter.wallBounceLeft > 0.0f ? fighter.wallBounceBoost : 0.0f;
+        // 撞墙增值是常驻被动：活着就写进 Body，死了清零（不给尸体加速）
+        bodies[i]->wallGain = fighter.alive ? fighter.wallGain : 0.0f;
     }
 
     zone_.update(dt, stall_.lullSeconds());
@@ -694,7 +794,8 @@ void Match::update(float dt) {
             if (lengthOf(bodies[j]->pos - rock.pos) > rock.radius + bodies[j]->radius) {
                 continue;
             }
-            applyDamage(fighters_[j].bodyId, rock.damage, true, DamageSource::Skill);
+            applyDamage(fighters_[j].bodyId, rock.damage, true, DamageSource::Skill,
+                        fighters_[owner].bodyId);
         }
 
         // 砸中自己：回血（不扣血、不封顶；运气好一轮吃三四颗就是一大截）
@@ -821,20 +922,23 @@ void Match::update(float dt) {
                                 growth;
         me.orbCap = std::max(1, std::min(kMaxOrbitSlots, static_cast<int>(grown + 0.5f)));
 
-        // 补位：撞掉的槽位到点自动点亮
+        // 补位：撞掉的槽位到点自动点亮；没撞掉的槽位也可能在接触冷却里
         for (int slot = 0; slot < kMaxOrbitSlots; ++slot) {
-            if (!me.orbSpent[slot]) {
+            if (me.orbSpent[slot]) {
+                me.orbRespawn[slot] -= dt;
+                if (me.orbRespawn[slot] <= 0.0f) {
+                    me.orbSpent[slot] = false;
+                    me.orbRespawn[slot] = 0.0f;
+                }
                 continue;
             }
-            me.orbRespawn[slot] -= dt;
-            if (me.orbRespawn[slot] <= 0.0f) {
-                me.orbSpent[slot] = false;
-                me.orbRespawn[slot] = 0.0f;
+            if (me.orbRespawn[slot] > 0.0f) {
+                me.orbRespawn[slot] = std::max(0.0f, me.orbRespawn[slot] - dt);
             }
         }
 
         for (int slot = 0; slot < me.orbCap; ++slot) {
-            if (me.orbSpent[slot]) {
+            if (me.orbSpent[slot] || me.orbRespawn[slot] > 0.0f) {
                 continue;
             }
             const float angle = degToRad(me.orbitAngle + 360.0f * static_cast<float>(slot) /
@@ -858,7 +962,8 @@ void Match::update(float dt) {
             }
             Body& foe = *bodies[hitIndex];
 
-            applyDamage(fighters_[hitIndex].bodyId, me.orbit.damage, true, DamageSource::Skill);
+            applyDamage(fighters_[hitIndex].bodyId, me.orbit.damage, true, DamageSource::Skill,
+                        me.bodyId);
             Vec2 away = normalized(foe.pos - orbPos);
             if (lengthSq(away) < 0.5f) {
                 away = normalized(foe.pos - self.pos);
@@ -868,8 +973,14 @@ void Match::update(float dt) {
             }
             foe.vel += away * me.orbit.push;
 
-            me.orbSpent[slot] = true;
-            me.orbRespawn[slot] = std::max(0.0f, me.orbit.respawn);
+            if (me.orbit.contactCooldown > 0.0f) {
+                // 装甲板钉在身上：撞一下只是进冷却，不会消失（齐射时才真正射出去）
+                me.orbSpent[slot] = false;
+                me.orbRespawn[slot] = me.orbit.contactCooldown;
+            } else {
+                me.orbSpent[slot] = true;
+                me.orbRespawn[slot] = std::max(0.0f, me.orbit.respawn);
+            }
 
             Event event;
             event.type = EventType::SkillImpact;
@@ -883,6 +994,11 @@ void Match::update(float dt) {
         }
     }
 
+    // ---- 装甲板齐射（堡垒）：到点把亮着的板沿各自朝向射出去（ADR-039）----
+    updatePlates(dt, bodies);
+
+    // ---- 钩锁（堡垒）：甩出钩头 → 咬住 → 把对手拽向自己 → 撞上那一帧眩晕 + 伤害（ADR-038）----
+    updateHooks(dt, bodies);
     // ---- 超速自爆（冰爆）：速度越过阈值就炸一次，回到 resetSpeed 并自扣血（ADR-032）----
     for (int i = 0; i < count_; ++i) {
         Fighter& fighter = fighters_[i];
@@ -914,7 +1030,8 @@ void Match::update(float dt) {
             if (dist > fighter.burst.radius + foe.radius) {
                 continue;
             }
-            applyDamage(fighters_[j].bodyId, fighter.burst.damage, true, DamageSource::Skill);
+            applyDamage(fighters_[j].bodyId, fighter.burst.damage, true, DamageSource::Skill,
+                        fighter.bodyId);
             const Vec2 away = normalized(foe.pos - body.pos);
             foe.vel = foe.vel + (lengthSq(away) > 0.5f ? away : dir) * fighter.burst.push;
         }
@@ -940,6 +1057,15 @@ void Match::update(float dt) {
                                      fighter.burstNext + std::max(0.0f, fighter.burst.thresholdStep));
         fighter.burstCd = std::max(0.0f, fighter.burst.cooldown);
     }
+
+    // ---- 新原语（ADR-040）：崩地的体型回弹 / 地雷 / 回旋镖 / 腐蚀光环 / 落雷 ----
+    updateGrow(dt, bodies);
+    updateMines(dt, bodies);
+    for (int i = 0; i < count_; ++i) {
+        updateBoomerang(i, dt, bodies);
+        updateStrike(i, dt, bodies);
+    }
+    updateAura(dt, bodies);
 
     // ---- 低速脱困：所有球通用，速度连续低于阈值满 N 秒就爆一段速度（ADR-032）----
     {
@@ -989,6 +1115,15 @@ void Match::update(float dt) {
         }
     }
 
+    // ---- 眩晕：钩锁撞中之后。放在最后一步做，前面所有加力的逻辑（吸力、小球击退、
+    //      泥沼、弹射板）都先算完，这里再把速度和外力清零，被晕的人这一步就不会被推走 ----
+    updateStun(dt, bodies);
+
+    // 本步攒下的伤害在这里统一结算：双方都基于步初状态，同一步互相打死就是平局。
+    flushDeferred();
+    // 吸血回血放在伤害全部落地之后：先挨打的人才有血可回。
+    flushHeals();
+
     std::vector<FightStatus> status(static_cast<std::size_t>(count_));
     for (int i = 0; i < count_; ++i) {
         FightStatus& entry = status[static_cast<std::size_t>(i)];
@@ -996,6 +1131,7 @@ void Match::update(float dt) {
         entry.hp = fighters_[i].hp;
         entry.maxHp = fighters_[i].maxHp;
         entry.alive = fighters_[i].alive;
+        entry.team = fighters_[i].team;
     }
 
     if (rule_) {
@@ -1010,6 +1146,255 @@ void Match::update(float dt) {
             event.value = elapsed_;
             events_.publish(event);
         }
+    }
+}
+
+void Match::updateHooks(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive) {
+            me.hookFlying = false;
+            me.hookTethered = false;
+            me.hookTarget = -1;
+            continue;
+        }
+
+        // 1) 冷却到点：SkillSystem 把钩锁定义挂起来；这里从自己身上甩出钩头。
+        //    瞄准 = 对手当前位置 + 速度 × 0.12 的提前量；之后直线飞，不追踪（打空是正常结果）。
+        const SkillDef* castDef = nullptr;
+        if (me.hookEnabled && skills_[i].consumeHookCast(castDef) && castDef != nullptr) {
+            const int foe = opponentOf(i);
+            if (foe >= 0) {
+                Body& self = *bodies[i];
+                const Body& enemy = *bodies[foe];
+                Vec2 aim = enemy.pos + enemy.vel * 0.12f - self.pos;
+                if (lengthSq(aim) < 1.0f) {
+                    aim = enemy.pos - self.pos;
+                }
+                const Vec2 dir = normalized(aim);
+                me.hookPos = self.pos;
+                me.hookVel = dir * me.hook.speed;
+                me.hookFlightLeft = me.hook.range / std::max(1.0f, me.hook.speed);
+                me.hookFlying = true;
+                me.hookTethered = false;
+                me.hookTarget = -1;
+                log::info("hook cast: fighter " + std::to_string(i));
+            }
+        }
+
+        // 2) 飞行：每步挪一段；碰到活着的对手就咬住。到点还没碰到 = 打空，冷却减半。
+        if (me.hookFlying) {
+            me.hookPos += me.hookVel * dt;
+            me.hookFlightLeft -= dt;
+
+            int hit = -1;
+            for (int j = 0; j < count_; ++j) {
+                if (j == i || fighters_[j].team == me.team || !fighters_[j].alive) {
+                    continue;
+                }
+                if (lengthOf(bodies[j]->pos - me.hookPos) <= me.hook.radius + bodies[j]->radius) {
+                    hit = j;
+                    break;
+                }
+            }
+
+            if (hit >= 0) {
+                me.hookFlying = false;
+                me.hookTethered = true;
+                me.hookTarget = hit;
+                me.hookTetherLeft = me.hook.pullSeconds;
+
+                Event event;
+                event.type = EventType::SkillImpact;
+                event.a = me.bodyId;
+                event.pos = me.hookPos;
+                event.value = me.hook.radius;
+                events_.publish(event);
+                log::info("hook tether: fighter " + std::to_string(i) + " -> " +
+                          std::to_string(hit));
+            } else if (me.hookFlightLeft <= 0.0f) {
+                me.hookFlying = false;
+                // 空钩只付一半代价：否则一次打空就是 8 秒白板
+                skills_[i].scaleCooldown(me.hookSkill, 0.5f);
+                log::info("hook miss: fighter " + std::to_string(i));
+            }
+        }
+
+        // 3) 拽：给对手一个恒定加速度（不按质量缩放，重球也拽得动）；拖太久或拖太远就断。
+        if (me.hookTethered) {
+            const int target = me.hookTarget;
+            if (target < 0 || target >= count_ || !fighters_[target].alive) {
+                me.hookTethered = false;
+                me.hookTarget = -1;
+                continue;
+            }
+
+            Fighter& foe = fighters_[target];
+            Body& foeBody = *bodies[target];
+            const Vec2 delta = bodies[i]->pos - foeBody.pos;
+            const float dist = lengthOf(delta);
+            me.hookTetherLeft -= dt;
+
+            if (dist > me.hook.pullMaxDist || me.hookTetherLeft <= 0.0f) {
+                me.hookTethered = false;
+                me.hookTarget = -1;
+                continue;
+            }
+            if (dist > 1e-3f) {
+                foeBody.force += delta * (me.hook.pullAccel / dist);
+            }
+
+            // 撞到自己身上那一帧：伤害 + 眩晕，链子立刻松开（一次钩锁只打一下）
+            if (dist <= bodies[i]->radius + foeBody.radius + 8.0f) {
+                const float landed = static_cast<float>(me.hookLanded);
+                const float damage = std::min(me.hook.damageMax, me.hook.damage + me.hook.damageStep * landed);
+                const float stun = std::min(me.hook.stunMax, me.hook.stunSeconds + me.hook.stunStep * landed);
+                me.hookLanded += 1;
+                me.hookTethered = false;
+                me.hookTarget = -1;
+
+                // 撞一下就算「有接触」：清掉静默计时的吸力
+                stall_.onHit();
+                applyDamage(foe.bodyId, damage, true, DamageSource::Skill, me.bodyId);
+                if (foe.alive) {
+                    foe.stunLeft = std::max(foe.stunLeft, stun);
+                    // 被拽住的人不该靠「低速脱困」白跑：先把累计清零
+                    foe.escapeAccum = 0.0f;
+                    log::info("hook stun: fighter " + std::to_string(target) + " at " +
+                              std::to_string(static_cast<int>(elapsed_)) + "s dmg=" +
+                              std::to_string(static_cast<int>(damage)) + " stun=" +
+                              std::to_string(stun));
+                } else {
+                    log::info("hook kill: fighter " + std::to_string(target) + " at " +
+                              std::to_string(static_cast<int>(elapsed_)) + "s dmg=" +
+                              std::to_string(static_cast<int>(damage)));
+                }
+
+                Event event;
+                event.type = EventType::SkillImpact;
+                event.a = me.bodyId;
+                event.pos = foeBody.pos;
+                event.value = foeBody.radius + 10.0f;
+                events_.publish(event);
+            }
+        }
+    }
+}
+
+void Match::updateStun(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.stunLeft <= 0.0f) {
+            continue;
+        }
+        fighter.stunLeft = std::max(0.0f, fighter.stunLeft - dt);
+
+        Body& body = *bodies[i];
+        body.vel = Vec2{0.0f, 0.0f};
+        body.force = Vec2{0.0f, 0.0f};
+        // 眩晕打断蓄力（和撞击同一条规则：放够次数就免打断）
+        skills_[i].interruptCharge();
+
+        if (fighter.stunLeft > 0.0f) {
+            continue;
+        }
+
+        // 眩晕结束：补一段向外的速度，否则会停在 0 速等「低速脱困」2 秒后白送一次弹射
+        const int foe = opponentOf(i);
+        Vec2 away{1.0f, 0.0f};
+        if (foe >= 0) {
+            away = normalized(bodies[i]->pos - bodies[foe]->pos);
+        }
+        if (lengthSq(away) < 0.5f) {
+            away = Vec2{1.0f, 0.0f};
+        }
+        body.vel = away * 320.0f;
+        log::info("stun end: fighter " + std::to_string(i));
+    }
+}
+
+void Match::updatePlates(float dt, Body* bodies[]) {
+    // 到点齐射：把这一刻还亮着的板沿各自的绕身角度射出去，然后按 respawn 补位。
+    // 射空也是节奏的一部分（对手不在射程内也照射），所以不检查位置。
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive || !me.orbitEnabled || me.orbit.launchInterval <= 0.0f) {
+            continue;
+        }
+        me.launchTimer -= dt;
+        if (me.launchTimer > 0.0f) {
+            continue;
+        }
+        me.launchTimer += me.orbit.launchInterval;
+        if (me.launchTimer <= 0.0f) {
+            // 间隔被配得比一个物理步还短：兜底，别在同一帧连射
+            me.launchTimer = me.orbit.launchInterval;
+        }
+
+        int fired = 0;
+        for (int slot = 0; slot < me.orbCap; ++slot) {
+            if (me.orbSpent[slot]) {
+                continue;
+            }
+            const float angle = degToRad(me.orbitAngle + 360.0f * static_cast<float>(slot) /
+                                                             static_cast<float>(me.orbCap));
+            PlateShot shot;
+            shot.owner = i;
+            shot.pos = bodies[i]->pos + fromAngle(angle) * me.orbit.radius;
+            shot.vel = fromAngle(angle) * me.orbit.launchSpeed;
+            shot.left = me.orbit.launchRange / std::max(1.0f, me.orbit.launchSpeed);
+            shot.damage = me.orbit.launchDamage;
+            shot.radius = me.orbit.launchRadius;
+            plateShots_.push_back(shot);
+
+            me.orbSpent[slot] = true;
+            me.orbRespawn[slot] = std::max(0.0f, me.orbit.respawn);
+            ++fired;
+        }
+        if (fired > 0) {
+            log::info("plate volley: fighter " + std::to_string(i) + " x" +
+                      std::to_string(fired));
+        }
+    }
+
+    // 飞行：命中对手结算一次伤害后消失；飞完射程也消失。板不进物理，不挡路、不反弹。
+    for (std::size_t k = 0; k < plateShots_.size();) {
+        PlateShot& shot = plateShots_[k];
+        shot.pos += shot.vel * dt;
+        shot.left -= dt;
+
+        int hit = -1;
+        for (int j = 0; j < count_; ++j) {
+            if (j == shot.owner || fighters_[j].team == fighters_[shot.owner].team ||
+                !fighters_[j].alive) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - shot.pos) <= shot.radius + bodies[j]->radius) {
+                hit = j;
+                break;
+            }
+        }
+
+        if (hit >= 0) {
+            deferDamage(fighters_[hit].bodyId, shot.damage, true, DamageSource::Skill,
+                        fighters_[shot.owner].bodyId);
+            log::info("plate hit: fighter " + std::to_string(shot.owner) + " -> " +
+                      std::to_string(hit) + " at " +
+                      std::to_string(static_cast<int>(elapsed_)) + "s");
+            Event event;
+            event.type = EventType::SkillImpact;
+            event.a = fighters_[shot.owner].bodyId;
+            event.pos = shot.pos;
+            event.value = shot.radius;
+            events_.publish(event);
+            plateShots_.erase(plateShots_.begin() + static_cast<std::ptrdiff_t>(k));
+            continue;
+        }
+        if (shot.left <= 0.0f) {
+            plateShots_.erase(plateShots_.begin() + static_cast<std::ptrdiff_t>(k));
+            continue;
+        }
+        ++k;
     }
 }
 
@@ -1050,6 +1435,14 @@ void Match::onEvent(const Event& event) {
 
     stall_.onHit();
     hitCount_ += 1;
+
+    // 事件驱动的被动（on_hit / on_hit_by）：护膜这类「挨打才开盾」的技能在这里触发
+    if (Body* attackerBody = world_.body(fighters_[attackerIndex].bodyId)) {
+        skills_[attackerIndex].onEvent(event, *attackerBody, events_);
+    }
+    if (Body* victimBody = world_.body(fighters_[victimIndex].bodyId)) {
+        skills_[victimIndex].onEvent(event, *victimBody, events_);
+    }
 
     // 冲刺撞击：冲出去的那一方只让**这次撞到的那个**吃一次额外伤害（与碰撞伤害的倍率无关）
     for (int i = 0; i < 2; ++i) {
@@ -1123,7 +1516,47 @@ void Match::onEvent(const Event& event) {
     }
 }
 
-void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, DamageSource source) {
+// 延迟伤害：只记账，不动世界。结算在 flushDeferred()。
+void Match::deferDamage(int victimBodyId, float amount, bool countsForCombo, DamageSource source,
+                        int sourceBodyId) {
+    if (victimBodyId < 0 || amount <= 0.0f) {
+        return;
+    }
+    pendingHits_.push_back(PendingHit{victimBodyId, amount, countsForCombo, source, sourceBodyId});
+}
+
+void Match::flushDeferred() {
+    // 先换出来再结算：applyDamage() 会发事件，事件里再改 fighters_ 也不会动到这份列表。
+    std::vector<PendingHit> hits;
+    hits.swap(pendingHits_);
+    if (hits.empty()) {
+        return;
+    }
+    batchingHits_ = true;
+    for (const PendingHit& hit : hits) {
+        applyDamage(hit.victimBodyId, hit.amount, hit.countsForCombo, hit.source,
+                    hit.sourceBodyId);
+    }
+    batchingHits_ = false;
+}
+
+void Match::flushHeals() {
+    std::vector<PendingHeal> heals;
+    heals.swap(pendingHeals_);
+    for (const PendingHeal& heal : heals) {
+        if (heal.fighterIndex < 0 || heal.fighterIndex >= count_) {
+            continue;
+        }
+        Fighter& fighter = fighters_[heal.fighterIndex];
+        if (!fighter.alive) {
+            continue;
+        }
+        fighter.hp = std::min(fighter.maxHp, fighter.hp + heal.amount);
+    }
+}
+
+void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, DamageSource source,
+                        int sourceBodyId) {
     if (phase_ != MatchPhase::Fighting || amount <= 0.0f) {
         return;
     }
@@ -1141,6 +1574,10 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         // 冻住的目标：撞击和技能伤害翻倍；环境伤害（缩圈/事件/压碎）不翻，否则冰面 + 炮击无解
         if (source != DamageSource::Environment && fighter.frozenLeft > 0.0f) {
             amount *= std::max(0.0f, fighter.frozenDamageScale);
+        }
+        // 定罪：被标记的目标受到的非环境伤害放大
+        if (source != DamageSource::Environment && fighter.markLeft > 0.0f) {
+            amount *= std::max(0.0f, fighter.markScale);
         }
 
         float remaining = amount;
@@ -1163,6 +1600,38 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         damageEvent.value = hpBefore - fighter.hp;
         damageEvent.value2 = fighter.hp;
         events_.publish(damageEvent);
+
+        // 血债：攻击方按「实际扣掉的血」回血，每个窗口有上限（cap = 0 不封顶）
+        const float dealt = hpBefore - fighter.hp;
+        if (dealt > 0.0f && sourceBodyId >= 0 && sourceBodyId != victimBodyId) {
+            for (int k = 0; k < count_; ++k) {
+                Fighter& attacker = fighters_[k];
+                if (attacker.bodyId != sourceBodyId || !attacker.alive ||
+                    attacker.lifestealPct <= 0.0f) {
+                    continue;
+                }
+                float heal = dealt * attacker.lifestealPct;
+                if (attacker.lifestealCap > 0.0f) {
+                    if (attacker.lifestealWindow <= 0.0f) {
+                        attacker.lifestealWindow = attacker.lifestealCapWindow;
+                        attacker.lifestealHealed = 0.0f;
+                    }
+                    const float cap = attacker.lifestealCap * attacker.maxHp;
+                    heal = std::min(heal, std::max(0.0f, cap - attacker.lifestealHealed));
+                }
+                if (heal <= 0.0f) {
+                    break;
+                }
+                attacker.lifestealHealed += heal;
+                if (batchingHits_) {
+                    // 批量结算中：回血留到本步伤害全部落地之后再加（见 flushHeals）
+                    pendingHeals_.push_back(PendingHeal{k, heal});
+                } else {
+                    attacker.hp = std::min(attacker.maxHp, attacker.hp + heal);
+                }
+                break;
+            }
+        }
 
         if (!countsForCombo && rule_) {
             rule_->onEnvironmentDamage(victimBodyId, remaining);
@@ -1342,6 +1811,8 @@ const TrailField& Match::trails() const { return trails_; }
 
 const MeteorField& Match::meteors() const { return meteors_; }
 
+const std::vector<PlateShot>& Match::plateShots() const { return plateShots_; }
+
 bool Match::escapeReady(int index) const {
     if (index < 0 || index >= count_) {
         return false;
@@ -1455,6 +1926,533 @@ void Match::applyPickup(const HazardEffect& effect) {
             break;
         }
     }
+}
+
+const std::vector<Mine>& Match::mines() const { return mines_; }
+
+bool Match::strikeWarning(int index, Vec2& pos, float& radius, float& ratio) const {
+    if (index < 0 || index >= count_) {
+        return false;
+    }
+    const Fighter& fighter = fighters_[index];
+    if (!fighter.alive || !fighter.strikeEnabled || fighter.strikeWarnLeft <= 0.0f) {
+        return false;
+    }
+    pos = fighter.strikePos;
+    radius = fighter.strike.radius;
+    ratio = fighter.strike.warnTime > 0.01f
+                ? clampf(fighter.strikeWarnLeft / fighter.strike.warnTime, 0.0f, 1.0f)
+                : 0.0f;
+    return true;
+}
+
+bool Match::boomerangView(int index, Vec2& pos, float& radius) const {
+    if (index < 0 || index >= count_) {
+        return false;
+    }
+    const Fighter& fighter = fighters_[index];
+    if (!fighter.alive || !fighter.boomerangActive) {
+        return false;
+    }
+    pos = fighter.boomerangPos;
+    radius = fighter.boomerangSpec.radius;
+    return true;
+}
+
+float Match::auraRadius(int index) const {
+    if (index < 0 || index >= count_) {
+        return 0.0f;
+    }
+    const Fighter& fighter = fighters_[index];
+    return fighter.auraEnabled && fighter.alive ? fighter.aura.radius : 0.0f;
+}
+
+void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodies[]) {
+    Fighter& me = fighters_[index];
+    Body& self = *bodies[index];
+    if (lengthSq(dir) < 0.5f) {
+        dir = Vec2{1.0f, 0.0f};
+    }
+    dir = normalized(dir);
+
+    // ---- 虹吸：范围内每个对手掉血，自己按目标数回血 ----
+    if (def.siphon.enabled) {
+        int hits = 0;
+        for (int j = 0; j < count_; ++j) {
+            if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - self.pos) > def.siphon.radius + bodies[j]->radius) {
+                continue;
+            }
+            deferDamage(fighters_[j].bodyId, def.siphon.damage, true, DamageSource::Skill,
+                        me.bodyId);
+            me.hp = std::min(me.maxHp, me.hp + def.siphon.selfHeal);
+            ++hits;
+        }
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = me.bodyId;
+        event.pos = self.pos;
+        event.value = def.siphon.radius;
+        events_.publish(event);
+        log::info("siphon: fighter " + std::to_string(index) + " hits=" +
+                  std::to_string(hits));
+        return;
+    }
+
+    // ---- 崩地：以自己为圆心 AoE + 把自己放大一段时间 ----
+    if (def.slam.enabled) {
+        for (int j = 0; j < count_; ++j) {
+            if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
+                continue;
+            }
+            Body& foe = *bodies[j];
+            const float dist = lengthOf(foe.pos - self.pos);
+            if (dist > def.slam.radius + foe.radius) {
+                continue;
+            }
+            deferDamage(fighters_[j].bodyId, def.slam.damage, true, DamageSource::Skill,
+                        me.bodyId);
+            Vec2 away = normalized(foe.pos - self.pos);
+            if (lengthSq(away) < 0.5f) {
+                away = Vec2{1.0f, 0.0f};
+            }
+            foe.vel = foe.vel + away * def.slam.push;
+        }
+        me.growScale = clampf(def.slam.selfScale, 1.0f, 2.0f);
+        me.growLeft = def.slam.selfScaleSeconds;
+        self.radius = me.baseRadius * me.growScale;
+
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = me.bodyId;
+        event.pos = self.pos;
+        event.value = def.slam.radius;
+        events_.publish(event);
+        log::info("slam: fighter " + std::to_string(index) + " r=" +
+                  std::to_string(static_cast<int>(def.slam.radius)));
+        return;
+    }
+
+    // ---- 贯穿光束：线段判定 + 沿路径铺灼烧带 ----
+    if (def.beam.enabled) {
+        const Vec2 start = self.pos + dir * (self.radius * 0.5f);
+        const Vec2 end = self.pos + dir * def.beam.length;
+        const float half = def.beam.width * 0.5f;
+        int hits = 0;
+        for (int j = 0; j < count_; ++j) {
+            if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
+                continue;
+            }
+            if (pointSegmentDist(bodies[j]->pos, start, end) > half + bodies[j]->radius) {
+                continue;
+            }
+            deferDamage(fighters_[j].bodyId, def.beam.damage, true, DamageSource::Skill,
+                        me.bodyId);
+            bodies[j]->vel = bodies[j]->vel + dir * def.beam.push;
+            ++hits;
+        }
+        if (def.trail.enabled) {
+            const float spacing = std::max(8.0f, def.trail.radius * 1.5f);
+            for (float d = 0.0f; d <= def.beam.length; d += spacing) {
+                trails_.castPatch(index, self.pos + dir * d, elapsed_, &def);
+            }
+        }
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = me.bodyId;
+        event.pos = start + dir * (def.beam.length * 0.5f);
+        event.value = def.beam.width * 0.5f;
+        events_.publish(event);
+        log::info("beam: fighter " + std::to_string(index) + " hits=" +
+                  std::to_string(hits));
+        return;
+    }
+
+    // ---- 布雷：在脚下丢一颗，超过上限拆最老的 ----
+    if (def.mine.enabled) {
+        int owned = 0;
+        for (const Mine& mine : mines_) {
+            if (mine.owner == index) {
+                ++owned;
+            }
+        }
+        if (owned >= def.mine.maxAlive) {
+            for (std::size_t k = 0; k < mines_.size(); ++k) {
+                if (mines_[k].owner == index) {
+                    mines_.erase(mines_.begin() + static_cast<std::ptrdiff_t>(k));
+                    break;
+                }
+            }
+        }
+        Mine mine;
+        mine.owner = index;
+        mine.pos = self.pos;
+        mine.fuse = -1.0f;
+        mine.spec = def.mine;
+        mines_.push_back(mine);
+        log::info("mine placed: fighter " + std::to_string(index) + " total=" +
+                  std::to_string(mines_.size()));
+        return;
+    }
+
+    // ---- 回旋镖：朝对手方向甩出去 ----
+    if (def.boomerang.enabled) {
+        me.boomerangActive = true;
+        me.boomerangOut = true;
+        me.boomerangSpec = def.boomerang;
+        me.boomerangSkill = &def;
+        me.boomerangPos = self.pos;
+        me.boomerangVel = dir * def.boomerang.speed;
+        me.boomerangLeft = def.boomerang.range;
+        me.boomerangHitOut = false;
+        me.boomerangHitBack = false;
+        me.boomerangShotBonus = me.boomerangBonus;
+        me.boomerangBonus = 0.0f;
+        log::info("boomerang throw: fighter " + std::to_string(index) + " bonus=" +
+                  std::to_string(me.boomerangShotBonus));
+        return;
+    }
+
+    // ---- 疫爆：引爆毒层 ----
+    if (def.detonate.enabled) {
+        int detonated = 0;
+        for (int j = 0; j < count_; ++j) {
+            if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - self.pos) > def.detonate.radius + bodies[j]->radius) {
+                continue;
+            }
+            const int stacks = std::min(fighters_[j].poisonStacks, def.detonate.maxStacks);
+            if (stacks <= 0) {
+                continue;
+            }
+            fighters_[j].poisonStacks = 0;
+            fighters_[j].poisonLeft = 0.0f;
+            deferDamage(fighters_[j].bodyId, static_cast<float>(stacks) * def.detonate.damagePerStack,
+                        true, DamageSource::Skill, me.bodyId);
+            ++detonated;
+        }
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = me.bodyId;
+        event.pos = self.pos;
+        event.value = def.detonate.radius;
+        events_.publish(event);
+        log::info("detonate: fighter " + std::to_string(index) + " targets=" +
+                  std::to_string(detonated));
+        return;
+    }
+
+    // ---- 定罪：标记最近的对手 ----
+    if (def.mark.enabled) {
+        const int foe = opponentOf(index);
+        if (foe >= 0) {
+            fighters_[foe].markLeft = def.mark.seconds;
+            fighters_[foe].markScale = def.mark.damageScale;
+            log::info("condemn: fighter " + std::to_string(index) + " -> " +
+                      std::to_string(foe));
+        }
+        return;
+    }
+}
+
+void Match::updateGrow(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.growLeft <= 0.0f) {
+            continue;
+        }
+        fighter.growLeft = std::max(0.0f, fighter.growLeft - dt);
+        if (fighter.growLeft > 0.0f) {
+            continue;
+        }
+        fighter.growScale = 1.0f;
+        if (bodies[i]->active) {
+            bodies[i]->radius = fighter.baseRadius;
+        }
+    }
+}
+
+void Match::updateMines(float dt, Body* bodies[]) {
+    // 点火：只认对手；自己踩上去不炸
+    for (Mine& mine : mines_) {
+        if (mine.fuse >= 0.0f || mine.owner < 0 || mine.owner >= count_) {
+            continue;
+        }
+        for (int j = 0; j < count_; ++j) {
+            if (j == mine.owner || !fighters_[j].alive ||
+                fighters_[j].team == fighters_[mine.owner].team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - mine.pos) <=
+                mine.spec.triggerRadius + bodies[j]->radius) {
+                mine.fuse = std::max(0.01f, mine.spec.fuse);
+                log::info("mine armed: owner " + std::to_string(mine.owner) + " -> " +
+                          std::to_string(j));
+                break;
+            }
+        }
+    }
+
+    // 引信到点就炸；连锁把邻近的雷的引信改成很短
+    for (std::size_t k = 0; k < mines_.size();) {
+        if (mines_[k].fuse >= 0.0f) {
+            mines_[k].fuse -= dt;
+            if (mines_[k].fuse <= 0.0f) {
+                explodeMine(mines_[k], bodies);
+                mines_.erase(mines_.begin() + static_cast<std::ptrdiff_t>(k));
+                continue;
+            }
+        }
+        ++k;
+    }
+}
+
+void Match::explodeMine(const Mine& mine, Body* bodies[]) {
+    if (mine.owner < 0 || mine.owner >= count_) {
+        return;
+    }
+    const int owner = mine.owner;
+    for (int j = 0; j < count_; ++j) {
+        if (j == owner || !fighters_[j].alive || fighters_[j].team == fighters_[owner].team) {
+            continue;
+        }
+        const float dist = lengthOf(bodies[j]->pos - mine.pos);
+        if (dist > mine.spec.blastRadius + bodies[j]->radius) {
+            continue;
+        }
+        deferDamage(fighters_[j].bodyId, mine.spec.damage, true, DamageSource::Skill,
+                    fighters_[owner].bodyId);
+        Vec2 away = normalized(bodies[j]->pos - mine.pos);
+        if (lengthSq(away) < 0.5f) {
+            away = Vec2{1.0f, 0.0f};
+        }
+        bodies[j]->vel = bodies[j]->vel + away * mine.spec.push;
+    }
+
+    for (Mine& other : mines_) {
+        if (&other == &mine || other.fuse >= 0.0f) {
+            continue;
+        }
+        if (lengthOf(other.pos - mine.pos) <= mine.spec.chainRadius) {
+            other.fuse = 0.05f;
+        }
+    }
+
+    Event event;
+    event.type = EventType::SkillImpact;
+    event.a = fighters_[owner].bodyId;
+    event.pos = mine.pos;
+    event.value = mine.spec.blastRadius;
+    events_.publish(event);
+    log::info("mine blast: owner " + std::to_string(owner) + " at " +
+              std::to_string(static_cast<int>(mine.pos.x)) + "," +
+              std::to_string(static_cast<int>(mine.pos.y)));
+}
+
+bool Match::boomerangBlocked(Vec2 pos, float radius) const {
+    const std::vector<Obstacle>& obstacles = arena_.obstacles();
+    for (const Obstacle& obstacle : obstacles) {
+        if (obstacle.shape == ObstacleShape::Circle) {
+            if (lengthOf(pos - obstacle.pos) < radius + obstacle.radius) {
+                return true;
+            }
+            continue;
+        }
+        const Rect rect{obstacle.pos.x - obstacle.size.x * 0.5f,
+                        obstacle.pos.y - obstacle.size.y * 0.5f,
+                        obstacle.size.x, obstacle.size.y};
+        const Vec2 closest{clampf(pos.x, rect.left(), rect.right()),
+                           clampf(pos.y, rect.top(), rect.bottom())};
+        if (lengthOf(pos - closest) < radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Match::updateBoomerang(int index, float dt, Body* bodies[]) {
+    Fighter& me = fighters_[index];
+    if (!me.boomerangActive) {
+        return;
+    }
+    if (!me.alive) {
+        me.boomerangActive = false;
+        return;
+    }
+
+    const BoomerangDef& spec = me.boomerangSpec;
+    const Vec2 selfPos = bodies[index]->pos;
+    const float speed = std::max(1.0f, spec.speed);
+    float remain = speed * dt;
+
+    while (remain > 0.0f && me.boomerangActive) {
+        const float step = std::min(remain, 24.0f);
+        remain -= step;
+        me.boomerangPos += normalized(me.boomerangVel) * step;
+
+        if (boomerangBlocked(me.boomerangPos, spec.radius)) {
+            me.boomerangActive = false;
+            log::info("boomerang blocked: fighter " + std::to_string(index));
+            return;
+        }
+
+        if (me.boomerangOut) {
+            me.boomerangLeft -= step;
+            if (me.boomerangLeft <= 0.0f) {
+                me.boomerangOut = false;
+                Vec2 back = normalized(selfPos - me.boomerangPos);
+                if (lengthSq(back) < 0.5f) {
+                    back = Vec2{-1.0f, 0.0f};
+                }
+                me.boomerangVel = back * speed;
+            }
+        } else {
+            Vec2 back = normalized(selfPos - me.boomerangPos);
+            if (lengthSq(back) > 0.5f) {
+                me.boomerangVel = back * speed;
+            }
+            if (lengthOf(selfPos - me.boomerangPos) <=
+                bodies[index]->radius + spec.radius + 6.0f) {
+                me.boomerangActive = false;
+                me.boomerangBonus = clampf(spec.catchBonus, 0.0f, 4.0f);
+                skills_[index].scaleCooldown(me.boomerangSkill,
+                                             1.0f - clampf(spec.catchRefund, 0.0f, 1.0f));
+                log::info("boomerang catch: fighter " + std::to_string(index));
+                return;
+            }
+        }
+
+        bool& hit = me.boomerangOut ? me.boomerangHitOut : me.boomerangHitBack;
+        if (hit) {
+            continue;
+        }
+        for (int j = 0; j < count_; ++j) {
+            if (j == index || !fighters_[j].alive || fighters_[j].team == me.team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - me.boomerangPos) > spec.radius + bodies[j]->radius) {
+                continue;
+            }
+            hit = true;
+            const float damage = spec.damage * (1.0f + me.boomerangShotBonus);
+            deferDamage(fighters_[j].bodyId, damage, true, DamageSource::Skill, me.bodyId);
+            Event event;
+            event.type = EventType::SkillImpact;
+            event.a = me.bodyId;
+            event.pos = me.boomerangPos;
+            event.value = spec.radius;
+            events_.publish(event);
+            if (me.boomerangOut) {
+                me.boomerangOut = false;
+                Vec2 back = normalized(selfPos - me.boomerangPos);
+                if (lengthSq(back) < 0.5f) {
+                    back = Vec2{-1.0f, 0.0f};
+                }
+                me.boomerangVel = back * speed;
+            }
+            break;
+        }
+    }
+}
+
+void Match::updateAura(float dt, Body* bodies[]) {
+    bool inAura[kMaxFighters] = {};
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive || !me.auraEnabled) {
+            continue;
+        }
+        bool tick = false;
+        if (me.aura.stackInterval > 0.01f) {
+            me.auraTick += dt;
+            while (me.auraTick >= me.aura.stackInterval) {
+                me.auraTick -= me.aura.stackInterval;
+                tick = true;
+            }
+        }
+        for (int j = 0; j < count_; ++j) {
+            if (j == i || !fighters_[j].alive || fighters_[j].team == me.team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - bodies[i]->pos) > me.aura.radius + bodies[j]->radius) {
+                continue;
+            }
+            inAura[j] = true;
+            if (me.aura.dps > 0.0f) {
+                deferDamage(fighters_[j].bodyId, me.aura.dps * dt, false, DamageSource::Skill,
+                            me.bodyId);
+            }
+            if (tick && fighters_[j].poisonStacks < me.aura.stackMax) {
+                ++fighters_[j].poisonStacks;
+            }
+            fighters_[j].poisonLeft = me.aura.stackClear;
+        }
+    }
+
+    // 余毒：离开光环 stackClear 秒后毒层清零
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.poisonStacks <= 0 || inAura[i]) {
+            continue;
+        }
+        fighter.poisonLeft = std::max(0.0f, fighter.poisonLeft - dt);
+        if (fighter.poisonLeft <= 0.0f) {
+            fighter.poisonStacks = 0;
+        }
+    }
+}
+
+void Match::updateStrike(int index, float dt, Body* bodies[]) {
+    Fighter& me = fighters_[index];
+    if (!me.alive || !me.strikeEnabled) {
+        return;
+    }
+    const int foe = opponentOf(index);
+    if (foe < 0) {
+        return;
+    }
+
+    if (me.strikeWarnLeft > 0.0f) {
+        me.strikeWarnLeft = std::max(0.0f, me.strikeWarnLeft - dt);
+        if (me.strike.follow) {
+            me.strikePos = bodies[foe]->pos;
+        }
+        if (me.strikeWarnLeft <= 0.0f) {
+            for (int j = 0; j < count_; ++j) {
+                if (j == index || !fighters_[j].alive || fighters_[j].team == me.team) {
+                    continue;
+                }
+                if (lengthOf(bodies[j]->pos - me.strikePos) >
+                    me.strike.radius + bodies[j]->radius) {
+                    continue;
+                }
+                deferDamage(fighters_[j].bodyId, me.strike.damage, true, DamageSource::Skill,
+                            me.bodyId);
+            }
+            Event event;
+            event.type = EventType::SkillImpact;
+            event.a = me.bodyId;
+            event.pos = me.strikePos;
+            event.value = me.strike.radius;
+            events_.publish(event);
+            me.strikeTimer = me.strike.interval;
+        }
+        return;
+    }
+
+    me.strikeTimer -= dt;
+    if (me.strikeTimer > 0.0f) {
+        return;
+    }
+    me.strikeTimer = 0.0f;
+    me.strikePos = bodies[foe]->pos;
+    me.strikeWarnLeft = me.strike.warnTime;
+    log::info("judgment warn: fighter " + std::to_string(index) + " at " +
+              std::to_string(static_cast<int>(elapsed_)) + "s");
 }
 
 } // namespace orbduel

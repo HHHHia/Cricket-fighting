@@ -5,9 +5,11 @@
 #include "orbduel/game/Menu.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "BodyShape.hpp"
@@ -27,11 +29,14 @@ namespace {
 struct MainLayout {
     Rect startButton;
     Rect ffaButton;
+    Rect teamsButton;
     Rect rosterButton;
     Rect mapsButton;
-    Rect eventsButton;
+    Rect settingsButton;
     Rect quitButton;
     Rect languageButton;
+    Rect soundButton;
+    Rect bgmButton;
     Rect dialog;
     Rect yesButton;
     Rect noButton;
@@ -64,9 +69,10 @@ struct SelectLayout {
 MainLayout mainLayoutFor(float width, float height) {
     MainLayout l;
     const float buttonWidth = 320.0f;
-    const float buttonHeight = 56.0f;
-    const float buttonGap = 18.0f;
-    constexpr int kButtonCount = 6;
+    // 7 个按钮（多了团队作战）：高度 56→52、间距 18→14，才不顶到上面的副标题
+    const float buttonHeight = 52.0f;
+    const float buttonGap = 14.0f;
+    constexpr int kButtonCount = 7;
     const float stackHeight =
         buttonHeight * static_cast<float>(kButtonCount) +
         buttonGap * static_cast<float>(kButtonCount - 1);
@@ -78,15 +84,26 @@ MainLayout mainLayoutFor(float width, float height) {
     };
     l.startButton = slot(0);
     l.ffaButton = slot(1);
-    l.rosterButton = slot(2);
-    l.mapsButton = slot(3);
-    l.eventsButton = slot(4);
-    l.quitButton = slot(5);
+    l.teamsButton = slot(2);
+    l.rosterButton = slot(3);
+    l.mapsButton = slot(4);
+    l.settingsButton = slot(5);
+    l.quitButton = slot(6);
 
     // 右上角语言按钮：单个循环，点一下在中/英之间切
     const float languageWidth = 118.0f;
     const float languageHeight = 34.0f;
     l.languageButton = Rect{width - 20.0f - languageWidth, 20.0f, languageWidth, languageHeight};
+
+    // 音量按钮排在语言按钮左边，同一行：点一下循环 OFF/33/66/100。
+    // 宽度按最长文案留够：「SOUND 100%」= 10 个字符 × 16px（像素字体 1 em 一个字符）
+    const float soundWidth = 180.0f;
+    l.soundButton = Rect{l.languageButton.x - 10.0f - soundWidth, 20.0f, soundWidth,
+                         languageHeight};
+    // 音效设置已并进 SETTINGS 页，右上角只留音量与 BGM 两个快捷开关
+    // BGM 总开关放在语言按钮下面：和试听页顶栏那颗是同一个状态
+    l.bgmButton = Rect{l.languageButton.x, l.languageButton.bottom() + 8.0f, languageWidth,
+                       languageHeight};
 
     const float dialogWidth = 420.0f;
     const float dialogHeight = 180.0f;
@@ -99,6 +116,40 @@ MainLayout mainLayoutFor(float width, float height) {
     l.noButton = Rect{l.dialog.right() - 40.0f - choiceWidth,
                       l.dialog.bottom() - choiceHeight - 28.0f, choiceWidth, choiceHeight};
     return l;
+}
+
+// 设置页顶部两个页签（随机事件 / 音效）：内容直接复用 Events 与 SoundLab 两页，只换标题。
+struct SettingsTabs {
+    Rect events;
+    Rect sound;
+};
+
+SettingsTabs settingsTabsFor(float width) {
+    SettingsTabs t;
+    const float tabWidth = 180.0f;
+    const float tabHeight = 34.0f;
+    const float y = 8.0f;
+    t.events = Rect{width * 0.5f - tabWidth - 6.0f, y, tabWidth, tabHeight};
+    t.sound = Rect{width * 0.5f + 6.0f, y, tabWidth, tabHeight};
+    return t;
+}
+
+void drawSettingsTabs(Renderer& renderer, float width, int activeTab, Vec2 mouse, bool cjk) {
+    const SettingsTabs tabs = settingsTabsFor(width);
+    const Rect rects[2] = {tabs.events, tabs.sound};
+    const UiKey labels[2] = {UiKey::ViewEvents, UiKey::Sound};
+    for (int i = 0; i < 2; ++i) {
+        const bool hot = inside(rects[i], mouse);
+        const bool active = i == activeTab;
+        Rgba fill = kButtonIdle;
+        if (active) {
+            fill = kActive;
+        } else if (hot) {
+            fill = kButtonHot;
+        }
+        widgets::buttonCard(renderer, rects[i], fill, hot, false);
+        widgets::textIn(renderer, rects[i], ui(labels[i], cjk), 16, active ? kText : kDim);
+    }
 }
 
 SelectLayout selectLayoutFor(float width, float height, int characterCount) {
@@ -160,8 +211,7 @@ SelectLayout selectLayoutFor(float width, float height, int characterCount) {
     return l;
 }
 
-Rect tileRect(const SelectLayout& layout, Rect grid, int index) {
-    const int column = index % layout.columns;
+Rect tileRect(const SelectLayout& layout, Rect grid, int index) {    const int column = index % layout.columns;
     const int row = index / layout.columns;
     return Rect{grid.x + layout.gridPad +
                     static_cast<float>(column) * (layout.tileWidth + layout.tileGap),
@@ -233,6 +283,165 @@ Rect listTileRect(const ListLayout& layout, int index) {
                 layout.tileWidth, layout.tileHeight};
 }
 
+// 音效试听页：顶部一排音量 / BGM，左边目录列表，右边文件列表（两列 × 10 行，翻页），左下 BACK。
+// 内容包里的音频有七百多段，一屏放不下，所以必须分页；目录先分组，找起来不用翻几十页。
+constexpr int kSoundRows = 10;
+constexpr int kSoundColumns = 2;
+constexpr int kSoundPerPage = kSoundRows * kSoundColumns;
+// 目录 Rect 的上限：正常一屏排 14 行就够；内容包里目录多了就把行高压小、最多列 kSoundDirSlots 个，
+// 数组按上限开，绝不能按「一屏行数」开 —— 越界会直接写坏后面的布局。
+constexpr int kSoundDirSlots = 32;
+constexpr float kSoundDirMinRow = 18.0f;
+
+// 绑定槽位的显示文案，顺序 = 槽位顺序（Game 的绑定表 / sound_map 键按同一顺序排）。
+constexpr UiKey kSfxSlotLabels[kSfxSlotCount] = {
+    UiKey::SfxHitLight,    UiKey::SfxHitHeavy,     UiKey::SfxWall,
+    UiKey::SfxSkillImpact, UiKey::SfxSkillBurst,   UiKey::SfxKo,
+    UiKey::SfxRoundStart,  UiKey::SfxRoundWin,     UiKey::SfxRoundLose,
+    UiKey::SfxUiClick,     UiKey::SfxUiPage,       UiKey::SfxObstacleCrush,
+    UiKey::SfxSkillCast,   UiKey::SfxUiSelect,     UiKey::SfxCharSelect,
+    UiKey::SfxDamage,
+};
+
+struct SoundLayout {
+    Rect dirPanel;
+    Rect slotPanel;
+    Rect filePanel;
+    Rect dirRow[kSoundDirSlots];
+    int dirRowCount = 0;
+    Rect slotRow[kSfxSlotCount];
+    Rect bindButton;
+    Rect clearButton;
+    Rect fileRow[kSoundPerPage];
+    Rect prev;
+    Rect next;
+    Rect back;
+    Rect volumeMinus;
+    Rect volumePlus;
+    Rect volumeLabel;
+    Rect bgmToggle;
+    Rect bgmMenu;
+    Rect bgmMatch;
+    Rect bgmOff;
+};
+
+SoundLayout soundLayoutFor(float width, float height, int dirCount) {
+    SoundLayout l;
+    const float margin = 40.0f;
+    const float barY = 46.0f;
+    const float barHeight = 34.0f;
+
+    // 音量：[-] 当前值 [+]
+    l.volumeMinus = Rect{margin, barY, 36.0f, barHeight};
+    l.volumeLabel = Rect{margin + 40.0f, barY, 150.0f, barHeight};
+    l.volumePlus = Rect{l.volumeLabel.right() + 6.0f, barY, 36.0f, barHeight};
+
+    // BGM 试听贴右边：三颗等宽按钮，从右往左排；它们左边是 BGM 总开关
+    const float bgmWidth = 150.0f;
+    l.bgmOff = Rect{width - margin - bgmWidth, barY, bgmWidth, barHeight};
+    l.bgmMatch = Rect{l.bgmOff.x - 8.0f - bgmWidth, barY, bgmWidth, barHeight};
+    l.bgmMenu = Rect{l.bgmMatch.x - 8.0f - bgmWidth, barY, bgmWidth, barHeight};
+    l.bgmToggle = Rect{l.bgmMenu.x - 8.0f - 126.0f, barY, 126.0f, barHeight};
+
+    const float top = barY + barHeight + 14.0f;
+    const float backHeight = 44.0f;
+    const float backY = height - 56.0f;
+    const float panelHeight = backY - 14.0f - top;
+    const float gap = 12.0f;
+    const float dirWidth = 230.0f;
+    const float slotWidth = 300.0f;
+    l.dirPanel = Rect{margin, top, dirWidth, panelHeight};
+    l.slotPanel = Rect{margin + dirWidth + gap, top, slotWidth, panelHeight};
+    l.filePanel = Rect{l.slotPanel.right() + gap, top,
+                       width - margin * 2.0f - dirWidth - slotWidth - gap * 2.0f, panelHeight};
+    l.back = Rect{margin, backY, 170.0f, backHeight};
+
+    const float pad = 10.0f;
+    const float dirArea = l.dirPanel.h - pad * 2.0f;
+    // 目录多时把行高压小，尽量一屏列完：内容包里现在就有 18 个目录，固定 34px 会漏掉几个
+    l.dirRowCount = std::min(dirCount, kSoundDirSlots);
+    l.dirRowCount = std::min(l.dirRowCount, static_cast<int>(dirArea / kSoundDirMinRow));
+    float dirRowHeight = 34.0f;
+    if (l.dirRowCount > 0) {
+        dirRowHeight =
+            std::min(34.0f, dirArea / static_cast<float>(l.dirRowCount));
+    }
+    for (int i = 0; i < l.dirRowCount; ++i) {
+        l.dirRow[i] = Rect{l.dirPanel.x + pad,
+                           l.dirPanel.y + pad + static_cast<float>(i) * dirRowHeight,
+                           l.dirPanel.w - pad * 2.0f, dirRowHeight - 4.0f};
+    }
+
+    // 中间：绑定槽位（名字 + 当前绑定的文件名），底下 BIND / CLEAR。
+    // 16 行要塞进 556px，所以一行 28+2：两行小字刚好放得下。
+    const float slotRowHeight = 28.0f;
+    for (int i = 0; i < kSfxSlotCount; ++i) {
+        l.slotRow[i] = Rect{l.slotPanel.x + pad,
+                            l.slotPanel.y + 30.0f +
+                                static_cast<float>(i) * (slotRowHeight + 2.0f),
+                            l.slotPanel.w - pad * 2.0f, slotRowHeight};
+    }
+    const float slotButtonHeight = 34.0f;
+    const float slotButtonY = l.slotPanel.bottom() - slotButtonHeight - 12.0f;
+    l.bindButton = Rect{l.slotPanel.x + pad, slotButtonY, 130.0f, slotButtonHeight};
+    l.clearButton = Rect{l.bindButton.right() + 8.0f, slotButtonY, 130.0f, slotButtonHeight};
+
+    const float navHeight = 32.0f;
+    const float navY = l.filePanel.bottom() - navHeight - 10.0f;
+    l.prev = Rect{l.filePanel.x + pad, navY, 90.0f, navHeight};
+    l.next = Rect{l.filePanel.right() - pad - 90.0f, navY, 90.0f, navHeight};
+
+    const float fileTop = l.filePanel.y + pad;
+    const float fileRowHeight = (navY - 8.0f - fileTop) / static_cast<float>(kSoundRows);
+    const float columnGap = 8.0f;
+    const float columnWidth =
+        (l.filePanel.w - pad * 2.0f - columnGap) / static_cast<float>(kSoundColumns);
+    for (int i = 0; i < kSoundPerPage; ++i) {
+        const int column = i / kSoundRows;
+        const int row = i % kSoundRows;
+        l.fileRow[i] = Rect{l.filePanel.x + pad +
+                                static_cast<float>(column) * (columnWidth + columnGap),
+                            fileTop + static_cast<float>(row) * fileRowHeight, columnWidth,
+                            fileRowHeight - 2.0f};
+    }
+    return l;
+}
+
+// 文件列表只显示文件名、目录列表只显示 audio/ 之后的那一段：绝对路径画不下。
+std::string soundBaseName(const std::string& path) {
+    const std::size_t slash = path.find_last_of("/\\");
+    if (slash == std::string::npos) {
+        return path;
+    }
+    return path.substr(slash + 1);
+}
+
+std::string soundDirLabel(const std::string& dir) {
+    // 有的素材目录是 Audio/（大写），按小写副本找位置，再在原始串上切
+    std::string lower = dir;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::size_t at = lower.rfind("audio/");
+    if (at == std::string::npos) {
+        return dir;
+    }
+    return dir.substr(at + 6);
+}
+
+// 画不下的名字从左边砍、保留结尾：目录名越长越没用，留着最后一段（8-Bit jingles）才好认
+std::string fitTail(Renderer& renderer, const std::string& text, int fontSize, float maxWidth) {
+    if (maxWidth <= 0.0f || static_cast<float>(renderer.measureText(text, fontSize)) <= maxWidth) {
+        return text;
+    }
+    for (std::size_t start = 1; start < text.size(); ++start) {
+        const std::string candidate = ".." + text.substr(start);
+        if (static_cast<float>(renderer.measureText(candidate, fontSize)) <= maxWidth) {
+            return candidate;
+        }
+    }
+    return text;
+}
+
 // 多球混战页：左边角色网格（点一下加入/移出），右边上半是已选清单、下半是地图选择条，
 // 左下 BACK、右下 FIGHT。
 struct FfaLayout {
@@ -262,6 +471,103 @@ FfaLayout ffaLayoutFor(float width, float height, int itemCount) {
     l.fightButton = Rect{width - 40.0f - fightWidth, l.list.backButton.y, fightWidth,
                          l.list.backButton.h};
     return l;
+}
+
+// 团队作战页：顶部 2/3/4 三颗队伍数按钮，下面每个队一个框（框里列出全部角色，点一下加入该队），
+// 底部 BACK + 地图条 + FIGHT。框宽按队伍数均分：2 队时一框五列，3~4 队时一框三列。
+struct TeamsLayout {
+    Rect countButton[kTeamCount - 1];   // 2 / 3 / 4
+    Rect box[kTeamCount];
+    Rect back;
+    Rect fight;
+    Rect arenaPanel;
+    Rect arenaPrev;
+    Rect arenaNext;
+    Rect arenaThumb;
+    float tileWidth = 0.0f;
+    float tileHeight = 0.0f;
+    float tileGap = 8.0f;
+    float pad = 10.0f;
+    float headerHeight = 34.0f;
+    float tileTop = 0.0f;
+    int columns = 3;
+    int rows = 1;
+};
+
+TeamsLayout teamsLayoutFor(float width, float height, int teamCount, int characterCount) {
+    TeamsLayout l;
+    const float margin = 24.0f;
+    const int teams = teamCount < 2 ? 2 : (teamCount > kTeamCount ? kTeamCount : teamCount);
+
+    // 顶部：2 / 3 / 4，右边对齐
+    const float countWidth = 52.0f;
+    const float countHeight = 30.0f;
+    const float countGap = 8.0f;
+    const float countX = width - margin -
+                         (countWidth * static_cast<float>(kTeamCount - 1) +
+                          countGap * static_cast<float>(kTeamCount - 2));
+    for (int i = 0; i < kTeamCount - 1; ++i) {
+        l.countButton[i] = Rect{countX + static_cast<float>(i) * (countWidth + countGap), 12.0f,
+                                countWidth, countHeight};
+    }
+
+    // 底部：BACK / 地图条 / FIGHT
+    const float buttonHeight = 44.0f;
+    const float buttonY = height - 24.0f - buttonHeight;
+    l.back = Rect{margin, buttonY, 170.0f, buttonHeight};
+    l.fight = Rect{width - margin - 220.0f, buttonY, 220.0f, buttonHeight};
+    const float arenaHeight = 74.0f;
+    const float arenaY = buttonY - 10.0f - arenaHeight;
+    l.arenaPanel = Rect{margin + 170.0f + 16.0f, arenaY,
+                        width - (margin + 170.0f + 16.0f) - margin - 220.0f - 16.0f, arenaHeight};
+    const float arrowSize = 36.0f;
+    const float arrowY = arenaY + (arenaHeight - arrowSize) * 0.5f;
+    l.arenaPrev = Rect{l.arenaPanel.x + 116.0f, arrowY, arrowSize, arrowSize};
+    l.arenaNext = Rect{l.arenaPanel.right() - 46.0f, arrowY, arrowSize, arrowSize};
+    l.arenaThumb = Rect{l.arenaPrev.right() + 14.0f, arenaY + 8.0f, 104.0f, arenaHeight - 16.0f};
+
+    // 框区：从标题下面到地图条上面
+    const float top = 52.0f;
+    const float boxHeight = arenaY - 10.0f - top;
+    const float boxGap = 12.0f;
+    const float boxWidth = (width - margin * 2.0f - boxGap * static_cast<float>(teams - 1)) /
+                           static_cast<float>(teams);
+    for (int i = 0; i < kTeamCount; ++i) {
+        l.box[i] = Rect{margin + static_cast<float>(i) * (boxWidth + boxGap), top, boxWidth,
+                        boxHeight};
+    }
+
+    const int count = characterCount > 0 ? characterCount : 1;
+    l.columns = boxWidth > 430.0f ? 5 : 3;
+    l.rows = (count + l.columns - 1) / l.columns;
+    if (l.rows < 1) {
+        l.rows = 1;
+    }
+    l.tileWidth = (boxWidth - l.pad * 2.0f - l.tileGap * static_cast<float>(l.columns - 1)) /
+                  static_cast<float>(l.columns);
+    const float areaHeight = boxHeight - l.headerHeight - l.pad * 2.0f;
+    float tileHeight = (areaHeight - l.tileGap * static_cast<float>(l.rows - 1)) /
+                       static_cast<float>(l.rows);
+    if (tileHeight > 120.0f) {
+        tileHeight = 120.0f;   // 行数少时别把格子拉成竖条
+    }
+    l.tileHeight = tileHeight;
+    // 行数少（2 队五列只有三行）时把格子垂直居中，别都挤在框顶
+    const float rowsHeight = tileHeight * static_cast<float>(l.rows) +
+                             l.tileGap * static_cast<float>(l.rows - 1);
+    l.tileTop = l.headerHeight + l.pad + std::max(0.0f, (areaHeight - rowsHeight) * 0.5f);
+    return l;
+}
+
+Rect teamTileRect(const TeamsLayout& layout, int team, int index) {
+    const Rect box = layout.box[team];
+    const int column = index % layout.columns;
+    const int row = index / layout.columns;
+    return Rect{box.x + layout.pad +
+                    static_cast<float>(column) * (layout.tileWidth + layout.tileGap),
+                box.y + layout.tileTop +
+                    static_cast<float>(row) * (layout.tileHeight + layout.tileGap),
+                layout.tileWidth, layout.tileHeight};
 }
 
 // 地图页右下角：常驻「新建地图」；选中的是自建图时它左边多出「编辑」。
@@ -441,10 +747,28 @@ glass::Style tileStyle(bool selected, bool hot, Rgba accent) {
     return style;
 }
 
-// 格子底部的名字条
+// 格子底部的名字条。团队作战页一框四列时格子只有八十多像素宽，
+// 名字按 UTF-8 码点从尾部砍到放得下（保头：角色名的辨识度都在前面）。
 void drawTileLabel(Renderer& renderer, Rect tile, const std::string& name, bool cjk) {
-    widgets::textAtCenterX(renderer, name, tile.center().x, tile.bottom() - 16.0f, cjk ? 14 : 8,
-                           kText);
+    const int size = cjk ? 14 : 8;
+    std::string text = name;
+    const float maxWidth = tile.w - 8.0f;
+    if (maxWidth > 0.0f && static_cast<float>(renderer.measureText(text, size)) > maxWidth) {
+        while (!text.empty() &&
+               static_cast<float>(renderer.measureText(text + "..", size)) > maxWidth) {
+            std::size_t cut = text.size() - 1;
+            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+                --cut;
+            }
+            text.erase(cut);
+        }
+        if (text.empty()) {
+            text = name;
+        } else {
+            text += "..";
+        }
+    }
+    widgets::textAtCenterX(renderer, text, tile.center().x, tile.bottom() - 16.0f, size, kText);
 }
 
 // 右上角语言按钮：显示「点一下会切到哪种语言」。没有中文字体时置灰并给提示。
@@ -470,6 +794,17 @@ void drawLanguageButton(Renderer& renderer, Rect box, Vec2 mouse, bool cjk, bool
     // 垂直位置取 0.55 而不是 0.5：中文 TTF 的字形上重下轻，0.5 看起来偏低
     widgets::textAtCenterX(renderer, label, box.center().x,
                            box.center().y - static_cast<float>(size) * 0.55f, size, kText);
+}
+
+// 右上角音量按钮：点一下换一档。静音时按钮文字变暗，和「能用/不能用」的视觉语言一致。
+void drawSoundButton(Renderer& renderer, Rect box, Vec2 mouse, int volume, bool cjk) {
+    const bool hot = inside(box, mouse);
+    widgets::buttonCard(renderer, box, hot ? kButtonHot : kButtonIdle, hot, false);
+    const std::string label = soundButtonText(volume, cjk);
+    const int size = cjk ? 14 : 16;
+    widgets::textAtCenterX(renderer, label, box.center().x,
+                           box.center().y - static_cast<float>(size) * 0.55f, size,
+                           volume > 0 ? kText : kDim);
 }
 
 std::string skillLine(const ContentPack& pack, const CharacterDef& def, bool cjk) {
@@ -594,8 +929,78 @@ void drawGrid(Renderer& renderer, AssetCache& assets, const ContentPack& pack, R
     }
 }
 
-// 图鉴页的一条技能：名字 + 主动/被动标签（主动还带冷却）+ 一句话效果。返回下一条的 y。
-float drawSkillRow(Renderer& renderer, const SkillDef& skill, float x, float y, bool cjk) {
+// 把一段说明拆成「可断行的最小单位」：ASCII 按词（连后面的空格），其余按 UTF-8 码点。
+// 中文没有空格，只能逐字断；英文按词断才有正常的换行观感。
+std::vector<std::string> splitTextUnits(const std::string& text) {
+    std::vector<std::string> units;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == ' ') {
+            ++i;
+            continue;
+        }
+        if (c < 0x80) {
+            const std::size_t start = i;
+            while (i < text.size() && static_cast<unsigned char>(text[i]) < 0x80 && text[i] != ' ') {
+                ++i;
+            }
+            if (i < text.size() && text[i] == ' ') {
+                ++i;
+            }
+            units.push_back(text.substr(start, i - start));
+            continue;
+        }
+        std::size_t len = 1;
+        if ((c >> 5) == 0x6) {
+            len = 2;
+        } else if ((c >> 4) == 0xE) {
+            len = 3;
+        } else if ((c >> 3) == 0x1E) {
+            len = 4;
+        }
+        if (i + len > text.size()) {
+            len = 1;
+        }
+        units.push_back(text.substr(i, len));
+        i += len;
+    }
+    return units;
+}
+
+// 按像素宽度贪心折行。measureText 走的是真的 TTF 度量，所以中英混排也准。
+std::vector<std::string> wrapText(Renderer& renderer, const std::string& text, int fontSize,
+                                  float maxWidth) {
+    std::vector<std::string> lines;
+    std::string line;
+    for (const std::string& unit : splitTextUnits(text)) {
+        if (line.empty()) {
+            line = unit;
+            continue;
+        }
+        if (static_cast<float>(renderer.measureText(line + unit, fontSize)) > maxWidth) {
+            while (!line.empty() && line.back() == ' ') {
+                line.pop_back();
+            }
+            lines.push_back(line);
+            line = unit;
+        } else {
+            line += unit;
+        }
+    }
+    while (!line.empty() && line.back() == ' ') {
+        line.pop_back();
+    }
+    if (!line.empty()) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+// 图鉴页的一条技能：名字 + 主动/被动标签（主动还带冷却）+ 效果说明（按面板宽度折行）。
+// maxLines 由面板剩余高度算出来，超出的部分截断并补省略号。返回下一条的 y。
+float drawSkillRow(Renderer& renderer, const SkillDef& skill, float x, float y, float maxWidth,
+                   int maxLines, bool cjk) {
     const int nameSize = 16;
     const std::string name = skillLabel(skill, cjk);
     renderer.drawText(name, Vec2{x, y}, nameSize, kText);
@@ -621,9 +1026,22 @@ float drawSkillRow(Renderer& renderer, const SkillDef& skill, float x, float y, 
     if (desc.empty()) {
         return y + 48.0f;
     }
-    // 效果说明按一行排：content 里的 desc 都控制在一行宽度内（英文 ≤ 60 字符）
-    renderer.drawText(desc, Vec2{x, y + 28.0f}, cjk ? 14 : 8, kDim);
-    return y + 76.0f;
+    // 效果说明折行：字号和行距跟中文/英文分开定，行数上限由面板高度算出来的 maxLines 决定
+    const int descSize = cjk ? 14 : 8;
+    const float descLine = cjk ? 19.0f : 13.0f;
+    const std::vector<std::string> lines = wrapText(renderer, desc, descSize, maxWidth);
+    const int limit = std::max(1, maxLines);
+    const int count = std::min(static_cast<int>(lines.size()), limit);
+    float textY = y + 28.0f;
+    for (int i = 0; i < count; ++i) {
+        std::string line = lines[static_cast<std::size_t>(i)];
+        if (i == count - 1 && count < static_cast<int>(lines.size())) {
+            line += "…";   // 放不下就截断，别让文字压到下一条技能上
+        }
+        renderer.drawText(line, Vec2{x, textY}, descSize, kDim);
+        textY += descLine;
+    }
+    return textY + 10.0f;
 }
 
 // 图鉴页右边：大球 + 名字 + 属性 + 技能列表（主动技能排在前面）
@@ -646,7 +1064,24 @@ void drawRosterDetail(Renderer& renderer, AssetCache& assets, const ContentPack&
         renderer.drawText(ui(UiKey::NoSkill, cjk), Vec2{panel.x + 24.0f, y}, cjk ? 14 : 8, kDim);
         return;
     }
-    // 两趟：先主动（带冷却），再被动
+    // 两趟：先主动（带冷却），再被动。
+    // 竖向预算按「技能条数」均分，行数上限交给 drawSkillRow —— 说明变长以后不能再按固定 76 px 排。
+    int skillCount = 0;
+    for (const std::string& id : def.skills) {
+        if (pack.findSkill(id) != nullptr) {
+            ++skillCount;
+        }
+    }
+    if (skillCount < 1) {
+        skillCount = 1;
+    }
+    const float listBottom = panel.y + panel.h - 16.0f;
+    const float perRow = (listBottom - y) / static_cast<float>(skillCount);
+    const float descLine = cjk ? 19.0f : 13.0f;
+    int maxLines = static_cast<int>((perRow - 36.0f) / descLine);
+    maxLines = std::max(1, std::min(maxLines, 6));
+    const float maxWidth = panel.w - 48.0f;
+
     for (int pass = 0; pass < 2; ++pass) {
         for (const std::string& id : def.skills) {
             const SkillDef* skill = pack.findSkill(id);
@@ -657,7 +1092,7 @@ void drawRosterDetail(Renderer& renderer, AssetCache& assets, const ContentPack&
             if (isActiveSkill(*skill) != wantActive) {
                 continue;
             }
-            y = drawSkillRow(renderer, *skill, panel.x + 24.0f, y, cjk);
+            y = drawSkillRow(renderer, *skill, panel.x + 24.0f, y, maxWidth, maxLines, cjk);
         }
     }
 }
@@ -822,6 +1257,16 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     newMapRequested_ = false;
     editMapRequested_ = false;
     ffaRequested_ = false;
+    teamsRequested_ = false;
+    soundChanged_ = false;
+    settingsRequested_ = false;
+    previewRequested_ = false;
+    bgmRequest_ = -1;
+    bindRequested_ = false;
+    bindClear_ = false;
+    bgmToggleRequested_ = false;
+    selectChanged_ = false;
+    charChanged_ = false;
     cjkFontAvailable_ = cjkFontAvailable;
 
     const int count = static_cast<int>(pack.characters.size());
@@ -831,6 +1276,12 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     // 多球混战页的勾选状态：只在角色数量变了时重建，回菜单 / 打完一局回来都保留
     if (ffaSelected_.size() != pack.characters.size()) {
         ffaSelected_.assign(pack.characters.size(), 0);
+    }
+    // 团队作战页同理：每队一份名单，下标和角色对齐
+    for (std::vector<char>& picks : teamPicks_) {
+        if (picks.size() != pack.characters.size()) {
+            picks.assign(pack.characters.size(), 0);
+        }
     }
     rightIndex_ = count > 1 ? 1 : 0;
 
@@ -855,7 +1306,24 @@ void Menu::update(Renderer& renderer, Page page) {
     const float height = static_cast<float>(renderer.height());
     const int count = static_cast<int>(pack_->characters.size());
 
-    if (page == Page::Select) {
+    // 设置页：先处理顶部页签，再按页签复用下面 Events / SoundLab 两块逻辑
+    Page content = page;
+    if (content == Page::Settings) {
+        const SettingsTabs tabs = settingsTabsFor(width);
+        if (clicked) {
+            if (inside(tabs.events, mouse)) {
+                settingsTab_ = 0;
+                return;
+            }
+            if (inside(tabs.sound, mouse)) {
+                settingsTab_ = 1;
+                return;
+            }
+        }
+        content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+    }
+
+    if (content == Page::Select) {
         if (!clicked) {
             return;
         }
@@ -876,27 +1344,37 @@ void Menu::update(Renderer& renderer, Page page) {
             }
             if (inside(layout.arenaPrev, mouse)) {
                 mapIndex_ = (mapIndex_ + mapCount - 1) % mapCount;
+                selectChanged_ = true;
                 return;
             }
             if (inside(layout.arenaNext, mouse)) {
                 mapIndex_ = (mapIndex_ + 1) % mapCount;
+                selectChanged_ = true;
                 return;
             }
         }
         for (int i = 0; i < count; ++i) {
             if (inside(tileRect(layout, layout.leftGrid, i), mouse)) {
-                leftIndex_ = i;
+                if (leftIndex_ != i) {
+                    leftIndex_ = i;
+                    selectChanged_ = true;
+                    charChanged_ = true;
+                }
                 return;
             }
             if (inside(tileRect(layout, layout.rightGrid, i), mouse)) {
-                rightIndex_ = i;
+                if (rightIndex_ != i) {
+                    rightIndex_ = i;
+                    selectChanged_ = true;
+                    charChanged_ = true;
+                }
                 return;
             }
         }
         return;
     }
 
-    if (page == Page::Maps) {
+    if (content == Page::Maps) {
         if (!clicked) {
             return;
         }
@@ -918,14 +1396,17 @@ void Menu::update(Renderer& renderer, Page page) {
         }
         for (int i = 0; i < itemCount; ++i) {
             if (inside(listTileRect(layout, i), mouse)) {
-                mapIndex_ = i;
+                if (mapIndex_ != i) {
+                    mapIndex_ = i;
+                    selectChanged_ = true;
+                }
                 return;
             }
         }
         return;
     }
 
-    if (page == Page::Roster) {
+    if (content == Page::Roster) {
         if (!clicked) {
             return;
         }
@@ -936,14 +1417,18 @@ void Menu::update(Renderer& renderer, Page page) {
         }
         for (int i = 0; i < count; ++i) {
             if (inside(listTileRect(layout, i), mouse)) {
-                rosterIndex_ = i;
+                if (rosterIndex_ != i) {
+                    rosterIndex_ = i;
+                    selectChanged_ = true;
+                    charChanged_ = true;
+                }
                 return;
             }
         }
         return;
     }
 
-    if (page == Page::Ffa) {
+    if (content == Page::Ffa) {
         if (!clicked) {
             return;
         }
@@ -967,10 +1452,12 @@ void Menu::update(Renderer& renderer, Page page) {
             }
             if (inside(layout.arenaPrev, mouse)) {
                 mapIndex_ = (mapIndex_ + mapCount - 1) % mapCount;
+                selectChanged_ = true;
                 return;
             }
             if (inside(layout.arenaNext, mouse)) {
                 mapIndex_ = (mapIndex_ + 1) % mapCount;
+                selectChanged_ = true;
                 return;
             }
         }
@@ -985,12 +1472,77 @@ void Menu::update(Renderer& renderer, Page page) {
             } else if (ffaCount() < kMaxFighters) {
                 ffaSelected_[slot] = 1;
             }
+            selectChanged_ = true;
             return;
         }
         return;
     }
 
-    if (page == Page::Events) {
+    if (content == Page::Teams) {
+        if (!clicked) {
+            return;
+        }
+        const TeamsLayout layout = teamsLayoutFor(width, height, teamCount_, count);
+        if (inside(layout.back, mouse)) {
+            backRequested_ = true;
+            return;
+        }
+        if (inside(layout.fight, mouse)) {
+            // 每个启用中的队都要有人：不满足时按钮本来就是灰的，点了也不开
+            if (teamsReady()) {
+                beginRequested_ = true;
+            }
+            return;
+        }
+        // 队伍数 2 / 3 / 4：减队时把砍掉那几队的名单清空（那些角色退回未分配）
+        for (int i = 0; i < kTeamCount - 1; ++i) {
+            if (!inside(layout.countButton[i], mouse)) {
+                continue;
+            }
+            const int next = i + 2;
+            for (int team = next; team < kTeamCount; ++team) {
+                teamPicks_[team].assign(static_cast<std::size_t>(count), 0);
+            }
+            teamCount_ = next;
+            return;
+        }
+        // 地图条和选角页 / 混战页共用 mapIndex_
+        const int mapCount = static_cast<int>(pack_->maps.size());
+        if (mapCount > 0) {
+            if (mapIndex_ >= mapCount) {
+                mapIndex_ = 0;
+            }
+            if (inside(layout.arenaPrev, mouse)) {
+                mapIndex_ = (mapIndex_ + mapCount - 1) % mapCount;
+                selectChanged_ = true;
+                return;
+            }
+            if (inside(layout.arenaNext, mouse)) {
+                mapIndex_ = (mapIndex_ + 1) % mapCount;
+                selectChanged_ = true;
+                return;
+            }
+        }
+        // 点角色 = 加入 / 移出该队；同一个角色可以同时在多个队（镜像对战）
+        for (int team = 0; team < teamCount_; ++team) {
+            for (int i = 0; i < count; ++i) {
+                if (!inside(teamTileRect(layout, team, i), mouse)) {
+                    continue;
+                }
+                char& pick = teamPicks_[team][static_cast<std::size_t>(i)];
+                if (pick != 0) {
+                    pick = 0;
+                } else if (teamTotalCount() < kMaxFighters) {
+                    pick = 1;
+                }
+                selectChanged_ = true;
+                return;
+            }
+        }
+        return;
+    }
+
+    if (content == Page::Events) {
         if (!clicked) {
             return;
         }
@@ -1040,6 +1592,110 @@ void Menu::update(Renderer& renderer, Page page) {
         return;
     }
 
+    if (content == Page::SoundLab) {
+        if (!clicked) {
+            return;
+        }
+        const SoundLayout layout =
+            soundLayoutFor(width, height, static_cast<int>(soundDirs_.size()));
+        if (inside(layout.back, mouse)) {
+            backRequested_ = true;
+            return;
+        }
+        if (inside(layout.volumeMinus, mouse)) {
+            soundVolume_ = std::max(0, soundVolume_ - 10);
+            soundChanged_ = true;
+            return;
+        }
+        if (inside(layout.volumePlus, mouse)) {
+            soundVolume_ = std::min(100, soundVolume_ + 10);
+            soundChanged_ = true;
+            return;
+        }
+        if (inside(layout.bgmMenu, mouse)) {
+            bgmRequest_ = 0;
+            return;
+        }
+        if (inside(layout.bgmMatch, mouse)) {
+            bgmRequest_ = 1;
+            return;
+        }
+        if (inside(layout.bgmOff, mouse)) {
+            bgmRequest_ = 2;
+            return;
+        }
+        if (inside(layout.bgmToggle, mouse)) {
+            bgmToggleRequested_ = true;
+            return;
+        }
+        for (int i = 0; i < kSfxSlotCount; ++i) {
+            if (inside(layout.slotRow[i], mouse)) {
+                if (soundSlot_ != i) {
+                    soundSlot_ = i;
+                    selectChanged_ = true;
+                }
+                return;
+            }
+        }
+        if (inside(layout.bindButton, mouse)) {
+            bindRequested_ = true;
+            bindClear_ = false;
+            return;
+        }
+        if (inside(layout.clearButton, mouse)) {
+            bindRequested_ = true;
+            bindClear_ = true;
+            return;
+        }
+        for (int i = 0; i < layout.dirRowCount; ++i) {
+            if (inside(layout.dirRow[i], mouse)) {
+                if (soundDirIndex_ != i) {
+                    soundDirIndex_ = i;
+                    soundPage_ = 0;
+                    selectChanged_ = true;
+                }
+                return;
+            }
+        }
+
+        int first = 0;
+        int total = 0;
+        if (soundDirIndex_ >= 0 && soundDirIndex_ < static_cast<int>(soundDirs_.size())) {
+            const std::size_t dir = static_cast<std::size_t>(soundDirIndex_);
+            first = soundDirStart_[dir];
+            total = soundDirCount_[dir];
+        }
+        const int pageCount = std::max(1, (total + kSoundPerPage - 1) / kSoundPerPage);
+        if (inside(layout.prev, mouse)) {
+            if (soundPage_ > 0) {
+                --soundPage_;
+            }
+            return;
+        }
+        if (inside(layout.next, mouse)) {
+            if (soundPage_ + 1 < pageCount) {
+                ++soundPage_;
+            }
+            return;
+        }
+        // 页号可能在换目录后越界：画和点都用夹紧后的同一个值
+        const int pageIndex = std::min(soundPage_, pageCount - 1);
+        soundPage_ = pageIndex;
+        const int pageFirst = first + pageIndex * kSoundPerPage;
+        const int pageEnd = std::min(first + total, pageFirst + kSoundPerPage);
+        for (int i = 0; pageFirst + i < pageEnd; ++i) {
+            if (!inside(layout.fileRow[i], mouse)) {
+                continue;
+            }
+            const int index = pageFirst + i;
+            soundPick_ = index;
+            previewPath_ = soundFiles_[static_cast<std::size_t>(index)];
+            previewRequested_ = true;
+            return;
+        }
+        return;
+    }
+
     const MainLayout layout = mainLayoutFor(width, height);
     if (confirmOpen_) {
         if (renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
@@ -1070,6 +1726,10 @@ void Menu::update(Renderer& renderer, Page page) {
         ffaRequested_ = true;
         return;
     }
+    if (inside(layout.teamsButton, mouse)) {
+        teamsRequested_ = true;
+        return;
+    }
     if (inside(layout.rosterButton, mouse)) {
         rosterRequested_ = true;
         return;
@@ -1078,8 +1738,8 @@ void Menu::update(Renderer& renderer, Page page) {
         mapsRequested_ = true;
         return;
     }
-    if (inside(layout.eventsButton, mouse)) {
-        eventsRequested_ = true;
+    if (inside(layout.settingsButton, mouse)) {
+        settingsRequested_ = true;
         return;
     }
     if (inside(layout.quitButton, mouse)) {
@@ -1088,6 +1748,16 @@ void Menu::update(Renderer& renderer, Page page) {
     }
     if (inside(layout.languageButton, mouse) && cjkFontAvailable_) {
         languageRequested_ = true;
+        return;
+    }
+    // 点 SOUND：循环换档，真音量由 Game 应用并落盘
+    if (inside(layout.soundButton, mouse)) {
+        soundVolume_ = nextSoundVolume(soundVolume_);
+        soundChanged_ = true;
+        return;
+    }
+    if (inside(layout.bgmButton, mouse)) {
+        bgmToggleRequested_ = true;
     }
 }
 
@@ -1102,7 +1772,14 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
     const Vec2 mouse = renderer.mousePosition();
     const bool cjk = chineseLabels && cjkFontAvailable_;
 
-    if (page == Page::Select) {
+    // 设置页：顶部画两个页签，下面按页签复用 Events / SoundLab 两块绘制
+    Page content = page;
+    if (page == Page::Settings) {
+        drawSettingsTabs(renderer, width, settingsTab_, mouse, cjk);
+        content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+    }
+
+    if (content == Page::Select) {
         const SelectLayout layout =
             selectLayoutFor(width, height, static_cast<int>(pack_->characters.size()));
 
@@ -1134,7 +1811,7 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
-    if (page == Page::Maps) {
+    if (content == Page::Maps) {
         const int count = static_cast<int>(pack_->maps.size());
         const ListLayout layout = listLayoutFor(width, height, count);
         if (count == 0) {
@@ -1170,7 +1847,7 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
-    if (page == Page::Roster) {
+    if (content == Page::Roster) {
         const int count = static_cast<int>(pack_->characters.size());
         const ListLayout layout = listLayoutFor(width, height, count);
         widgets::textAtCenterX(renderer, ui(UiKey::RosterTitle, cjk), width * 0.5f, 22.0f,
@@ -1192,7 +1869,7 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
-    if (page == Page::Ffa) {
+    if (content == Page::Ffa) {
         const int count = static_cast<int>(pack_->characters.size());
         const FfaLayout layout = ffaLayoutFor(width, height, count);
         widgets::textAtCenterX(renderer, ui(UiKey::FfaTitle, cjk), width * 0.5f, 22.0f,
@@ -1245,10 +1922,89 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
-    if (page == Page::Events) {
-        const EventsLayout layout = eventsLayoutFor(width, height);
-        widgets::textAtCenterX(renderer, ui(UiKey::EventsTitle, cjk), width * 0.5f, 54.0f,
+    if (content == Page::Teams) {
+        const int count = static_cast<int>(pack_->characters.size());
+        const TeamsLayout layout = teamsLayoutFor(width, height, teamCount_, count);
+
+        widgets::textAtCenterX(renderer, ui(UiKey::TeamBattle, cjk), width * 0.5f, 20.0f,
                                cjk ? 20 : 16, kText);
+        // 顶部左边一句操作提示（回菜单再进来不用猜怎么用）
+        renderer.drawText(ui(UiKey::TeamsHint, cjk),
+                          Vec2{24.0f, 24.0f}, cjk ? 14 : 8, kDim);
+
+        // 顶部右边：队伍数 2 / 3 / 4，当前那颗点亮
+        const Rect first = layout.countButton[0];
+        const std::string countLabel = ui(UiKey::TeamCount, cjk);
+        const int countLabelSize = cjk ? 14 : 8;
+        renderer.drawText(countLabel,
+                          Vec2{first.x - 10.0f -
+                                   static_cast<float>(renderer.measureText(countLabel, countLabelSize)),
+                               first.center().y - (cjk ? 7.0f : 4.0f)},
+                          countLabelSize, kDim);
+        for (int i = 0; i < kTeamCount - 1; ++i) {
+            const bool active = i + 2 == teamCount_;
+            const bool hot = inside(layout.countButton[i], mouse);
+            Rgba fill = kButtonIdle;
+            if (active) {
+                fill = kActive;
+            } else if (hot) {
+                fill = kButtonHot;
+            }
+            widgets::buttonCard(renderer, layout.countButton[i], fill, hot, false);
+            widgets::textIn(renderer, layout.countButton[i], std::to_string(i + 2), 16,
+                            active ? kText : kDim);
+        }
+
+        // 每个队一个框：框里列出全部角色，点一下 = 加入 / 移出这个队
+        for (int team = 0; team < teamCount_; ++team) {
+            const Rect box = layout.box[team];
+            const Rgba color = teamColor(team);
+            glass::Style style = listPanelStyle();
+            style.edge = glass::tint(color, 150);
+            glass::drawCard(renderer, box, glass::tint(kPanel, 170), style);
+
+            const std::string name = teamName(team, cjk);
+            renderer.drawText(name, Vec2{box.x + layout.pad, box.y + 8.0f}, cjk ? 16 : 8, color);
+            int members = 0;
+            for (int i = 0; i < count; ++i) {
+                if (teamPicks_[team][static_cast<std::size_t>(i)] != 0) {
+                    ++members;
+                }
+            }
+            const std::string memberText = std::to_string(members);
+            const int memberSize = cjk ? 16 : 8;
+            renderer.drawText(memberText,
+                              Vec2{box.right() - layout.pad -
+                                       static_cast<float>(renderer.measureText(memberText,
+                                                                               memberSize)),
+                                   box.y + 8.0f},
+                              memberSize, color);
+
+            for (int i = 0; i < count; ++i) {
+                const Rect tile = teamTileRect(layout, team, i);
+                drawTile(renderer, assets, pack_->characters[static_cast<std::size_t>(i)], tile,
+                         color, teamPicks_[team][static_cast<std::size_t>(i)] != 0,
+                         inside(tile, mouse), contentRoot, cjk);
+            }
+        }
+
+        drawArenaRow(renderer, *pack_, mapIndex_, layout.arenaPanel, layout.arenaPrev,
+                     layout.arenaNext, layout.arenaThumb, mouse, cjk);
+
+        widgets::button(renderer, layout.back, ui(UiKey::Back, cjk), inside(layout.back, mouse));
+        const bool ready = teamsReady();
+        widgets::button(renderer, layout.fight, ui(UiKey::Fight, cjk),
+                        ready && inside(layout.fight, mouse), false, ready ? kText : kDim);
+        return;
+    }
+
+    if (content == Page::Events) {
+        const EventsLayout layout = eventsLayoutFor(width, height);
+        // 设置页里顶部是页签，不再重复画本页标题
+        if (page != Page::Settings) {
+            widgets::textAtCenterX(renderer, ui(UiKey::EventsTitle, cjk), width * 0.5f, 54.0f,
+                                   cjk ? 20 : 16, kText);
+        }
         glass::drawCard(renderer, layout.panel, glass::tint(kPanel, 170), listPanelStyle());
 
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
@@ -1294,6 +2050,159 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         return;
     }
 
+    if (content == Page::SoundLab) {
+        const SoundLayout layout =
+            soundLayoutFor(width, height, static_cast<int>(soundDirs_.size()));
+        // 设置页里顶部是页签，不再重复画本页标题
+        if (page != Page::Settings) {
+            widgets::textAtCenterX(renderer, ui(UiKey::SoundLab, cjk), width * 0.5f, 12.0f,
+                                   cjk ? 20 : 16, kText);
+        }
+
+        // 顶部左边音量步进，右边 BGM 试听三连（点了立刻换曲，不恢复）
+        widgets::button(renderer, layout.volumeMinus, "-", inside(layout.volumeMinus, mouse));
+        widgets::button(renderer, layout.volumePlus, "+", inside(layout.volumePlus, mouse));
+        widgets::textAtCenterX(renderer, soundButtonText(soundVolume_, cjk),
+                               layout.volumeLabel.center().x,
+                               layout.volumeLabel.center().y - (cjk ? 9.0f : 8.0f),
+                               cjk ? 14 : 16, soundVolume_ > 0 ? kText : kDim);
+        widgets::button(renderer, layout.bgmMenu, ui(UiKey::BgmMenu, cjk),
+                        inside(layout.bgmMenu, mouse));
+        widgets::button(renderer, layout.bgmMatch, ui(UiKey::BgmMatch, cjk),
+                        inside(layout.bgmMatch, mouse));
+        widgets::button(renderer, layout.bgmOff, ui(UiKey::SoundOff, cjk),
+                        inside(layout.bgmOff, mouse));
+        // BGM 总开关：关掉后游戏里不再放背景音乐（试听按钮仍然能听）
+        widgets::button(renderer, layout.bgmToggle,
+                        ui(bgmEnabled_ ? UiKey::BgmOn : UiKey::BgmOff, cjk),
+                        inside(layout.bgmToggle, mouse), false, bgmEnabled_ ? kText : kDim);
+
+        glass::drawCard(renderer, layout.dirPanel, glass::tint(kPanel, 170), listPanelStyle());
+        glass::drawCard(renderer, layout.slotPanel, glass::tint(kPanel, 170), listPanelStyle());
+        glass::drawCard(renderer, layout.filePanel, glass::tint(kPanel, 170), listPanelStyle());
+
+        // 左边：目录名 + 该目录的文件数
+        const int dirSize = cjk ? 12 : 8;
+        for (int i = 0; i < layout.dirRowCount; ++i) {
+            const Rect row = layout.dirRow[i];
+            const bool hot = inside(row, mouse);
+            const bool selected = i == soundDirIndex_;
+            if (selected) {
+                glass::drawCard(renderer, row, glass::tint(kAccent, 55),
+                                tileStyle(true, hot, kAccent));
+            } else if (hot) {
+                renderer.drawRect(row, Rgba{255, 255, 255, 14});
+            }
+            const float textY = row.center().y - (cjk ? 7.0f : 5.0f);
+            const std::string countText =
+                std::to_string(soundDirCount_[static_cast<std::size_t>(i)]);
+            const float countWidth = static_cast<float>(renderer.measureText(countText, dirSize));
+            const std::string label =
+                fitTail(renderer, soundDirLabel(soundDirs_[static_cast<std::size_t>(i)]),
+                        dirSize, row.w - 20.0f - countWidth - 8.0f);
+            renderer.drawText(label, Vec2{row.x + 10.0f, textY}, dirSize,
+                              selected ? kText : kDim);
+            renderer.drawText(countText, Vec2{row.right() - 10.0f - countWidth, textY}, dirSize,
+                              kDim);
+        }
+
+        // 中间：绑定槽位。第一行是游戏音效名，第二行是当前绑定的文件（没绑就是 DEFAULT）
+        const int slotLabelSize = cjk ? 12 : 8;
+        renderer.drawText(ui(UiKey::Targets, cjk),
+                          Vec2{layout.slotPanel.x + 12.0f, layout.slotPanel.y + 10.0f},
+                          slotLabelSize, kDim);
+        for (int i = 0; i < kSfxSlotCount; ++i) {
+            const Rect row = layout.slotRow[i];
+            const bool hot = inside(row, mouse);
+            const bool selected = i == soundSlot_;
+            if (selected) {
+                glass::drawCard(renderer, row, glass::tint(kAccent, 55),
+                                tileStyle(true, hot, kAccent));
+            } else if (hot) {
+                renderer.drawRect(row, Rgba{255, 255, 255, 14});
+            }
+            renderer.drawText(ui(kSfxSlotLabels[i], cjk),
+                              Vec2{row.x + 8.0f, row.y + 2.0f}, slotLabelSize,
+                              selected ? kText : kDim);
+            std::string bound = ui(UiKey::SlotDefault, cjk);
+            if (i < static_cast<int>(soundBindings_.size()) && !soundBindings_[i].empty()) {
+                bound = soundBaseName(soundBindings_[static_cast<std::size_t>(i)]);
+            }
+            renderer.drawText(fitTail(renderer, bound, cjk ? 10 : 8, row.w - 16.0f),
+                              Vec2{row.x + 8.0f, row.y + 15.0f}, cjk ? 10 : 8,
+                              selected ? kText : kDim);
+        }
+        const bool hasPick = soundPick_ >= 0;
+        bool hasBinding = false;
+        if (soundSlot_ >= 0 && soundSlot_ < static_cast<int>(soundBindings_.size())) {
+            hasBinding = !soundBindings_[static_cast<std::size_t>(soundSlot_)].empty();
+        }
+        widgets::button(renderer, layout.bindButton, ui(UiKey::Bind, cjk),
+                        hasPick && inside(layout.bindButton, mouse), false,
+                        hasPick ? kText : kDim);
+        widgets::button(renderer, layout.clearButton, ui(UiKey::ClearBinding, cjk),
+                        hasBinding && inside(layout.clearButton, mouse), false,
+                        hasBinding ? kText : kDim);
+
+        // 右边：文件列表 + 翻页
+        int first = 0;
+        int total = 0;
+        if (soundDirIndex_ >= 0 && soundDirIndex_ < static_cast<int>(soundDirs_.size())) {
+            const std::size_t dir = static_cast<std::size_t>(soundDirIndex_);
+            first = soundDirStart_[dir];
+            total = soundDirCount_[dir];
+        }
+        const int pageCount = std::max(1, (total + kSoundPerPage - 1) / kSoundPerPage);
+        const int pageIndex = std::min(soundPage_, pageCount - 1);
+        const int pageFirst = first + pageIndex * kSoundPerPage;
+        const int pageEnd = std::min(first + total, pageFirst + kSoundPerPage);
+
+        const int nameSize = cjk ? 12 : 8;
+        for (int i = 0; pageFirst + i < pageEnd; ++i) {
+            const int index = pageFirst + i;
+            const Rect row = layout.fileRow[i];
+            const bool hot = inside(row, mouse);
+            const bool picked = index == soundPick_;
+            if (picked) {
+                glass::drawCard(renderer, row, glass::tint(kAccent, 55),
+                                tileStyle(true, hot, kAccent));
+            } else if (hot) {
+                renderer.drawRect(row, Rgba{255, 255, 255, 14});
+            }
+            renderer.drawText(
+                fitTail(renderer, soundBaseName(soundFiles_[static_cast<std::size_t>(index)]),
+                        nameSize, row.w - 20.0f),
+                Vec2{row.x + 10.0f, row.center().y - (cjk ? 7.0f : 5.0f)}, nameSize,
+                picked ? kText : kDim);
+        }
+
+        widgets::button(renderer, layout.prev, ui(UiKey::PrevPage, cjk),
+                        inside(layout.prev, mouse), false, pageIndex > 0 ? kText : kDim);
+        widgets::button(renderer, layout.next, ui(UiKey::NextPage, cjk),
+                        inside(layout.next, mouse), false,
+                        pageIndex + 1 < pageCount ? kText : kDim);
+        const std::string pageText = std::to_string(pageIndex + 1) + " / " +
+                                     std::to_string(pageCount) + "  -  " +
+                                     std::to_string(total) + " FILES";
+        widgets::textAtCenterX(renderer, pageText, (layout.prev.right() + layout.next.x) * 0.5f,
+                               layout.prev.center().y - (cjk ? 8.0f : 4.0f), cjk ? 12 : 8, kDim);
+
+        widgets::button(renderer, layout.back, ui(UiKey::Back, cjk), inside(layout.back, mouse));
+        renderer.drawText(ui(UiKey::PreviewHint, cjk),
+                          Vec2{layout.back.right() + 18.0f,
+                               layout.back.center().y - (cjk ? 8.0f : 6.0f)},
+                          cjk ? 14 : 8, kDim);
+        if (!audioAvailable_) {
+            const std::string broken = ui(UiKey::AudioBroken, cjk);
+            renderer.drawText(
+                broken,
+                Vec2{width - 40.0f - static_cast<float>(renderer.measureText(broken, 16)),
+                     layout.back.center().y - 8.0f},
+                16, kWarn);
+        }
+        return;
+    }
+
     const MainLayout layout = mainLayoutFor(width, height);
     // 标题 4×8px、副标题 2×8px：像素字体按 8 的倍数设计，非整数倍（如 12）会被重采样发糊
     widgets::textAtCenterX(renderer, ui(UiKey::Title, cjk), width * 0.5f, 34.0f, cjk ? 34 : 32,
@@ -1305,16 +2214,22 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
                     inside(layout.startButton, mouse));
     widgets::button(renderer, layout.ffaButton, ui(UiKey::FreeForAll, cjk),
                     inside(layout.ffaButton, mouse));
+    widgets::button(renderer, layout.teamsButton, ui(UiKey::TeamBattle, cjk),
+                    inside(layout.teamsButton, mouse));
     widgets::button(renderer, layout.rosterButton, ui(UiKey::ViewCharacters, cjk),
                     inside(layout.rosterButton, mouse));
     widgets::button(renderer, layout.mapsButton, ui(UiKey::ViewMaps, cjk),
                     inside(layout.mapsButton, mouse));
-    widgets::button(renderer, layout.eventsButton, ui(UiKey::ViewEvents, cjk),
-                    inside(layout.eventsButton, mouse));
+    widgets::button(renderer, layout.settingsButton, ui(UiKey::Settings, cjk),
+                    inside(layout.settingsButton, mouse));
     widgets::button(renderer, layout.quitButton, ui(UiKey::QuitGame, cjk),
                     inside(layout.quitButton, mouse), true, kDim);
 
     drawLanguageButton(renderer, layout.languageButton, mouse, cjk, cjkFontAvailable_);
+    drawSoundButton(renderer, layout.soundButton, mouse, soundVolume_, cjk);
+    widgets::button(renderer, layout.bgmButton,
+                    ui(bgmEnabled_ ? UiKey::BgmOn : UiKey::BgmOff, cjk),
+                    inside(layout.bgmButton, mouse), false, bgmEnabled_ ? kText : kDim);
 
     if (confirmOpen_) {
         widgets::confirmDialog(renderer, layout.dialog, layout.yesButton, layout.noButton,
@@ -1327,8 +2242,42 @@ Rgba Menu::background() const { return kBackground; }
 bool Menu::wantsStart() const { return startRequested_; }
 bool Menu::wantsRoster() const { return rosterRequested_; }
 bool Menu::wantsMaps() const { return mapsRequested_; }
-bool Menu::wantsEvents() const { return eventsRequested_; }
 bool Menu::wantsFfa() const { return ffaRequested_; }
+bool Menu::wantsTeams() const { return teamsRequested_; }
+int Menu::teamCount() const { return teamCount_; }
+const std::vector<char>& Menu::teamPicks(int team) const {
+    return teamPicks_[team < 0 ? 0 : (team >= kTeamCount ? kTeamCount - 1 : team)];
+}
+int Menu::teamTotalCount() const {
+    int total = 0;
+    for (int team = 0; team < teamCount_; ++team) {
+        for (char pick : teamPicks_[team]) {
+            if (pick != 0) {
+                ++total;
+            }
+        }
+    }
+    return total;
+}
+bool Menu::teamsReady() const {
+    if (teamTotalCount() > kMaxFighters) {
+        return false;
+    }
+    // 每个启用中的队都要至少 1 人：空队开打等于那队直接不存在
+    for (int team = 0; team < teamCount_; ++team) {
+        bool any = false;
+        for (char pick : teamPicks_[team]) {
+            if (pick != 0) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return false;
+        }
+    }
+    return teamTotalCount() >= 2;
+}
 bool Menu::wantsBegin() const { return beginRequested_; }
 bool Menu::wantsBack() const { return backRequested_; }
 bool Menu::wantsQuit() const { return quitRequested_; }
@@ -1336,18 +2285,121 @@ bool Menu::wantsNewMap() const { return newMapRequested_; }
 bool Menu::wantsEditMap() const { return editMapRequested_; }
 bool Menu::wantsLanguageToggle() const { return languageRequested_; }
 
+void Menu::setSoundVolume(int volume) { soundVolume_ = volume; }
+int Menu::soundVolume() const { return soundVolume_; }
+bool Menu::wantsSoundChange() const { return soundChanged_; }
+void Menu::clearSoundChange() { soundChanged_ = false; }
+
+void Menu::setSoundFiles(std::vector<std::string> files) {
+    // 进页面时 Game 会重扫一遍（挑素材的人常常一边往目录里塞文件一边试听）：
+    // 能停回原来的目录就停回去，找不到才退回第一个。
+    std::string keepDir;
+    if (soundDirIndex_ >= 0 && soundDirIndex_ < static_cast<int>(soundDirs_.size())) {
+        keepDir = soundDirs_[static_cast<std::size_t>(soundDirIndex_)];
+    }
+    soundFiles_ = std::move(files);
+    soundDirs_.clear();
+    soundDirStart_.clear();
+    soundDirCount_.clear();
+
+    // 清单在 Game 那边按路径排过序，同一目录的文件一定挨着：扫一遍切段就够了
+    std::size_t i = 0;
+    while (i < soundFiles_.size()) {
+        const std::size_t slash = soundFiles_[i].find_last_of("/\\");
+        const std::string dir =
+            slash == std::string::npos ? std::string() : soundFiles_[i].substr(0, slash);
+        std::size_t end = i + 1;
+        while (end < soundFiles_.size()) {
+            const std::string& next = soundFiles_[end];
+            const std::size_t nextSlash = next.find_last_of("/\\");
+            const std::string nextDir =
+                nextSlash == std::string::npos ? std::string() : next.substr(0, nextSlash);
+            if (nextDir != dir) {
+                break;
+            }
+            ++end;
+        }
+        soundDirs_.push_back(dir);
+        soundDirStart_.push_back(static_cast<int>(i));
+        soundDirCount_.push_back(static_cast<int>(end - i));
+        i = end;
+    }
+    soundDirIndex_ = 0;
+    for (int i = 0; i < static_cast<int>(soundDirs_.size()); ++i) {
+        if (soundDirs_[static_cast<std::size_t>(i)] == keepDir) {
+            soundDirIndex_ = i;
+            break;
+        }
+    }
+    if (keepDir.empty()) {
+        soundPage_ = 0;
+    }
+    soundPick_ = -1;
+}
+
+void Menu::setAudioAvailable(bool available) { audioAvailable_ = available; }
+
+bool Menu::wantsSettings() const { return settingsRequested_; }
+void Menu::setSettingsTab(int tab) { settingsTab_ = tab == 1 ? 1 : 0; }
+int Menu::settingsTab() const { return settingsTab_; }
+void Menu::clearSettingsRequest() { settingsRequested_ = false; }
+bool Menu::wantsPreview() const { return previewRequested_; }
+const std::string& Menu::previewPath() const { return previewPath_; }
+void Menu::clearPreview() { previewRequested_ = false; }
+int Menu::bgmRequest() const { return bgmRequest_; }
+void Menu::clearBgmRequest() { bgmRequest_ = -1; }
+
+void Menu::setSoundBindings(const std::vector<std::string>& paths) {
+    soundBindings_ = paths;
+    soundBindings_.resize(static_cast<std::size_t>(kSfxSlotCount));
+}
+
+bool Menu::wantsBind() const { return bindRequested_; }
+int Menu::bindSlot() const { return soundSlot_; }
+bool Menu::bindClear() const { return bindClear_; }
+void Menu::clearBind() { bindRequested_ = false; }
+
+const std::string& Menu::selectedSoundPath() const {
+    static const std::string empty;
+    if (soundPick_ >= 0 && soundPick_ < static_cast<int>(soundFiles_.size())) {
+        return soundFiles_[static_cast<std::size_t>(soundPick_)];
+    }
+    return empty;
+}
+
+void Menu::setBgmEnabled(bool enabled) { bgmEnabled_ = enabled; }
+bool Menu::bgmEnabled() const { return bgmEnabled_; }
+bool Menu::wantsBgmToggle() const { return bgmToggleRequested_; }
+void Menu::clearBgmToggle() { bgmToggleRequested_ = false; }
+
+bool Menu::wantsSelect() const { return selectChanged_; }
+bool Menu::wantsCharSelect() const { return charChanged_; }
+void Menu::clearSelectionSounds() {
+    selectChanged_ = false;
+    charChanged_ = false;
+}
+
 void Menu::clearRequests() {
     startRequested_ = false;
     rosterRequested_ = false;
     mapsRequested_ = false;
-    eventsRequested_ = false;
     ffaRequested_ = false;
+    teamsRequested_ = false;
     beginRequested_ = false;
     backRequested_ = false;
     quitRequested_ = false;
     languageRequested_ = false;
     newMapRequested_ = false;
     editMapRequested_ = false;
+    soundChanged_ = false;
+    settingsRequested_ = false;
+    previewRequested_ = false;
+    bgmRequest_ = -1;
+    bindRequested_ = false;
+    bindClear_ = false;
+    bgmToggleRequested_ = false;
+    selectChanged_ = false;
+    charChanged_ = false;
 }
 
 const std::string& Menu::leftId() const {

@@ -66,6 +66,15 @@ enum class UiKey {
     FfaTitle,        // FREE FOR ALL / 多球混战（选球页标题）
     FfaHint,         // CLICK AN ORB TO ADD IT - 2 TO 8 / 点球加入 · 2~8 个
 
+    // ---- 团队作战页 ----
+    TeamBattle,      // TEAM BATTLE / 团队作战（主菜单第三个按钮 + 页标题）
+    TeamsHint,       // CLICK A CHARACTER TO PUT IT IN THAT TEAM / 点框里的角色 = 加入该队
+    TeamCount,       // TEAMS / 队伍数
+    TeamRed,         // TEAM RED / 红队
+    TeamBlue,        // TEAM BLUE / 蓝队
+    TeamGreen,       // TEAM GREEN / 绿队
+    TeamYellow,      // TEAM YELLOW / 黄队
+
     // ---- 地图编辑器 ----
     NewMap,          // NEW MAP / 新建地图
     EditMap,         // EDIT / 编辑（地图页选中自建图时出现）
@@ -97,6 +106,46 @@ enum class UiKey {
     IssueWrite,          // SAVE FAILED / 保存失败
     EditorArena,         // ARENA / 场地
     ObstacleCount,       // OBSTACLES / 障碍物
+
+    // ---- 音量（主菜单右上角 SOUND 按钮）----
+    Sound,               // SOUND / 音效
+    SoundOff,            // OFF / 关
+
+    // ---- 音效试听页（SOUND LAB）----
+    SoundLab,            // SOUND LAB / 音效试听（主菜单入口）
+    BgmMenu,             // MENU BGM / 菜单曲
+    BgmMatch,            // MATCH BGM / 对局曲
+    BgmOn,               // BGM ON / 音乐开
+    BgmOff,              // BGM OFF / 音乐关
+    PreviewHint,         // CLICK A FILE TO PREVIEW / 点文件名试听
+    PrevPage,            // PREV / 上一页
+    NextPage,            // NEXT / 下一页
+    AudioBroken,         // AUDIO OFF / 音频不可用
+
+    // ---- 音效绑定（顺序和 kSfxSlotCount 一致，见 Menu.hpp）----
+    Targets,             // TARGETS / 绑定槽位
+    Bind,                // BIND / 绑定
+    ClearBinding,        // CLEAR / 清除
+    SlotDefault,         // DEFAULT / 默认
+    SfxHitLight,         // HIT LIGHT / 轻撞击
+    SfxHitHeavy,         // HIT HEAVY / 重撞击
+    SfxWall,             // WALL / 撞墙
+    SfxSkillImpact,      // SKILL HIT / 技能命中
+    SfxSkillBurst,       // SKILL BURST / 技能爆开
+    SfxKo,               // KO / KO
+    SfxRoundStart,       // ROUND START / 开场
+    SfxRoundWin,         // WIN / 胜利
+    SfxRoundLose,        // LOSE / 失败
+    SfxUiClick,          // UI CLICK / 按钮点击
+    SfxUiPage,           // PAGE SWITCH / 页面切换
+    SfxObstacleCrush,    // OBSTACLE / 障碍压碎
+    SfxSkillCast,        // SKILL CAST / 技能施放
+    SfxUiSelect,         // SELECT / 选择
+    SfxCharSelect,       // CHARACTER / 选择角色
+    SfxDamage,           // DAMAGE / 受击
+
+    // ---- 设置页 ----
+    Settings,            // SETTINGS / 设置（主菜单第五个按钮）
 };
 
 namespace detail {
@@ -156,6 +205,13 @@ constexpr UiEntry kUiEntries[] = {
     {"FREE FOR ALL", "多球混战"},
     {"FREE FOR ALL", "多球混战"},
     {"CLICK AN ORB TO ADD IT - 2 TO 8", "点球加入 · 2~8 个"},
+    {"TEAM BATTLE", "团队作战"},
+    {"CLICK A CHARACTER TO PUT IT IN THAT TEAM", "点框里的角色 = 加入该队"},
+    {"TEAMS", "队伍数"},
+    {"TEAM RED", "红队"},
+    {"TEAM BLUE", "蓝队"},
+    {"TEAM GREEN", "绿队"},
+    {"TEAM YELLOW", "黄队"},
     {"NEW MAP", "新建地图"},
     {"EDIT", "编辑"},
     {"CUSTOM", "自建"},
@@ -186,6 +242,38 @@ constexpr UiEntry kUiEntries[] = {
     {"SAVE FAILED", "保存失败"},
     {"ARENA", "场地"},
     {"OBSTACLES", "障碍物"},
+    {"SOUND", "音效"},
+    {"OFF", "关"},
+    {"SOUND LAB", "音效试听"},
+    {"MENU BGM", "菜单曲"},
+    {"MATCH BGM", "对局曲"},
+    {"BGM ON", "音乐开"},
+    {"BGM OFF", "音乐关"},
+    {"CLICK A FILE TO PREVIEW", "点文件名试听"},
+    {"PREV", "上一页"},
+    {"NEXT", "下一页"},
+    {"AUDIO OFF", "音频不可用"},
+    {"TARGETS", "绑定槽位"},
+    {"BIND", "绑定"},
+    {"CLEAR", "清除"},
+    {"DEFAULT", "默认"},
+    {"HIT LIGHT", "轻撞击"},
+    {"HIT HEAVY", "重撞击"},
+    {"WALL", "撞墙"},
+    {"SKILL HIT", "技能命中"},
+    {"SKILL BURST", "技能爆开"},
+    {"KO", "KO"},
+    {"ROUND START", "开场"},
+    {"WIN", "胜利"},
+    {"LOSE", "失败"},
+    {"UI CLICK", "按钮点击"},
+    {"PAGE SWITCH", "页面切换"},
+    {"OBSTACLE", "障碍压碎"},
+    {"SKILL CAST", "技能施放"},
+    {"SELECT", "选择"},
+    {"CHARACTER", "选择角色"},
+    {"DAMAGE", "受击"},
+    {"SETTINGS", "设置"},
 };
 
 } // namespace detail
@@ -197,6 +285,20 @@ inline const char* ui(UiKey key, bool chinese) {
         return entry.zh;
     }
     return entry.en;
+}
+
+// 团队作战的队伍名：0..3 = RED / BLUE / GREEN / YELLOW，越界按 0 号队算。
+inline const char* teamName(int team, bool chinese) {
+    switch (team) {
+    case 1:
+        return ui(UiKey::TeamBlue, chinese);
+    case 2:
+        return ui(UiKey::TeamGreen, chinese);
+    case 3:
+        return ui(UiKey::TeamYellow, chinese);
+    default:
+        return ui(UiKey::TeamRed, chinese);
+    }
 }
 
 // 倍速按钮文字："SPEED 2x" / "速度 2x"。整数档不显示小数。
@@ -211,6 +313,32 @@ inline std::string speedButtonText(float speed, bool chinese) {
                       static_cast<double>(speed));
     }
     return std::string(buffer);
+}
+
+// 音量按钮文字："SOUND 66%" / "音效 66%"，静音时是 "SOUND OFF" / "音效 关"。
+inline std::string soundButtonText(int volume, bool chinese) {
+    std::string label = ui(UiKey::Sound, chinese);
+    label += ' ';
+    if (volume <= 0) {
+        label += ui(UiKey::SoundOff, chinese);
+    } else {
+        label += std::to_string(volume) + "%";
+    }
+    return label;
+}
+
+// SOUND 按钮的档位循环：0 -> 33 -> 66 -> 100 -> 0。对局里的 M 键也走这一套。
+inline int nextSoundVolume(int volume) {
+    if (volume <= 0) {
+        return 33;
+    }
+    if (volume < 50) {
+        return 66;
+    }
+    if (volume < 90) {
+        return 100;
+    }
+    return 0;
 }
 
 // 结算倒计时："RETURNING IN 5   R = REMATCH" / "5 秒后返回   R = 重开"。

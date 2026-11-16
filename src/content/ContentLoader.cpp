@@ -140,6 +140,7 @@ ModifierOp parseModifierOp(const std::string& text, std::vector<LoadIssue>& issu
     if (text == "heal") { return ModifierOp::Heal; }
     if (text == "pierce") { return ModifierOp::Pierce; }
     if (text == "cooldown_reset") { return ModifierOp::CooldownReset; }
+    if (text == "wall_gain") { return ModifierOp::WallGain; }
     addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage(field, text));
     return ModifierOp::AddSpeed;
 }
@@ -254,6 +255,7 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         def.name = readName(root);
         def.desc = readDesc(root);
         def.sourceFile = "skills/" + file.filename().string();
+        def.sfx = readString(root, "sfx", "");
 
         if (root.contains("trigger") && root["trigger"].is_object()) {
             const json& trigger = root["trigger"];
@@ -372,6 +374,116 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.orbit.damage = readFloat(orbit, "damage", 14.0f);
             def.orbit.push = readFloat(orbit, "push", 140.0f);
             def.orbit.respawn = readFloat(orbit, "respawn", 2.5f);
+            def.orbit.contactCooldown = readFloat(orbit, "contactCooldown", 0.0f);
+            def.orbit.launchInterval = readFloat(orbit, "launchInterval", 0.0f);
+            def.orbit.launchSpeed = readFloat(orbit, "launchSpeed", 700.0f);
+            def.orbit.launchRange = readFloat(orbit, "launchRange", 380.0f);
+            def.orbit.launchDamage = readFloat(orbit, "launchDamage", 7.0f);
+            def.orbit.launchRadius = readFloat(orbit, "launchRadius", 12.0f);
+        }
+
+        if (root.contains("hook") && root["hook"].is_object()) {
+            const json& hook = root["hook"];
+            def.hook.enabled = true;
+            def.hook.range = readFloat(hook, "range", 720.0f);
+            def.hook.speed = readFloat(hook, "speed", 1300.0f);
+            def.hook.radius = readFloat(hook, "radius", 16.0f);
+            def.hook.pullAccel = readFloat(hook, "pullAccel", 2400.0f);
+            def.hook.pullSeconds = readFloat(hook, "pullSeconds", 1.2f);
+            def.hook.pullMaxDist = readFloat(hook, "pullMaxDist", 900.0f);
+            def.hook.damage = readFloat(hook, "damage", 45.0f);
+            def.hook.stunSeconds = readFloat(hook, "stunSeconds", 0.7f);
+            def.hook.damageStep = readFloat(hook, "damageStep", 3.0f);
+            def.hook.damageMax = readFloat(hook, "damageMax", 90.0f);
+            def.hook.stunStep = readFloat(hook, "stunStep", 0.03f);
+            def.hook.stunMax = readFloat(hook, "stunMax", 1.1f);
+        }
+
+        if (root.contains("siphon") && root["siphon"].is_object()) {
+            const json& block = root["siphon"];
+            def.siphon.enabled = true;
+            def.siphon.radius = readFloat(block, "radius", 200.0f);
+            def.siphon.damage = readFloat(block, "damage", 16.0f);
+            def.siphon.selfHeal = readFloat(block, "selfHeal", 16.0f);
+        }
+
+        if (root.contains("slam") && root["slam"].is_object()) {
+            const json& block = root["slam"];
+            def.slam.enabled = true;
+            def.slam.windup = readFloat(block, "windup", 0.8f);
+            def.slam.radius = readFloat(block, "radius", 180.0f);
+            def.slam.damage = readFloat(block, "damage", 25.0f);
+            def.slam.push = readFloat(block, "push", 240.0f);
+            def.slam.selfScale = readFloat(block, "selfScale", 1.5f);
+            def.slam.selfScaleSeconds = readFloat(block, "selfScaleSeconds", 2.0f);
+        }
+
+        if (root.contains("beam") && root["beam"].is_object()) {
+            const json& block = root["beam"];
+            def.beam.enabled = true;
+            def.beam.windup = readFloat(block, "windup", 1.2f);
+            def.beam.length = readFloat(block, "length", 900.0f);
+            def.beam.width = readFloat(block, "width", 36.0f);
+            def.beam.damage = readFloat(block, "damage", 30.0f);
+            def.beam.push = readFloat(block, "push", 180.0f);
+        }
+
+        if (root.contains("mine") && root["mine"].is_object()) {
+            const json& block = root["mine"];
+            def.mine.enabled = true;
+            def.mine.maxAlive = readInt(block, "maxAlive", 3);
+            def.mine.triggerRadius = readFloat(block, "triggerRadius", 90.0f);
+            def.mine.fuse = readFloat(block, "fuse", 0.4f);
+            def.mine.blastRadius = readFloat(block, "blastRadius", 140.0f);
+            def.mine.damage = readFloat(block, "damage", 35.0f);
+            def.mine.push = readFloat(block, "push", 200.0f);
+            def.mine.chainRadius = readFloat(block, "chainRadius", 120.0f);
+        }
+
+        if (root.contains("boomerang") && root["boomerang"].is_object()) {
+            const json& block = root["boomerang"];
+            def.boomerang.enabled = true;
+            def.boomerang.range = readFloat(block, "range", 500.0f);
+            def.boomerang.speed = readFloat(block, "speed", 900.0f);
+            def.boomerang.radius = readFloat(block, "radius", 18.0f);
+            def.boomerang.damage = readFloat(block, "damage", 25.0f);
+            def.boomerang.catchBonus = readFloat(block, "catchBonus", 0.4f);
+            def.boomerang.catchRefund = readFloat(block, "catchRefund", 0.4f);
+        }
+
+        if (root.contains("aura") && root["aura"].is_object()) {
+            const json& block = root["aura"];
+            def.aura.enabled = true;
+            def.aura.radius = readFloat(block, "radius", 200.0f);
+            def.aura.dps = readFloat(block, "dps", 6.0f);
+            def.aura.stackInterval = readFloat(block, "stackInterval", 1.0f);
+            def.aura.stackMax = readInt(block, "stackMax", 4);
+            def.aura.stackClear = readFloat(block, "stackClear", 2.0f);
+        }
+
+        if (root.contains("detonate") && root["detonate"].is_object()) {
+            const json& block = root["detonate"];
+            def.detonate.enabled = true;
+            def.detonate.radius = readFloat(block, "radius", 200.0f);
+            def.detonate.damagePerStack = readFloat(block, "damagePerStack", 8.0f);
+            def.detonate.maxStacks = readInt(block, "maxStacks", 4);
+        }
+
+        if (root.contains("strike") && root["strike"].is_object()) {
+            const json& block = root["strike"];
+            def.strike.enabled = true;
+            def.strike.interval = readFloat(block, "interval", 5.0f);
+            def.strike.warnTime = readFloat(block, "warnTime", 0.8f);
+            def.strike.radius = readFloat(block, "radius", 90.0f);
+            def.strike.damage = readFloat(block, "damage", 28.0f);
+            def.strike.follow = readBool(block, "follow", true);
+        }
+
+        if (root.contains("mark") && root["mark"].is_object()) {
+            const json& block = root["mark"];
+            def.mark.enabled = true;
+            def.mark.seconds = readFloat(block, "seconds", 4.0f);
+            def.mark.damageScale = readFloat(block, "damageScale", 1.2f);
         }
 
         if (root.contains("modifiers") && root["modifiers"].is_array()) {
@@ -385,6 +497,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
                 modifier.factor = readFloat(item, "factor", 1.0f);
                 modifier.minSpeed = readFloat(item, "minSpeed", 0.0f);
                 modifier.push = readFloat(item, "push", 0.0f);
+                modifier.cap = readFloat(item, "cap", 0.0f);
+                modifier.capWindow = readFloat(item, "capWindow", 3.0f);
                 modifier.curve =
                     parseCurve(readString(item, "curve", "linear"), issues, def.sourceFile);
                 def.modifiers.push_back(modifier);
@@ -409,8 +523,77 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
 
         if (def.modifiers.empty() && !def.charge.enabled && !def.gravity.enabled &&
             !def.omnipull.enabled && !def.trail.enabled && !def.burst.enabled &&
-            !def.meteor.enabled && !def.orbit.enabled) {
+            !def.meteor.enabled && !def.orbit.enabled && !def.hook.enabled &&
+            !def.siphon.enabled && !def.slam.enabled && !def.beam.enabled &&
+            !def.mine.enabled && !def.boomerang.enabled && !def.aura.enabled &&
+            !def.detonate.enabled && !def.strike.enabled && !def.mark.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
+        }
+
+        // 这七个是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
+        if ((def.siphon.enabled || def.slam.enabled || def.beam.enabled || def.mine.enabled ||
+             def.boomerang.enabled || def.detonate.enabled || def.mark.enabled) &&
+            def.trigger.kind != TriggerKind::Cooldown) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "siphon / slam / beam / mine / boomerang / detonate / mark 只能配 trigger.kind = cooldown");
+        }
+
+        if (def.siphon.enabled && (def.siphon.radius <= 0.0f || def.siphon.damage < 0.0f)) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "siphon.radius 必须大于 0，damage 不能为负");
+        }
+        if (def.slam.enabled) {
+            if (def.slam.radius <= 0.0f || def.slam.windup < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "slam.radius 必须大于 0，windup 不能为负");
+            }
+            if (def.slam.selfScale < 1.0f || def.slam.selfScale > 2.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "slam.selfScale 落在 1~2");
+            }
+        }
+        if (def.beam.enabled && (def.beam.length <= 0.0f || def.beam.width <= 0.0f ||
+                                 def.beam.windup < 0.0f)) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "beam.length / width 必须大于 0，windup 不能为负");
+        }
+        if (def.mine.enabled) {
+            if (def.mine.maxAlive < 1 || def.mine.maxAlive > 8) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "mine.maxAlive 落在 1~8");
+            }
+            if (def.mine.blastRadius <= 0.0f || def.mine.fuse < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "mine.blastRadius 必须大于 0，fuse 不能为负");
+            }
+        }
+        if (def.boomerang.enabled && (def.boomerang.range <= 0.0f ||
+                                      def.boomerang.speed <= 0.0f ||
+                                      def.boomerang.radius <= 0.0f)) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "boomerang.range / speed / radius 必须大于 0");
+        }
+        if (def.aura.enabled) {
+            if (def.aura.radius <= 0.0f || def.aura.stackInterval <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "aura.radius / stackInterval 必须大于 0");
+            }
+            if (def.aura.stackClear < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "aura.stackClear 不能为负");
+            }
+        }
+        if (def.detonate.enabled && def.detonate.radius <= 0.0f) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile, "detonate.radius 必须大于 0");
+        }
+        if (def.strike.enabled) {
+            if (def.strike.interval <= 0.0f || def.strike.warnTime <= 0.0f ||
+                def.strike.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "strike.interval / warnTime / radius 必须大于 0");
+            }
+        }
+        if (def.mark.enabled && (def.mark.seconds <= 0.0f || def.mark.damageScale <= 0.0f)) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "mark.seconds / damageScale 必须大于 0");
         }
 
         if (def.trail.enabled) {
@@ -508,6 +691,61 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             }
             if (def.orbit.respawn < 0.0f) {
                 addIssue(issues, IssueSeverity::Error, def.sourceFile, "orbit.respawn 不能为负");
+            }
+            if (def.orbit.launchInterval < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "orbit.launchInterval 不能为负");
+            }
+            if (def.orbit.contactCooldown < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "orbit.contactCooldown 不能为负");
+            }
+            if (def.orbit.launchInterval > 0.0f) {
+                if (def.orbit.launchSpeed <= 0.0f) {
+                    addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                             "orbit.launchSpeed 必须大于 0（否则板射不出去）");
+                }
+                if (def.orbit.launchRange <= 0.0f) {
+                    addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                             "orbit.launchRange 必须大于 0（否则板一出膛就消失）");
+                }
+                if (def.orbit.launchRadius <= 0.0f) {
+                    addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                             "orbit.launchRadius 必须大于 0");
+                }
+            }
+        }
+
+        if (def.hook.enabled) {
+            // 钩锁只能主动放：观战型没有玩家输入，被动钩锁没有触发点
+            if (def.trigger.kind != TriggerKind::Cooldown) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "hook 只能配 trigger.kind = cooldown");
+            }
+            if (def.hook.range <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "hook.range 必须大于 0");
+            }
+            if (def.hook.speed <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "hook.speed 必须大于 0");
+            }
+            if (def.hook.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "hook.radius 必须大于 0");
+            }
+            if (def.hook.pullAccel <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "hook.pullAccel 必须大于 0");
+            }
+            if (def.hook.pullSeconds <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "hook.pullSeconds 必须大于 0");
+            }
+            if (def.hook.pullMaxDist < def.hook.range) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "hook.pullMaxDist 小于 range，钩中远端时链子会立刻断");
+            }
+            if (def.hook.damageMax < def.hook.damage) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "hook.damageMax 小于 damage，伤害不会成长");
+            }
+            if (def.hook.stunMax < def.hook.stunSeconds) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "hook.stunMax 小于 stunSeconds，眩晕不会成长");
             }
         }
 
@@ -620,6 +858,12 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
         }
         if (!fs::is_regular_file(folder / def.skin.texture, ec)) {
             addIssue(issues, IssueSeverity::Warning, source, "贴图不存在: " + def.skin.texture);
+        }
+
+        // 隐藏角色：数据照常解析、照常校验（坏内容不会悄悄烂掉），但不进内容包 ——
+        // 主菜单、--char、随机补位都看不到它。用来把旧角色退役，不必删目录（可逆）。
+        if (readBool(root, "hidden", false)) {
+            continue;
         }
 
         pack.characters.push_back(def);

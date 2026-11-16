@@ -36,6 +36,10 @@ struct SkillState {
     float aimNoiseTimer = 0.0f;
     int casts = 0;             // 本局已经放出去几次，索敌精度随它提升
 
+    // 原地前摇（slam / beam）：这段时间速度被清零，朝向仍跟着对手
+    bool winding = false;
+    float windupLeft = 0.0f;
+
     // 万向天引（def->omnipull.enabled 时才使用）
     float pullLeft = 0.0f;     // > 0 = 正在吸；倒数到 0 就炸
     float pullRadius = 0.0f;   // 本次吸力半径（施放瞬间按时间成长锁定）
@@ -70,7 +74,7 @@ public:
     void update(float dt, float hpRatio, Body& self, const Body& enemy, Rng& rng, EventBus& events);
 
     // 事件驱动的触发（on_hit / on_hit_by / on_wall_bounce）。
-    void onEvent(const Event& event, Body& self);
+    void onEvent(const Event& event, Body& self, EventBus& events);
 
     // 被撞击：正在蓄力的技能立即作废并进 CD（不看这一下掉没掉血）。
     void interruptCharge();
@@ -95,6 +99,19 @@ public:
     // 刚放出去的是「天降火球」时取走它的定义；只返回一次（Match 拿去排一轮火雨）。
     bool consumeMeteorCast(const SkillDef*& out);
 
+    // 刚放出去的是「钩锁」时取走它的定义；只返回一次（Match 拿去甩钩子）。
+    bool consumeHookCast(const SkillDef*& out);
+
+    // 刚放出去的是主动块（siphon / slam / beam / mine / boomerang / detonate / mark）时
+    // 取走定义与施放方向；只返回一次。一个角色最多 1 个主动，所以单槽够用。
+    bool consumeCast(const SkillDef*& out, Vec2& dir);
+
+    // 刚放出去的技能带 shield 修饰器时取走它；只返回一次（护盾存在 Fighter 里）。
+    bool consumeShieldCast(const ModifierDef*& out);
+
+    // 按比例缩短某个技能当前的冷却（钩锁打空时减半）。factor 钳在 [0, 1]。
+    void scaleCooldown(const SkillDef* def, float factor);
+
     // 清空所有技能的冷却（减 CD 拾取物用）。只清 cooldownLeft，正在进行的施放不动。
     void resetCooldowns();
 
@@ -114,6 +131,13 @@ private:
     const SkillDef* trailCastPending_ = nullptr;
     // 刚放出去的火雨技能（待 Match 取走）；只保留最近一次
     const SkillDef* meteorCastPending_ = nullptr;
+    // 刚放出去的钩锁技能（待 Match 取走）；只保留最近一次
+    const SkillDef* hookCastPending_ = nullptr;
+    // 刚放出去的主动块技能（待 Match 取走）+ 施放方向；只保留最近一次
+    const SkillDef* castPending_ = nullptr;
+    Vec2 castDir_{1.0f, 0.0f};
+    // 刚放出去的 shield 修饰器（待 Match 取走）；只保留最近一次
+    const ModifierDef* shieldPending_ = nullptr;
 };
 
 } // namespace orbduel

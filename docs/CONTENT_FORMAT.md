@@ -61,6 +61,7 @@ content/
 | `stats.maxHp` | float | ✔ | 10–10000 | 最大生命 |
 | `stats.startSpeed` | float | ✔ | 0–1800 | 开局速度大小 |
 | `skills` | string[] | ✔ | 必须是已存在的技能 id；**主动技能最多 1 个，被动不限** | 技能槽，见下方规则 |
+| `hidden` | bool | ✘ | 默认 `false` | `true` = 数据仍参与校验，但**不加载进内容包**：主菜单、`--char`、随机补位都看不到它。用于让旧角色退役（不必删目录） |
 
 **皮肤与碰撞箱的关系**（你最初问的那个点）：
 贴图只是外观；`hitbox.radius` 是运动碰撞；以后加"像素伤害掩码"时，
@@ -82,6 +83,7 @@ content/
   "name": { "en": "Dash", "zh": "冲刺" },
   "desc": { "en": "Winds up, then dashes at the foe", "zh": "蓄力后朝敌人冲出" },
   "trigger": { "kind": "cooldown", "cooldown": 6.0 },
+  "sfx": "energy",
   "charge": {
     "duration": 3.0,
     "durationMin": 0.5,
@@ -118,11 +120,12 @@ content/
 
 > `manual` 触发方式已定义但不用：观战型没有玩家输入（ADR-016），技能全靠 `cooldown` / `passive` / 被动事件触发。
 
-> **实现状态**：运行时只有 `cooldown` 与 `passive` 真的会触发；`on_hit` / `on_hit_by` / `on_low_hp` /
-> `on_wall_bounce` / `manual` 只做了解析，`SkillSystem::onEvent()` 还是空函数，配了不会触发。
+> **实现状态**：运行时只有 `cooldown` 与 `passive` 真的会触发；`on_hit` / `on_hit_by` 由
+> `SkillSystem::onEvent()` 接住（2026-11-16 起：`Hit` 事件到达时按 `event.a` / `event.b` 判断
+> 攻击方 / 挨打方，冷却好了就放）；`on_low_hp` / `on_wall_bounce` / `manual` 仍只做解析。
 
 **主动 vs 被动**（角色配技能时按这个判）：
-- **主动** = `cooldown` 或 `manual` 触发 —— 会「放」一次，有施放动作/冷却（dash、omnipull、slow-field）。
+- **主动** = `cooldown` 或 `manual` 触发 —— 会「放」一次，有施放动作/冷却（dash、omnipull、slow-field、hook）。
 - **被动** = 其余触发方式 —— `passive`、`on_hit`、`on_hit_by`、`on_low_hp`、`on_wall_bounce`，常驻或事件触发（pierce、gravity-well、lifesteal、shield）。
 - 一个角色**最多 1 个主动技能**，被动不限个数（木人桩是 0 个主动的合法例子）。
 
@@ -140,11 +143,16 @@ content/
 | `heal` | `value` HP | 直接回血 | 兜底原语 |
 | `pierce` | `value` HP, `minSpeed` px/s, `push` px/s | 撞到对手**不弹开、直接穿过**；速度 ≥ `minSpeed` 时每次穿过扣对手 `value` 血，并沿法线给对方加 `push` 速度 | 只有 `passive` 用；速度不够就退回普通碰撞 |
 | `cooldown_reset` | — | 把主动技能的冷却清零 | 目前只有地图拾取物在用；写进技能的 `modifiers` 里**不生效** |
+| `wall_gain` | `value` 0–0.5 | 墙反弹后把整体速度乘 `(1 + value)`：撞墙不减反增 | 目前只有 `passive` 用；`Match::setup` 读一次写进 `Body.wallGain`，物理每次墙反弹读它 |
 
 `curve`：`linear`（默认）/ `ease_out` / `ease_in_out`。只影响数值随时间的变化曲线。
 
-> **实现状态**：`SkillSystem::cast()` 里只有 `add_speed` 生效，`pierce` 由 `Match` 单独实现；
-> 其余 7 个 op 只解析、不生效（触发时日志会留一条「原语还没实现」）。
+> **实现状态**：`SkillSystem::cast()` 里 `add_speed` 与 `shield` 生效（护盾点数与时限存进
+> `Fighter`，在 `Match::update()` 里落地）；`lifesteal` 在 `setup()` 读一次（按伤害比例回血，
+> 可带 `cap` / `capWindow`）；`pierce` 与 `wall_gain` 由 `Match` 单独实现；
+> `slow_field` / `teleport` / `resize` / `bounce_boost` 仍是占位（触发时日志会留一条「原语还没实现」）。
+> `cap` / `capWindow` 只在 `lifesteal` 上生效：`cap` = 每个窗口最多回多少（占最大 HP 的比例，
+> 0 = 不封顶），`capWindow` = 窗口长度（秒，默认 3）。
 
 ### 2.3 vfx
 
@@ -167,7 +175,8 @@ content/
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `desc` | object `{en, zh}` | 一句话效果说明，只用于图鉴页（主菜单「查看角色」）；可省，省了只显示名字和触发方式。按一行排，英文建议 ≤ 60 字符 |
+| `desc` | object `{en, zh}` | 效果说明，只用于图鉴页（主菜单「查看角色」）；可省，省了只显示名字和触发方式。**按面板宽度自动折行**（英文按词、中文按字），行数上限由面板高度 ÷ 技能条数算（3 个技能时 3 行、2 个时 5 行），超出截断并补「…」；建议中文 ≤ 100 字、英文 ≤ 180 字符 |
+| `sfx` | string | 施放音色：`laser` / `energy` / `dark`；**省略 = 不出声**（ADR-041）。只认这三个内置 id，内容包不能自带音频文件；命中/爆开的反馈音是引擎统一的，不在这里配 |
 | `stack` | string | `refresh`（重置持续时间）/ `stack`（叠加数值）；**未实现**，解析后不消费 |
 | `priority` | int | 同一帧多个技能触发时的顺序，小的先；**未实现**，解析后不排序 |
 
@@ -386,10 +395,28 @@ content/
 几颗小球绕着自己转：碰到对手造成 `damage` + 沿法线推开 `push`，然后**消失**，`respawn` 秒后补回
 同一个槽位。槽位数按对局时间从 `count` 长到 `countMax`。有 `orbit` 块时 `modifiers` 可以为空。
 
-- 小球**不进物理**：不挡路、不产生撞击伤害，位置 = 自己身体中心 + 极坐标（角度每步加 `spinDeg × dt`）；
+`orbit` 还能表达第二种形态 —— **周期性齐射**（堡垒的装甲板，ADR-039）：
+
+```json
+"orbit": {
+  "count": 5, "countMax": 8, "growthSeconds": 90.0,
+  "radius": 56.0, "orbRadius": 11.0, "spinDeg": 70.0,
+  "damage": 1.5, "push": 20.0, "respawn": 2.6, "contactCooldown": 4.5,
+  "launchInterval": 4.0, "launchSpeed": 800.0, "launchRange": 500.0,
+  "launchDamage": 5.0, "launchRadius": 18.0
+}
+```
+
+每 `launchInterval` 秒，把当时**还亮着的**板沿各自绕身角度直线射出去；命中对手造成 `launchDamage`
+后消失，飞完 `launchRange` 也消失，射出去的槽位按 `respawn` 补回。`contactCooldown > 0` 时，
+板碰到对手**不再被消耗**，只是进这么多秒的接触冷却（板还在身上转）—— 否则贴身的那个方向
+恰好每轮都被接触吃掉一块，齐射永远打不中贴脸的目标。
+
+- 小球 / 板**不进物理**：不挡路、不产生撞击伤害，位置 = 自己身体中心 + 极坐标（角度每步加 `spinDeg × dt`）；
 - 槽位固定，不会重排：数量变多只体现为「多亮几颗」，被撞掉的那颗从它自己的角度补回来；
-- 判定是圆：`小球到对手的距离 ≤ orbRadius + 身体半径`；
-- 伤害走技能伤害（冻住的目标照样翻倍），推开只加速度、不瞬移。
+- 判定是圆：`小球到对手的距离 ≤ orbRadius + 身体半径`；射出去的板用 `launchRadius + 身体半径`；
+- 伤害走技能伤害（冻住的目标照样翻倍），推开只加速度、不瞬移；
+- 齐射不检查对手在哪（到点就射，空射也是节奏）；板是放射状的，命中靠角度，不是必中。
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -402,10 +429,135 @@ content/
 | `damage` | float 0–500 | 14 | 碰一次对手掉多少血 |
 | `push` | float 0–600 | 140 | 碰一次沿法线推开的速度 |
 | `respawn` | float 0–30 | 2.5 | 撞掉之后多久补回来（0 = 下一帧就亮） |
+| `contactCooldown` | float 0–30 | 0 | > 0 时接触不消耗板，只进这么多秒冷却；0 = 老行为（碰一次就消失） |
+| `launchInterval` | float 0–30 | 0 | 齐射间隔；0 = 不齐射（纯环绕） |
+| `launchSpeed` | float 0–3000 | 700 | 射出去的初速 |
+| `launchRange` | float 0–2000 | 380 | 最远飞多远（飞行时间 = range / speed） |
+| `launchDamage` | float 0–500 | 7 | 射出去的板命中一次掉多少血 |
+| `launchRadius` | float 0–60 | 12 | 射出去的板的判定半径 |
 
 > 小球是**接触频率**最高的伤害源：贴着对手时几乎每 0.2 s 就有一颗撞上。所以 `respawn` 和 `push`
 > 比 `damage` 更影响对局——`push` 大了会把对手的冲刺撞歪（对 Lancer 尤其明显），
 > `respawn` 短了等于一套不间断的持续伤害。`damage` 和 `respawn` 一起动才有效。
+>
+> 齐射的**命中率**是几何问题：板从半径 `radius` 处沿各自角度飞出，对手在距离 `d` 处时，
+> 一块板能命中的角度窗口约 `2 × asin((launchRadius + 身体半径) / d)` —— 贴脸时几乎必中，
+> 远距离基本是抽奖。所以「齐射伤害」要按贴脸数值来定，别指望它稳定输出。
+
+### 2.13 hook（钩锁 / 眩晕）
+
+```json
+"trigger": { "kind": "cooldown", "cooldown": 9.0 },
+"hook": {
+  "range": 720.0, "speed": 1300.0, "radius": 16.0,
+  "pullAccel": 2400.0, "pullSeconds": 1.2, "pullMaxDist": 900.0,
+  "damage": 17.0, "stunSeconds": 0.48,
+  "damageStep": 2.0, "damageMax": 60.0, "stunStep": 0.03, "stunMax": 1.1
+}
+```
+
+朝对手甩出一根带链的钩头：命中后把对手往自己这边拽，对手**撞到自己身上那一帧**结算
+「眩晕 + 伤害」。命中伤害和眩晕时长都随本局成功撞中的次数成长（ADR-038）。
+有 `hook` 块时 `modifiers` 可以为空。
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `range` | float (0,2000] | 720 | 钩头最远飞多远；到点没碰到就算打空 |
+| `speed` | float (0,3000] | 1300 | 钩头飞行的速度（px/s）；飞行时间 = `range / speed` |
+| `radius` | float (0,60] | 16 | 钩头判定半径；实际命中 = 本值 + 对手身体半径 |
+| `pullAccel` | float (0,6000] | 2400 | 拽人时给对手的加速度；**恒定，不按质量缩放**（重球也拽得动） |
+| `pullSeconds` | float (0,3] | 1.2 | 一次最多拽多久；到点还没撞上就松链 |
+| `pullMaxDist` | float [0,3000] | 900 | 链子最长多长；对手被弹开超过它就直接断 |
+| `damage` | float [0,500] | 45 | 撞上那一帧的伤害（起始值） |
+| `stunSeconds` | float [0,3] | 0.7 | 眩晕时长（起始值） |
+| `damageStep` | float [0,100] | 3 | 每成功撞中一次加多少伤害 |
+| `damageMax` | float [0,1000] | 90 | 伤害上限 |
+| `stunStep` | float [0,0.5] | 0.03 | 每成功撞中一次加多少眩晕（秒） |
+| `stunMax` | float [0,5] | 1.1 | 眩晕上限 |
+
+硬规则：
+
+- **只能配 `trigger.kind = cooldown`**：观战型没有玩家输入，被动钩锁没有触发点；校验器与加载器都会拦。
+  钩锁算「主动技能」，占用「每个角色最多 1 个主动」的名额。
+- **飞行不追踪**：施放那一刻锁定「对手当前位置 + 速度 × 0.12」的提前量，之后走直线。
+  打空是正常结果（对手转向就会躲掉）；打空只付一半代价 —— 飞行结束那一帧把**当前剩余冷却**乘 0.5
+  （`SkillSystem::scaleCooldown`），不是把总冷却减半。
+- **一次钩锁只打一下**：撞上就松链，不会反复结算；中途对手死亡 / 距离超过 `pullMaxDist` /
+  `pullSeconds` 用完，链子直接断，不结算伤害。
+- **伤害与眩晕的成长**只按「本局成功撞中的次数」算，重开一局归零（和蓄力冲刺的成长同一套口径）。
+- **眩晕是独立状态**，和冰冻（`trail` 的冻住）不是一回事：
+  - 眩晕期间每步把速度和外力清零（被别的球撞到仍会被挤开一点）、**不能放技能**、打断蓄力
+    （放够 `interruptImmuneCasts` 的蓄力例外，和撞击同一条规则）；
+  - **不吃双倍伤害**（冰冻才翻倍）；两个状态可以同时存在，先冻住再被钩中，那一帧照样翻倍；
+  - 眩晕结束那一帧补一个 320 px/s 的向外速度 —— 否则会停在 0 速，碰上「低速脱困」
+    2 秒后白送一次 500 弹射。
+- 钩头和链子**不进物理**：不挡路、不产生撞击伤害；只有「撞上自己」那一帧改 HP
+  （走 `applyDamage`，算技能伤害）。
+
+> **实现状态**：已生效（`Match::updateHooks()` / `Match::updateStun()`）。
+> `vfx` 和别的技能一样未接入，链子与钩头由 `Game` 直接画。
+
+---
+
+### 2.14 八个角色块（ADR-040）
+
+这九个块一次补齐了「有伤害、但不像钩锁/火雨」的一批机制。全部走 `Match` 结算，
+`modifiers` 可以为空。**主动块只能配 `trigger.kind = cooldown`**（观战型没有玩家输入）：
+
+| 块 | 触发 | 一句话 |
+|---|---|---|
+| `siphon` | 主动 | 范围内每个对手掉血，自己按目标数回血 |
+| `slam` | 主动 | 原地前摇 → 以自己为圆心 AoE + 击退 + 自己放大一段时间 |
+| `beam` | 主动 | 前摇 → 沿瞄准方向一条长光束；路径上的灼烧带复用 `trail` |
+| `mine` | 主动 | 脚下埋雷；对手踩进来才点火，爆炸可连锁 |
+| `boomerang` | 主动 | 飞出去再飞回来，去程/回程各结算一次 |
+| `detonate` | 主动 | 引爆对手身上的毒层（毒层来自 `aura`） |
+| `mark` | 主动 | 标记对手，期间它受到的伤害放大 |
+| `aura` | 被动 | 每秒磨血 + 叠毒层 |
+| `strike` | 被动 | 定时在对手脚下亮预警圈，到时落雷 |
+
+```json
+"siphon":   { "radius": 200.0, "damage": 16.0, "selfHeal": 16.0 },
+"slam":     { "windup": 0.8, "radius": 180.0, "damage": 25.0, "push": 240.0,
+              "selfScale": 1.5, "selfScaleSeconds": 2.0 },
+"beam":     { "windup": 1.2, "length": 900.0, "width": 36.0, "damage": 30.0, "push": 180.0 },
+"mine":     { "maxAlive": 3, "triggerRadius": 90.0, "fuse": 0.4, "blastRadius": 140.0,
+              "damage": 35.0, "push": 200.0, "chainRadius": 120.0 },
+"boomerang":{ "range": 500.0, "speed": 900.0, "radius": 18.0, "damage": 25.0,
+              "catchBonus": 0.4, "catchRefund": 0.4 },
+"aura":     { "radius": 200.0, "dps": 6.0, "stackInterval": 1.0, "stackMax": 4,
+              "stackClear": 2.0 },
+"detonate": { "radius": 200.0, "damagePerStack": 8.0, "maxStacks": 4 },
+"strike":   { "interval": 5.0, "warnTime": 0.8, "radius": 90.0, "damage": 28.0, "follow": true },
+"mark":     { "seconds": 4.0, "damageScale": 1.2 }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `siphon.radius` | 判定半径（再叠加对方身体半径）；每个命中目标各回一次 `selfHeal` |
+| `slam.windup` | 前摇时长：这段时间速度清零，被撞会打断（和蓄力同一条规则，进 CD） |
+| `slam.selfScale` | 放大倍率（1–2）；改的是 `Body.radius`，质量不动，到点还原 |
+| `beam.length` / `width` | 线段长度 / 线宽；判定 = 点到线段距离 ≤ `width/2 + 身体半径` |
+| `beam` + `trail` | 同一条光束的残留伤害：`beam` 技能可以同时写 `trail` 块，`Match` 沿光束铺斑块（`trail.spacing` 必须是 0，否则还会按移动铺痕） |
+| `mine.maxAlive` | 同一个人同时最多几颗（超过拆最老的）；**自己踩不炸**，只认对手 |
+| `mine.fuse` | 对手进入 `triggerRadius` 后多少秒爆；`chainRadius` 内的其他雷会被引燃（0.05 s 后爆） |
+| `boomerang.range` | 去程最远距离（不是时间）；命中会立刻折返 |
+| `boomerang.catchRefund` | 自己接回时返还的剩余冷却比例；`catchBonus` 是下一发伤害加成 |
+| `boomerang` 撞障碍 | 直接消失：不返还冷却、也不给加成，也不会伤到人 |
+| `aura` | 被动：每秒 `dps` 磨血；每 `stackInterval` 秒叠 1 层毒（上限 `stackMax`）；离开光环 `stackClear` 秒后毒层清零 |
+| `detonate` | 每个对手按 `min(毒层, maxStacks) × damagePerStack` 结算，引爆后清空 |
+| `strike.follow` | `true` = 预警圈跟着对手走（跑不掉）；`false` = 钉在亮圈的位置（能躲） |
+| `mark.damageScale` | 1.2 = +20%；只放大**非环境伤害**（和冰冻同一条口径） |
+
+硬规则：
+
+- 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark`）算「主动技能」，
+  占「每个角色最多 1 个主动」的名额；`aura` / `strike` 是常驻被动，不占名额。
+- **伤害归属**：`applyDamage(..., sourceBodyId)` 多了一个可选的「谁打的」。吸血只认带归属的伤害；
+  撞击 / 缩圈 / 随机事件没有归属，不会给吸血供血。
+- 毒层挂在**受害者**身上，不区分来源：两个疫医同时贴脸会各叠各的，层数共享同一个上限。
+- `strike` 的预警圈是**画出来给观众看的**；判定只看 `warnTime` 结束那一帧的圆，和圈的颜色无关。
+- 地雷 / 回旋镖 / 光束都**不进物理**：不挡路、不产生撞击伤害，只按「圆 / 线段 + 身体半径」结算。
 
 ---
 
@@ -490,7 +642,7 @@ content/
 > `hazards` 字段时整套继承它——包括编辑器新建的地图，所以「新地图也有随机事件」不需要
 > 每张图抄一份（ADR-027）。地图写了就整体覆盖，写 `"hazards": []` 就是主动关掉。
 >
-> **整局数量 / 间隔**不写在内容里：都是运行时设置（`HazardSettings`，游戏主菜单 EVENTS 页可调，
+> **整局数量 / 间隔**不写在内容里：都是运行时设置（`HazardSettings`，游戏主菜单 → SETTINGS → EVENTS 页签可调，
 > 存在 `%LOCALAPPDATA%\OrbDuel\events.json`）。`maxPerMatch = 0` 且 `intervalSec = 0` 时按各条
 > 模板自己的 `firstAt` / `interval` 刷，和加设置之前完全一样（见 §3.1 末尾）。
 
@@ -570,7 +722,7 @@ content/
   然后整排刺消失（一次性）。`radius` 别超过 80（校验器会拦），否则一面墙全是刺。
 - 按 kind 的群开关在运行时：`HazardSystem::setKindEnabled(kind, bool)`（等价于改
   `HazardSettings::kindEnabled`）；单条开关是 `enabled`。两层都关掉才算真关。
-  主菜单的 EVENTS 页就是这两个开关的 UI。
+  主菜单 → SETTINGS → EVENTS 页签就是这两个开关的 UI。
 - **整局名额**：`HazardSettings::maxPerMatch > 0` 时，整局只生成这么多个（所有 kind 共用）；
   第一次出现在「启用模板里最早的 `firstAt`」，之后每次从开着的 kind 里**均匀抽**一条，
   再用这条模板的 `interval` 决定下一拍（`interval = 0` 时兜底 12 秒）。

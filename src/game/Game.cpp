@@ -4,15 +4,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "BodyShape.hpp"
 #include "Forecast.hpp"
 #include "Names.hpp"
 #include "Predictor.hpp"
+#include "audio/Audio.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
@@ -59,6 +64,96 @@ Rgba fighterColor(int index) {
         return kFighterColors[0];
     }
     return kFighterColors[static_cast<std::size_t>(index) % count];
+}
+
+// 音效绑定槽位：顺序必须和 Menu.hpp 的 kSfxSlotCount、UiText 的槽位文案一致。
+// key 是 sound_map.json 里的键，也是 Audio 的日志名。
+struct SfxSlotDef {
+    Sfx id;
+    const char* key;
+};
+
+constexpr SfxSlotDef kSfxSlots[] = {
+    {Sfx::HitLight, "hit_light"},     {Sfx::HitHeavy, "hit_heavy"},
+    {Sfx::WallBounce, "wall"},        {Sfx::SkillImpact, "skill_impact"},
+    {Sfx::SkillBurst, "skill_burst"}, {Sfx::Ko, "ko"},
+    {Sfx::RoundStart, "round_start"}, {Sfx::RoundWin, "round_win"},
+    {Sfx::RoundLose, "round_lose"},   {Sfx::UiClick, "ui_click"},
+    {Sfx::UiPage, "ui_page"},         {Sfx::ObstacleCrush, "obstacle_crush"},
+    {Sfx::SkillCast, "skill_cast"},   {Sfx::UiSelect, "ui_select"},
+    {Sfx::CharSelect, "char_select"}, {Sfx::Damage, "damage"},
+};
+static_assert(sizeof(kSfxSlots) / sizeof(kSfxSlots[0]) == kSfxSlotCount,
+              "音效槽位表和 Menu 的 kSfxSlotCount 不一致");
+
+int sfxSlotFromKey(const std::string& key) {
+    for (int i = 0; i < kSfxSlotCount; ++i) {
+        if (key == kSfxSlots[i].key) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// 绝对路径 → 相对 content 根。sound_map.json 只存相对路径，换机器 / 换盘符还能用。
+std::string contentRelativePath(const std::string& absolute, const std::string& root) {
+    std::string base = root;
+    std::replace(base.begin(), base.end(), '\\', '/');
+    std::string path = absolute;
+    std::replace(path.begin(), path.end(), '\\', '/');
+    if (path.size() <= base.size() + 1 || path.compare(0, base.size(), base) != 0) {
+        return std::string();
+    }
+    if (path[base.size()] != '/') {
+        return std::string();
+    }
+    return path.substr(base.size() + 1);
+}
+
+// 音效试听页的文件清单：递归扫 <content>/audio/ 下的 .ogg / .wav，按「目录 + 文件名」排序。
+// 扫盘归 game：audio 不认识内容包，Menu 也不碰文件系统（见 Menu.hpp 不变量 8）。
+// 必须按目录先排：Menu 靠「同目录的路径相邻」直接切出目录分组，只按全路径排会把
+// orbduel/ 拆成两段（sfx/ 子目录夹在 charge.wav 和 shield.wav 中间），分组就会裂开。
+std::vector<std::string> collectAudioFiles(const std::string& contentRoot) {
+    std::vector<std::string> files;
+    const std::filesystem::path root = std::filesystem::path(contentRoot) / "audio";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) {
+        log::warn("audio 目录不存在，音效试听页为空: " + root.generic_string());
+        return files;
+    }
+    for (std::filesystem::recursive_directory_iterator it(root, ec), end; it != end;
+         it.increment(ec)) {
+        if (ec) {
+            break;
+        }
+        std::string ext = it->path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".ogg" && ext != ".wav") {
+            continue;
+        }
+        const std::string path = it->path().generic_string();
+        // 人声播报包（"you win" 这种念词的）不进试听列表：挑游戏拟音时用不上，还容易和音效混淆。
+        // 文件仍然留在 content 里（CC0），以后想用把这一行删掉就能重新看到。
+        if (path.find("/voiceover-pack/") != std::string::npos) {
+            continue;
+        }
+        files.push_back(path);
+    }
+    auto dirOf = [](const std::string& path) {
+        const std::size_t slash = path.find_last_of("/\\");
+        return slash == std::string::npos ? std::string() : path.substr(0, slash);
+    };
+    std::sort(files.begin(), files.end(), [&dirOf](const std::string& a, const std::string& b) {
+        const std::string dirA = dirOf(a);
+        const std::string dirB = dirOf(b);
+        if (dirA != dirB) {
+            return dirA < dirB;
+        }
+        return a < b;
+    });
+    return files;
 }
 constexpr Rgba kZoneWarn{255, 70, 70, 255};
 
@@ -181,6 +276,11 @@ constexpr int kMaxStepsPerFrame = 16;
 // 0.6 s 一拍：前 0.3 s 亮、后 0.3 s 暗，两拍正好 1.2 s。
 constexpr float kIntroSeconds = 1.2f;
 constexpr float kIntroBlinkPeriod = 0.6f;
+
+// ---- 受击红闪 ----
+// 掉血那一下把球染红 + 套一圈红光。按**真实秒**衰减，倍速和 hit-stop 都不改观感。
+// 亮度看这一下掉了多少血：技能级伤害满红，持续伤害（冰面 / 引力井）只是淡红。
+constexpr float kHitFlashSeconds = 0.16f;
 
 constexpr Rgba kSpeedIdle{34, 39, 56, 220};
 constexpr Rgba kSpeedHot{56, 66, 96, 235};
@@ -344,6 +444,93 @@ void drawOrb(Renderer& renderer, Vec2 pos, float radius, Rgba color) {
     renderer.drawCircle(pos, radius * 1.4f, Rgba{color.r, color.g, color.b, 120});
     renderer.drawCircle(pos, radius, color);
     renderer.drawCircle(pos, radius * 0.48f, Rgba{255, 246, 220, 245});
+}
+
+// 钩锁的铁链：画成一段段短链节（比纯虚线更像链子），先铺一层暗色再压亮色。
+void drawChain(Renderer& renderer, Vec2 from, Vec2 to) {
+    const Vec2 delta = to - from;
+    const float len = lengthOf(delta);
+    if (len < 2.0f) {
+        return;
+    }
+    const Vec2 dir = delta * (1.0f / len);
+    constexpr float kLink = 13.0f;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float width = pass == 0 ? 4.0f : 2.2f;
+        const Rgba color = pass == 0 ? Rgba{58, 62, 78, 200} : Rgba{214, 222, 240, 235};
+        for (float d = 0.0f; d < len; d += kLink) {
+            const float end = std::min(d + 8.0f, len);
+            renderer.drawLine(from + dir * d, from + dir * end, width, color);
+        }
+    }
+}
+
+// 钩头：亮核心 + 暗边，飞行途中要一眼看得到
+void drawHookHead(Renderer& renderer, Vec2 pos) {
+    renderer.drawCircle(pos, 12.0f, Rgba{255, 214, 140, 55});
+    renderer.drawCircle(pos, 7.0f, Rgba{120, 124, 140, 255});
+    renderer.drawCircle(pos, 4.0f, Rgba{255, 246, 214, 255});
+    renderer.drawLine(pos + Vec2{-9.0f, -9.0f}, pos + Vec2{9.0f, 9.0f}, 2.0f,
+                      Rgba{236, 240, 250, 200});
+    renderer.drawLine(pos + Vec2{9.0f, -9.0f}, pos + Vec2{-9.0f, 9.0f}, 2.0f,
+                      Rgba{236, 240, 250, 200});
+}
+
+// 眩晕：头顶转三颗小星 + 一圈黄环（和冰冻的冰壳区分开）
+void drawStunMark(Renderer& renderer, Vec2 center, float radius, float phase) {
+    renderer.drawRing(center, radius + 9.0f, 2.5f, Rgba{255, 226, 120, 170});
+    for (int s = 0; s < 3; ++s) {
+        const float angle = degToRad(phase * 210.0f + 120.0f * static_cast<float>(s));
+        const Vec2 starPos = center + Vec2{0.0f, -radius - 16.0f} + fromAngle(angle) * 11.0f;
+        renderer.drawCircle(starPos, 4.0f, Rgba{255, 240, 176, 235});
+        renderer.drawCircle(starPos, 2.0f, Rgba{255, 255, 236, 255});
+    }
+}
+
+// 飞出去的装甲板：缩小的六边形 + 琥珀核，和身体贴图同一套配色
+// 地雷：未点火是暗红小圆，点火后画一圈收拢的引信圈（越收越快就是越危险）
+void drawMine(Renderer& renderer, const Mine& mine) {
+    const bool armed = mine.fuse >= 0.0f;
+    const Rgba body = armed ? Rgba{255, 120, 70, 235} : Rgba{150, 70, 60, 200};
+    renderer.drawCircle(mine.pos, 13.0f, Rgba{body.r, body.g, body.b, 40});
+    renderer.drawCircle(mine.pos, 7.0f, body);
+    renderer.drawCircle(mine.pos, 3.0f, Rgba{255, 226, 180, 230});
+    if (armed) {
+        const float fuse = clampf(mine.spec.fuse, 0.01f, 3.0f);
+        const float k = clampf(mine.fuse / fuse, 0.0f, 1.0f);
+        renderer.drawRing(mine.pos, 10.0f + 16.0f * (1.0f - k), 2.0f,
+                          Rgba{255, 150, 80, static_cast<unsigned char>(120.0f + 120.0f * k)});
+    }
+}
+
+// 落雷预警：外圈钉在落点，内圈从满半径收到 0（收完就砸）
+void drawStrikeWarning(Renderer& renderer, Vec2 pos, float radius, float ratio) {
+    renderer.drawCircle(pos, radius, Rgba{150, 190, 255, 26});
+    renderer.drawCircleLines(pos, radius, Rgba{150, 200, 255, 190});
+    renderer.drawRing(pos, radius * ratio, 2.5f, Rgba{190, 220, 255, 210});
+}
+
+// 回旋镖：两片交叉的叶片（旋转靠位置变化读，不存角度）
+void drawBoomerang(Renderer& renderer, Vec2 pos, float radius) {
+    renderer.drawCircle(pos, radius * 2.0f, Rgba{255, 210, 120, 40});
+    renderer.drawLine(pos + Vec2{-radius, -radius}, pos + Vec2{radius, radius}, 4.0f,
+                      Rgba{255, 196, 90, 245});
+    renderer.drawLine(pos + Vec2{radius, -radius}, pos + Vec2{-radius, radius}, 4.0f,
+                      Rgba{255, 236, 190, 235});
+    renderer.drawCircle(pos, 3.0f, Rgba{255, 252, 230, 255});
+}
+
+void drawPlateShot(Renderer& renderer, Vec2 pos, float radius) {    renderer.drawCircle(pos, radius * 1.7f, Rgba{255, 206, 120, 45});
+    Vec2 hex[6];
+    for (int i = 0; i < 6; ++i) {
+        const float angle = degToRad(-90.0f + 60.0f * static_cast<float>(i));
+        hex[i] = pos + fromAngle(angle) * radius;
+    }
+    renderer.drawConvexPoly(hex, 6, Rgba{74, 80, 96, 255});
+    for (int i = 0; i < 6; ++i) {
+        renderer.drawLine(hex[i], hex[(i + 1) % 6], 1.6f, Rgba{198, 206, 224, 230});
+    }
+    renderer.drawCircle(pos, radius * 0.45f, Rgba{255, 158, 62, 255});
 }
 
 void drawHazardHalo(Renderer& renderer, Vec2 center, float radius, Rgba color, float strength) {    const float scale[4] = {1.52f, 1.32f, 1.15f, 1.0f};
@@ -706,12 +893,59 @@ int Game::run(const Options& options) {
 
     AssetCache assets(renderer.backend());
 
+    // 音频：headless / 截图 / --no-audio 一律不初始化——没有声卡时本来就会静音降级，
+    // 但这三种模式的机器差异太大（CI、录屏机），少开一次设备少一类问题。
+    // 声明在 renderer 之后：析构先于 SDL 收摊，Mix 的句柄不会用到已经关掉的子系统。
+    Audio audio;
+    const usersettings::SoundSettings soundSettings = usersettings::loadSoundSettings();
+    // BGM 总开关：关掉只停背景音乐，音效照放。所有权在 Game，落盘在 sound.json。
+    bool bgmEnabled = soundSettings.bgmEnabled;
+    if (!options.headless && options.screenshotPath.empty() && !options.noAudio) {
+        audio.setLogging(options.audioLog);
+        audio.init(loader.root(), soundSettings.volume);
+    }
+
+    // 音效绑定：读 sound_map.json（槽位 → 相对 content 根的路径），音频起来后一条条套上去。
+    // 文件已经不在的项：audio 会回退默认，这里顺手把失效绑定清掉并回写，别让那个槽位静音。
+    std::vector<std::string> soundBindings(static_cast<std::size_t>(kSfxSlotCount));
+    for (const auto& entry : usersettings::loadSoundMap()) {
+        const int slot = sfxSlotFromKey(entry.first);
+        if (slot < 0) {
+            log::warn("sound map: 不认识的槽位 '" + entry.first + "'，忽略");
+            continue;
+        }
+        soundBindings[static_cast<std::size_t>(slot)] = entry.second;
+    }
+    bool soundMapDropped = false;
+    for (int i = 0; i < kSfxSlotCount; ++i) {
+        std::string& path = soundBindings[static_cast<std::size_t>(i)];
+        if (!path.empty() && !audio.bindOverride(kSfxSlots[i].id, path)) {
+            path.clear();
+            soundMapDropped = true;
+        }
+    }
+    auto saveSoundBindings = [&soundBindings]() {
+        std::vector<std::pair<std::string, std::string>> entries;
+        for (int i = 0; i < kSfxSlotCount; ++i) {
+            const std::string& path = soundBindings[static_cast<std::size_t>(i)];
+            if (!path.empty()) {
+                entries.emplace_back(kSfxSlots[i].key, path);
+            }
+        }
+        usersettings::saveSoundMap(entries);
+    };
+    if (soundMapDropped) {
+        log::warn("sound map: 有绑定文件不存在，已回退默认并清理");
+        saveSoundBindings();
+    }
+
     EventBus events;
     Arena arena;
     World world(events, arena);
     Match match(events, world, arena);
     Fx fx;
     fx.bind(events);
+    audio.bind(events);
 
     // 命中事件 → 结算伤害（Match 不是事件源，必须显式订阅）
     events.subscribe(EventType::Hit, [&match](const Event& event) { match.onEvent(event); });
@@ -752,7 +986,10 @@ int Game::run(const Options& options) {
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
     // 每个球的绘制朝向（弧度），只影响渲染，不参与物理
     std::array<float, kMaxFighters> bodyAngle{};
-    events.subscribe(EventType::SkillCast, [&match, &castTexts, &chinese](const Event& event) {
+    // 受击红闪：剩余真实秒 + 这一下的强度（0~1），纯表现，不进 Match
+    std::array<float, kMaxFighters> hitFlashLeft{};
+    std::array<float, kMaxFighters> hitFlashStrength{};
+    events.subscribe(EventType::SkillCast, [&match, &castTexts, &chinese, &audio](const Event& event) {
         const int slot = static_cast<int>(event.value);
         for (int i = 0; i < match.fighterCount(); ++i) {
             if (match.fighter(i).bodyId != event.a) {
@@ -762,10 +999,12 @@ int Game::run(const Options& options) {
             if (slot < 0 || slot >= static_cast<int>(states.size()) || states[static_cast<std::size_t>(slot)].def == nullptr) {
                 return;
             }
-            castTexts.push_back(CastText{event.a, event.pos,
-                                         skillLabel(*states[static_cast<std::size_t>(slot)].def,
-                                                    chinese),
-                                         0.0f});
+            const SkillDef& castDef = *states[static_cast<std::size_t>(slot)].def;
+            // 通用施放音：默认静音槽位，用户绑了才会响（每个技能都会走这里）
+            audio.playSfx(Sfx::SkillCast, 1.0f);
+            // 施放音色是内容数据：技能 JSON 里写 sfx 才有声，默认静默（ADR-041）
+            audio.playCast(castDef.sfx);
+            castTexts.push_back(CastText{event.a, event.pos, skillLabel(castDef, chinese), 0.0f});
             return;
         }
     });
@@ -814,9 +1053,22 @@ int Game::run(const Options& options) {
     // 零碎的先攒着，每 kDamageWindow 秒汇总成一行。
     constexpr float kDamageBurst = 5.0f;
     constexpr float kDamageWindow = 1.0f;
-    std::array<float, 2> damagePending{0.0f, 0.0f};
-    std::array<int, 2> damageTicks{0, 0};
-    std::array<float, 2> damageWindowStart{0.0f, 0.0f};
+    // 按 kMaxFighters 开：自由混战最多 8 个球，按「球序号」当下标，写死 2 会越界写栈
+    std::array<float, kMaxFighters> damagePending{};
+    std::array<int, kMaxFighters> damageTicks{};
+    std::array<float, kMaxFighters> damageWindowStart{};
+
+    // 受击红闪：伤害事件一响就记一笔，绘制那一步按剩余时间把球染红（纯表现，不改 Match）
+    events.subscribe(EventType::Damage, [&](const Event& event) {
+        const int index = fighterIndexOf(event.a);
+        if (index < 0) {
+            return;
+        }
+        const std::size_t slot = static_cast<std::size_t>(index);
+        hitFlashLeft[slot] = kHitFlashSeconds;
+        // 0.03 点是冰面的一步，30 点是技能一发：按伤害给亮度，别让持续伤害常亮整块红
+        hitFlashStrength[slot] = clampf(0.4f + event.value / 25.0f, 0.4f, 1.0f);
+    });
 
     events.subscribe(EventType::Damage, [&](const Event& event) {
         const int victim = fighterIndexOf(event.a);
@@ -844,8 +1096,9 @@ int Game::run(const Options& options) {
         damageTicks[slot] = 0;
     });
 
-    std::array<float, 2> wallLoggedAt{-1.0f, -1.0f};
-    std::array<int, 2> wallSuppressed{0, 0};
+    std::array<float, kMaxFighters> wallLoggedAt{};
+    std::array<int, kMaxFighters> wallSuppressed{};
+    wallLoggedAt.fill(-1.0f);
     events.subscribe(EventType::WallBounce, [&](const Event& event) {
         const int index = fighterIndexOf(event.a);
         if (index < 0) {
@@ -891,11 +1144,24 @@ int Game::run(const Options& options) {
     // 不写死任何角色名（AGENTS 铁律 3）。菜单目前只能选两个，多出来的由这里决定。
     std::vector<const CharacterDef*> lineup;
     std::vector<int> ffaPicks;   // 非空 = 这一局从多球混战页开局，lineup 就是它
+    // 团队作战页的名单：pair = (队号, 角色下标)。非空 = 这一局从团队作战页开局。
+    // lineupTeams 和 lineup 一一对应，交给 Match::setup；空 = 每个球自成一队。
+    std::vector<std::pair<int, int>> teamPicks;
+    std::vector<int> lineupTeams;
     std::array<std::string, kMaxFighters> texturePaths{};
 
     auto buildLineup = [&]() {
         lineup.clear();
-        if (!ffaPicks.empty()) {
+        lineupTeams.clear();
+        if (!teamPicks.empty()) {
+            // 团队作战页：按队号顺序排，球序号 = P1..Pn，队号 0..3 就是红/蓝/绿/黄
+            for (const std::pair<int, int>& pick : teamPicks) {
+                if (pick.second >= 0 && pick.second < static_cast<int>(pack.characters.size())) {
+                    lineup.push_back(&pack.characters[static_cast<std::size_t>(pick.second)]);
+                    lineupTeams.push_back(pick.first);
+                }
+            }
+        } else if (!ffaPicks.empty()) {
             // 多球混战页选的球：顺序就是球序号 P1..Pn
             for (int pick : ffaPicks) {
                 if (pick >= 0 && pick < static_cast<int>(pack.characters.size())) {
@@ -938,8 +1204,14 @@ int Game::run(const Options& options) {
 
         // 旁路模拟必须在正式 setup() **之前**读 rng.state()：两边从同一个状态出发，
         // 模拟出来的冠军才等于这一局的结局。它自己造一套 Arena / World / Match，跑完就丢。
-        forecastResult = forecast.run(lineup, *map, pack, rng.state(), hazardSettings,
-                                      kForecastAlphas);
+        // 团队战不跑：Forecast 内部每个球自成一队，冠军对不上，跑也是白跑。
+        const bool teamMatch = !lineupTeams.empty();
+        if (teamMatch) {
+            forecastResult = ForecastResult{};
+        } else {
+            forecastResult = forecast.run(lineup, *map, pack, rng.state(), hazardSettings,
+                                          kForecastAlphas);
+        }
         forecastChecked = false;
         const auto fighterTag = [&](int index) -> std::string {
             if (index < 0 || index >= static_cast<int>(lineup.size())) {
@@ -948,7 +1220,9 @@ int Game::run(const Options& options) {
             return "P" + std::to_string(index) + "(" +
                    characterLabel(*lineup[static_cast<std::size_t>(index)], chinese) + ")";
         };
-        if (forecastResult.valid) {
+        if (teamMatch) {
+            log::info("forecast: 团队战不预测");
+        } else if (forecastResult.valid) {
             char secondsText[16];
             std::snprintf(secondsText, sizeof(secondsText), "%.1f",
                           static_cast<double>(forecastResult.seconds));
@@ -984,7 +1258,7 @@ int Game::run(const Options& options) {
         }
 
         match.hazards().setSettings(hazardSettings);
-        match.setup(lineup, *map, pack, rng);
+        match.setup(lineup, *map, pack, rng, lineupTeams);
         match.start();
         fx.clear();
         // 每局重开都要清空押注记录，否则上一局的命中率会算进这一局
@@ -992,6 +1266,8 @@ int Game::run(const Options& options) {
         hazardPops.clear();
         prevHazards.clear();
         hitStopLeft = 0.0f;
+        hitFlashLeft.fill(0.0f);
+        hitFlashStrength.fill(0.0f);
         for (int i = 0; i < match.fighterCount(); ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
             bodyAngle[static_cast<std::size_t>(i)] = body != nullptr ? angleOf(body->vel) : 0.0f;
@@ -1010,6 +1286,12 @@ int Game::run(const Options& options) {
     menu.selectMap(map->id);
     // 随机事件设置：界面拿一份副本，改完由 Game 落盘。
     menu.setHazardSettings(hazardSettings);
+    menu.setSoundVolume(audio.volume());
+    menu.setBgmEnabled(bgmEnabled);
+    // 音效试听页的清单：启动时扫一次（七百多段，几百 KB 的路径字符串，不值得每次进页都扫）
+    menu.setSoundFiles(collectAudioFiles(loader.root()));
+    menu.setAudioAvailable(audio.enabled());
+    menu.setSoundBindings(soundBindings);
     log::info("hazard settings: " + hazardSettingsText(hazardSettings));
     MapEditor editor;
     // 菜单背景球：两球纯物理对撞，只给非对局 / 非编辑器的页面当背景（ADR-020）。
@@ -1017,10 +1299,14 @@ int Game::run(const Options& options) {
     BackgroundBalls background;
     // 六态：主菜单 / 选角页 / 图鉴页 / 地图页 / 地图编辑器 / 对局。headless 没有任何输入来源，
     // 停在菜单等于什么都不做，所以直接开局。
-    enum class Screen { MainMenu, Select, Roster, Maps, Events, Ffa, Editor, Match };
+    enum class Screen { MainMenu, Select, Roster, Maps, Events, Ffa, Teams, Settings, Editor, Match };
     Screen screen = Screen::Match;
     if (options.startInMenu && !options.headless) {
         screen = Screen::MainMenu;
+    }
+    // --no-menu / --headless 直接开局：补一记开场音（菜单里开局的那条路在下面的 started 分支里）
+    if (screen == Screen::Match) {
+        audio.playSfx(Sfx::RoundStart, 1.0f);
     }
     if (screen == Screen::Match) {
         // 跳过菜单直接开局：逻辑分辨率立刻对齐地图尺寸
@@ -1030,6 +1316,7 @@ int Game::run(const Options& options) {
     // 选角页点了 FIGHT：换角色 / 换地图 → 换贴图 → 重新开局。
     auto startChosenMatch = [&]() -> bool {
         ffaPicks.clear();
+        teamPicks.clear();
         const CharacterDef* chosenLeft = pack.findCharacter(menu.leftId());
         const CharacterDef* chosenRight = pack.findCharacter(menu.rightId());
         const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
@@ -1051,6 +1338,7 @@ int Game::run(const Options& options) {
     // 多球混战页点了 FIGHT：阵容 = 勾中的那些角色（顺序就是球序号），地图用地图条选的。
     auto startFfaMatch = [&]() -> bool {
         ffaPicks.clear();
+        teamPicks.clear();
         const std::vector<char>& picked = menu.ffaSelected();
         for (std::size_t i = 0; i < picked.size(); ++i) {
             if (picked[i] != 0) {
@@ -1072,6 +1360,35 @@ int Game::run(const Options& options) {
         return true;
     };
 
+    // 团队作战页点了 FIGHT：阵容 = 每个队框里点中的角色（队号 0..3），同一个角色可以出现在多队。
+    auto startTeamsMatch = [&]() -> bool {
+        teamPicks.clear();
+        ffaPicks.clear();
+        const int teams = menu.teamCount();
+        for (int team = 0; team < teams; ++team) {
+            const std::vector<char>& picked = menu.teamPicks(team);
+            for (std::size_t i = 0; i < picked.size(); ++i) {
+                if (picked[i] != 0) {
+                    teamPicks.push_back(std::make_pair(team, static_cast<int>(i)));
+                }
+            }
+        }
+        // 每个队至少 1 人、总数 2~kMaxFighters：菜单那边 FIGHT 已经灰掉了，这里再兜一次
+        if (teamPicks.size() < 2 || teamPicks.size() > static_cast<std::size_t>(kMaxFighters)) {
+            return false;
+        }
+        const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
+        if (chosenMap == nullptr) {
+            return false;
+        }
+        map = chosenMap;
+        renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+        log::info("teams match: " + std::to_string(teamPicks.size()) + " orbs / " +
+                  std::to_string(teams) + " teams on " + map->id);
+        setupMatch();
+        return true;
+    };
+
     float speed = clampf(options.speed, 1.0f, kMaxSpeed);
     Clock clock(1.0f / 120.0f, kMaxStepsPerFrame);
     log::info("speed = " + speedButtonText(speed, false));
@@ -1082,8 +1399,12 @@ int Game::run(const Options& options) {
     int fpsFrames = 0;
     float totalSeconds = 0.0f;
     float finishedSeconds = 0.0f;
-    // 当前这一局是不是从多球混战页开的：打完 / ESC 退回那个页面，而不是选角页
-    bool ffaMatch = false;
+    // M 键静音的还原档：静音前是多少，恢复时还回多少
+    int volumeBeforeMute = audio.volume() > 0 ? audio.volume() : usersettings::kDefaultSoundVolume;
+    // 当前这一局是从哪个页面开的：打完 / ESC 退回那一页，而不是永远回选角页
+    Screen matchReturn = Screen::Select;
+    // 上一帧结束时的屏幕：下一帧开头比较它，用来放「页面切换」音（不占对局时间）
+    Screen lastFrameScreen = screen;
 
     while (!renderer.shouldClose()) {
         const std::uint32_t now = SDL_GetTicks();
@@ -1108,9 +1429,48 @@ int Game::run(const Options& options) {
 
         renderer.pumpEvents();
 
+        // 页面切换音：菜单类页面之间切（主菜单 ↔ 选角 / 图鉴 / 地图 / 随机事件 / 混战 / 试听 / 编辑器）响一次；
+        // 进出对局不算，那边有开场音和结算音。默认是静音槽位，绑了才有声。
+        if (screen != lastFrameScreen) {
+            if (screen != Screen::Match && lastFrameScreen != Screen::Match) {
+                audio.playSfx(Sfx::UiPage, 1.0f);
+            }
+            lastFrameScreen = screen;
+        }
+
         // F11：全屏切换（菜单和对局里都能用）
         if (renderer.wasKeyPressed(SDL_SCANCODE_F11)) {
             renderer.setFullscreen(!renderer.isFullscreen());
+        }
+
+        // M：一键静音 / 恢复（投屏、录屏时最常用）。菜单里的 SOUND 按钮跟着同步并落盘，
+        // 下次启动还是这个音量。
+        if (renderer.wasKeyPressed(SDL_SCANCODE_M)) {
+            if (audio.volume() > 0) {
+                volumeBeforeMute = audio.volume();
+                audio.setVolume(0);
+            } else {
+                audio.setVolume(volumeBeforeMute);
+            }
+            menu.setSoundVolume(audio.volume());
+            usersettings::saveSoundSettings({audio.volume(), bgmEnabled});
+            log::info("sound volume -> " + std::to_string(audio.volume()) + " (M)");
+        }
+
+        // BGM 跟屏幕走：对局中放对局曲；结算画面静音（RoundEnd 已经让曲子淡出，等回菜单）；
+        // 其余页面（含编辑器）放菜单曲。setBgm 幂等，同一首不会每帧重启。
+        // 设置页的「音效」页签例外：那里点 BGM 试听要立刻换曲、允许打断菜单曲，不被每帧的菜单曲顶回去。
+        // BGM 总开关关掉时一律推 None（音效页签仍然例外，试听是显式请求）。
+        const bool onSoundTab = screen == Screen::Settings && menu.settingsTab() == 1;
+        if (!onSoundTab) {
+            if (!bgmEnabled) {
+                audio.setBgm(Bgm::None);
+            } else {
+                audio.setBgm(screen != Screen::Match
+                                 ? Bgm::Menu
+                                 : (match.phase() == MatchPhase::Finished ? Bgm::None
+                                                                          : Bgm::Match));
+            }
         }
 
         // ESC 不退出进程：对局里放弃并回选角页；选角页 / 图鉴页 / 地图页里回主菜单；主菜单里只关退出确认框（Menu 自己处理）。
@@ -1120,13 +1480,14 @@ int Game::run(const Options& options) {
                 renderer.setLogicalSize(1280, 720);   // 菜单按 1280×720 布局
                 menu.open(pack, left->id, right->id, cjkFontAvailable);
                 menu.selectMap(map->id);
-                screen = ffaMatch ? Screen::Ffa : Screen::Select;
+                screen = matchReturn;
             } else if (screen == Screen::Editor) {
                 // 编辑器自己决定：确认框开着就只关确认框，否则取消本次编辑回地图页
                 editor.requestBack();
             } else if (screen == Screen::Select || screen == Screen::Roster ||
                        screen == Screen::Maps || screen == Screen::Events ||
-                       screen == Screen::Ffa) {
+                       screen == Screen::Ffa || screen == Screen::Teams ||
+                       screen == Screen::Settings) {
                 screen = Screen::MainMenu;
             }
         }
@@ -1209,8 +1570,21 @@ int Game::run(const Options& options) {
                 page = Menu::Page::Events;
             } else if (screen == Screen::Ffa) {
                 page = Menu::Page::Ffa;
+            } else if (screen == Screen::Teams) {
+                page = Menu::Page::Teams;
+            } else if (screen == Screen::Settings) {
+                page = Menu::Page::Settings;
             }
             menu.update(renderer, page);
+            // 这一帧点中了菜单里的某个控件？具体是哪个交给下面的请求分支处理，
+            // 这里只负责「点击声」：所有按钮 / 格子 / 文件 / 翻页都算一次点击。
+            const bool menuActed =
+                menu.wantsStart() || menu.wantsFfa() || menu.wantsTeams() ||
+                menu.wantsRoster() || menu.wantsMaps() ||
+                menu.wantsSettings() || menu.wantsNewMap() || menu.wantsEditMap() ||
+                menu.wantsBack() || menu.wantsBegin() || menu.wantsQuit() ||
+                menu.wantsLanguageToggle() || menu.wantsSoundChange() || menu.wantsPreview() ||
+                menu.wantsBind() || menu.bgmRequest() >= 0;
             // 随机事件页改过东西：立刻落盘（改一次写一次，文件很小）。
             // 下一局开局时 setupMatch() 会把它交给 HazardSystem。
             if (menu.wantsHazardChange()) {
@@ -1236,13 +1610,19 @@ int Game::run(const Options& options) {
                 menu.clearRequests();
                 screen = Screen::Maps;
             }
-            if (menu.wantsEvents()) {
-                menu.clearRequests();
-                screen = Screen::Events;
-            }
             if (menu.wantsFfa()) {
                 menu.clearRequests();
                 screen = Screen::Ffa;
+            }
+            if (menu.wantsTeams()) {
+                menu.clearRequests();
+                screen = Screen::Teams;
+            }
+            if (menu.wantsSettings()) {
+                menu.clearRequests();
+                // 每次进设置页重扫：挑素材时很可能刚往 content/audio/ 里塞了新文件
+                menu.setSoundFiles(collectAudioFiles(loader.root()));
+                screen = Screen::Settings;
             }
             if (menu.wantsNewMap()) {
                 menu.clearRequests();
@@ -1260,20 +1640,24 @@ int Game::run(const Options& options) {
             if (menu.wantsBack()) {
                 menu.clearRequests();
                 screen = Screen::MainMenu;
-            }
-            if (menu.wantsBegin()) {
+            }            if (menu.wantsBegin()) {
                 menu.clearRequests();
                 bool started = false;
                 if (screen == Screen::Ffa) {
                     started = startFfaMatch();
-                    ffaMatch = started;
+                    matchReturn = Screen::Ffa;
+                } else if (screen == Screen::Teams) {
+                    started = startTeamsMatch();
+                    matchReturn = Screen::Teams;
                 } else {
                     started = startChosenMatch();
-                    ffaMatch = false;
+                    matchReturn = Screen::Select;
                 }
                 if (started) {
                     finishedSeconds = 0.0f;
                     screen = Screen::Match;
+                    // 第一声「开打」：BGM 由每帧的 setBgm 同步推上去，这里只管提示音
+                    audio.playSfx(Sfx::RoundStart, 1.0f);
                 }
             }
             if (menu.wantsLanguageToggle()) {
@@ -1281,6 +1665,79 @@ int Game::run(const Options& options) {
                 menu.clearRequests();
                 log::info(chinese ? "language -> zh" : "language -> en");
             }
+            // SOUND 按钮只改副本；真音量、试听和落盘在这里一次做完
+            if (menu.wantsSoundChange()) {
+                const int volume = menu.soundVolume();
+                audio.setVolume(volume);
+                menu.clearSoundChange();
+                usersettings::saveSoundSettings({volume, bgmEnabled});
+                if (volume > 0) {
+                    audio.playSfx(Sfx::VolumeSample, 1.0f);
+                }
+                log::info("sound volume -> " + std::to_string(volume));
+            }
+            // BGM 总开关：关掉立刻淡出，写盘；开回来下一帧按屏幕重新推曲
+            if (menu.wantsBgmToggle()) {
+                bgmEnabled = !bgmEnabled;
+                menu.clearBgmToggle();
+                menu.setBgmEnabled(bgmEnabled);
+                usersettings::saveSoundSettings({audio.volume(), bgmEnabled});
+                if (!bgmEnabled) {
+                    audio.setBgm(Bgm::None);
+                }
+                log::info(std::string("bgm ") + (bgmEnabled ? "enabled" : "disabled"));
+            }
+            // 音效试听页：点文件名 → 现载现播；BGM 三个按钮 → 立刻换曲（允许打断菜单曲）
+            if (menu.wantsPreview()) {
+                audio.previewFile(menu.previewPath());
+                menu.clearPreview();
+            }
+            const int bgmRequest = menu.bgmRequest();
+            if (bgmRequest >= 0) {
+                if (bgmRequest == 0) {
+                    audio.setBgm(Bgm::Menu);
+                } else if (bgmRequest == 1) {
+                    audio.setBgm(Bgm::Match);
+                } else {
+                    audio.setBgm(Bgm::None);
+                }
+                menu.clearBgmRequest();
+            }
+            // 绑定请求：把选中的文件绑到当前槽位（或清掉该槽位），立刻生效并落盘
+            if (menu.wantsBind()) {
+                const int slot = menu.bindSlot();
+                if (slot >= 0 && slot < kSfxSlotCount) {
+                    const bool clearing = menu.bindClear();
+                    std::string relative;
+                    if (!clearing) {
+                        relative = contentRelativePath(menu.selectedSoundPath(), loader.root());
+                    }
+                    if (clearing || !relative.empty()) {
+                        if (audio.bindOverride(kSfxSlots[slot].id, relative)) {
+                            soundBindings[static_cast<std::size_t>(slot)] = relative;
+                            saveSoundBindings();
+                            log::info(std::string("sound map: ") + kSfxSlots[slot].key + " -> " +
+                                      (relative.empty() ? "default" : relative));
+                        }
+                    } else if (!menu.selectedSoundPath().empty()) {
+                        log::warn("sound map: 选中的文件不在 content 目录下，忽略");
+                    }
+                    menu.setSoundBindings(soundBindings);
+                }
+                menu.clearBind();
+            }
+            // 点击声放在所有请求处理完之后：这一帧确实点中了控件才响
+            if (menuActed) {
+                audio.playSfx(Sfx::UiClick, 1.0f);
+            }
+            // 选择 / 换角色的反馈音：和点击分开，只在选中项真的变了时响
+            if (menu.wantsCharSelect()) {
+                audio.playSfx(Sfx::CharSelect, 1.0f);
+            }
+            if (menu.wantsSelect()) {
+                audio.playSfx(Sfx::UiSelect, 1.0f);
+            }
+            menu.clearSelectionSounds();
 
             renderer.beginFrame(menu.background());
             // 先画背景球，菜单面板压在它上面：球只在面板缝隙和空白处露出来
@@ -1292,6 +1749,7 @@ int Game::run(const Options& options) {
             if (renderer.wasKeyPressed(SDL_SCANCODE_R)) {
                 setupMatch();
                 finishedSeconds = 0.0f;
+                audio.playSfx(Sfx::RoundStart, 1.0f);
             }
 
             // 倍速只改「每帧喂给时钟的模拟时间」，不改固定步长，物理序列因此保持可复现
@@ -1371,6 +1829,11 @@ int Game::run(const Options& options) {
                                            }),
                             castTexts.end());
 
+            // 红闪按真实秒衰减：倍速 8x 时伤害更密集，但单次闪光时长不变
+            for (float& left : hitFlashLeft) {
+                left = std::max(0.0f, left - frameSeconds);
+            }
+
             // 上一帧还在、这一帧没了的拾取物 → 冒一圈粒子。
             // 过期和被吃掉都算「没了」，观感一致，不用区分。
             const std::vector<HazardInstance>& liveHazards = match.hazards().instances();
@@ -1428,6 +1891,19 @@ int Game::run(const Options& options) {
             // 冰面（地面痕迹）：画在事件和球下面，免得把球糊掉
             for (const TrailPatch& patch : match.trails().patches()) {
                 drawTrailPatch(renderer, patch);
+            }
+
+            // 地雷与落雷预警：都贴在地上，画在球下面
+            for (const Mine& mine : match.mines()) {
+                drawMine(renderer, mine);
+            }
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                Vec2 warnPos{};
+                float warnRadius = 0.0f;
+                float warnRatio = 0.0f;
+                if (match.strikeWarning(i, warnPos, warnRadius, warnRatio)) {
+                    drawStrikeWarning(renderer, warnPos, warnRadius, warnRatio);
+                }
             }
 
             // 陨火天降的地面落点：和痕迹同一层（贴在场上），火球本体稍后才画
@@ -1598,6 +2074,25 @@ int Game::run(const Options& options) {
                                           kFacingTurnRate * frameSeconds);
             }
 
+            // 钩锁：飞行时画「自己 → 钩头」的链子；咬住之后链子直接连到被拽的人身上
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const Fighter& fighter = match.fighter(i);
+                const Body* body = world.body(fighter.bodyId);
+                if (body == nullptr || !body->active) {
+                    continue;
+                }
+                if (fighter.hookFlying) {
+                    drawChain(renderer, body->pos, fighter.hookPos);
+                    drawHookHead(renderer, fighter.hookPos);
+                } else if (fighter.hookTethered && fighter.hookTarget >= 0 &&
+                           fighter.hookTarget < match.fighterCount()) {
+                    const Body* foe = world.body(match.fighter(fighter.hookTarget).bodyId);
+                    if (foe != nullptr) {
+                        drawChain(renderer, body->pos, foe->pos);
+                    }
+                }
+            }
+
             // 蓄力虚线：沿身体当前朝向从尖角画出去，身体慢慢转，线跟着扫过去
             for (int i = 0; i < match.fighterCount(); ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
@@ -1629,6 +2124,19 @@ int Game::run(const Options& options) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 if (body != nullptr) {
                     renderer.drawRing(body->pos, field.radius, 2.0f, Rgba{190, 140, 255, 150});
+                }
+            }
+
+            // 腐蚀光环：只有观众看得见的那圈边界（伤害不看这个圈，看数据里的半径）
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const float auraRadius = match.auraRadius(i);
+                if (auraRadius <= 0.0f) {
+                    continue;
+                }
+                const Body* body = world.body(match.fighter(i).bodyId);
+                if (body != nullptr) {
+                    renderer.drawRing(body->pos, auraRadius, 2.0f, Rgba{150, 220, 110, 90});
+                    renderer.drawCircle(body->pos, auraRadius, Rgba{120, 200, 90, 12});
                 }
             }
 
@@ -1664,6 +2172,25 @@ int Game::run(const Options& options) {
 
                 const std::size_t slot = static_cast<std::size_t>(i);
 
+                // 受击红闪：球体整体往红色混，外面再套一圈红光。贴图和程序化皮肤吃的是
+                // 同一个 tint，所以两条绘制路径都自动有。
+                const float flash =
+                    hitFlashStrength[slot] * hitFlashLeft[slot] / kHitFlashSeconds;
+                if (flash > 0.0f) {
+                    tint.r = static_cast<unsigned char>(tint.r + (255 - tint.r) * flash);
+                    tint.g = static_cast<unsigned char>(tint.g * (1.0f - 0.9f * flash));
+                    tint.b = static_cast<unsigned char>(tint.b * (1.0f - 0.9f * flash));
+                    renderer.drawCircle(body->pos, body->radius * (1.0f + 0.35f * flash),
+                                        Rgba{255, 50, 40,
+                                             static_cast<unsigned char>(120.0f * flash)});
+                }
+
+                // 护膜：护盾还在亮着的时候套一圈冷色环
+                if (fighter.shield > 0.0f) {
+                    renderer.drawRing(body->pos, body->radius + 5.0f, 2.5f,
+                                      Rgba{130, 205, 255, 200});
+                }
+
                 // 冻住：身体外面一圈冰壳 + 六根冰刺。放在贴图之前，程序化皮肤也能看到
                 if (fighter.frozenLeft > 0.0f) {
                     const float k = clampf(fighter.frozenLeft / 0.7f, 0.0f, 1.0f);
@@ -1677,6 +2204,12 @@ int Game::run(const Options& options) {
                                           body->pos + dir * (body->radius + 16.0f), 2.0f,
                                           Rgba{214, 248, 255, 200});
                     }
+                }
+
+                // 眩晕：钩锁撞中之后，头顶三颗星 + 一圈黄环
+                if (fighter.stunLeft > 0.0f) {
+                    drawStunMark(renderer, body->pos, body->radius,
+                                 static_cast<float>(match.elapsed()));
                 }
 
                 // 开场动画：从球体朝初速方向画一条短线 + 端点，提示「开局往哪冲」
@@ -1700,7 +2233,7 @@ int Game::run(const Options& options) {
 
                 SDL_Texture* texture = assets.get(texturePaths[slot]);
                 if (texture == nullptr) {
-                    renderer.drawCircle(body->pos, body->radius, fighterColor(i));
+                    renderer.drawCircle(body->pos, body->radius, tint);
                     continue;
                 }
 
@@ -1720,9 +2253,37 @@ int Game::run(const Options& options) {
                 renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
             }
 
+            // 团队战：每个球外面套一圈队伍色。画在身体循环之后 —— 那条循环里
+            // 「程序化皮肤 / 贴图 / 纯色圆」三条路都是 continue，塞在里面会漏画。
+            if (!lineupTeams.empty()) {
+                for (int i = 0; i < match.fighterCount(); ++i) {
+                    const Fighter& fighter = match.fighter(i);
+                    const Body* body = world.body(fighter.bodyId);
+                    if (body == nullptr || !body->active || !fighter.alive) {
+                        continue;
+                    }
+                    renderer.drawRing(body->pos, body->radius + 2.0f, 2.5f,
+                                      teamColor(fighter.team));
+                }
+            }
+
             // 陨火天降：天上正在掉的火球（画在球之后 —— 它是从球上方砸下来的）
             for (const MeteorRock& rock : match.meteors().rocks()) {
                 drawMeteorRock(renderer, rock);
+            }
+
+            // 装甲板齐射：飞出去的板（画在球之后，避免被身体挡住）
+            for (const PlateShot& shot : match.plateShots()) {
+                drawPlateShot(renderer, shot.pos, shot.radius);
+            }
+
+            // 回旋镖：飞行中的那一发
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                Vec2 boomPos{};
+                float boomRadius = 0.0f;
+                if (match.boomerangView(i, boomPos, boomRadius)) {
+                    drawBoomerang(renderer, boomPos, boomRadius);
+                }
             }
 
             // 环绕小球（熔火环）：绕着自己转，位置每步由 Match 算好角度
@@ -1917,7 +2478,7 @@ int Game::run(const Options& options) {
                         renderer.setLogicalSize(1280, 720);
                         menu.open(pack, left->id, right->id, cjkFontAvailable);
                         menu.selectMap(map->id);
-                        screen = ffaMatch ? Screen::Ffa : Screen::Select;
+                        screen = matchReturn;
                     }
                 } else {
                     renderer.drawRect(Rect{0.0f, 0.0f, kHudWidth, kHudHeight}, Rgba{8, 9, 14, 190});
@@ -1930,7 +2491,12 @@ int Game::run(const Options& options) {
                             if (winner.bodyId != result.winnerId || winner.def == nullptr) {
                                 continue;
                             }
-                            winnerName = characterLabel(*winner.def, chinese);
+                            // 团队战报队名（TEAM RED），其余照旧报角色名
+                            if (lineupTeams.empty()) {
+                                winnerName = characterLabel(*winner.def, chinese);
+                            } else {
+                                winnerName = teamName(winner.team, chinese);
+                            }
                             break;
                         }
                     }

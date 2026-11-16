@@ -4,10 +4,10 @@
 
 ## 职责
 
-- 用户偏好的落盘：目前只有「随机事件设置」（每局几个随机物、开哪几类）
+- 用户偏好的落盘：随机事件设置（每局几个随机物、开哪几类）、音量（0–100）与 BGM 总开关、音效绑定（哪个槽位用哪个音频文件）
 - 按顺序在两个候选位置里找第一个能读 / 能写的位置：
-  1. `%LOCALAPPDATA%\OrbDuel\events.json`（正式位置）
-  2. `<当前目录>\user\events.json`（绿色版 / 受限环境的退路；非 Windows 只有这一个）
+  1. `%LOCALAPPDATA%\OrbDuel\{events,sound,sound_map}.json`（正式位置）
+  2. `<当前目录>\user\{events,sound,sound_map}.json`（绿色版 / 受限环境的退路；非 Windows 只有这一个）
 
 ## 不负责
 
@@ -22,6 +22,7 @@
 | 文件 | 内容 |
 |---|---|
 | `io/UserSettings.hpp` | `usersettings::loadHazardSettings()` / `saveHazardSettings(settings)` / `settingsCandidates()` / `kDefaultMaxPerMatch` / `kindKey(HazardKind)` |
+| 同上（音频） | `loadSoundSettings()` → `SoundSettings{volume, bgmEnabled}` / `saveSoundSettings(settings)` / `kDefaultSoundVolume` / `kDefaultBgmEnabled`；`loadSoundMap()` / `saveSoundMap(entries)`（`pair<槽位键, 相对 content 根的路径>`，空表 = 全用内置默认） |
 
 ## 不变量
 
@@ -33,6 +34,10 @@
    宁可回到「跟内容走」，也不要一个手滑写进去的 1 秒拍子。写出去的是 `intervalSec` 的原始值。
 5. `kindKey()` 的键名与 `HazardKind` 的声明顺序**一一对应**：改枚举必须同步改这个 switch，否则存的是别人的开关。
 6. 落盘文件格式带 `"format": 1`；改结构时升版本号并在这里记一笔。
+7. 音效绑定（`sound_map.json`）只存**相对 content 根**的路径（如 `audio/kenney/impact-sounds/x.ogg`），
+   换机器 / 换盘符还能用；文件不存在的项由 `audio` 回退内置默认，`game` 顺手把失效绑定清掉并回写。
+8. `sound.json` 同时放 `volume`（0–100）和 `bgm`（bool，BGM 总开关）；缺 `bgm` 字段的旧存档按「开」处理，
+   不要因为加字段就把老用户的存档判成坏的。
 
 ## 禁止
 

@@ -4,11 +4,12 @@
 
 ## 职责
 
-- 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--ffa` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--selftest`）
-- 装配：`ContentLoader` → `World` → `Match` → `Renderer` → `Fx`
+- 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--ffa` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--no-audio` / `--audio-log` / `--selftest`）
+- 装配：`ContentLoader` → `World` → `Match` → `Renderer` → `Fx` → `Audio`
 - 主循环：帧计时 → `Clock` → 固定步推进 → 渲染
-- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 随机事件页（`Menu` 的六个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页（多球混战开的局回多球混战页）
+- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 多球混战页 / 团队作战页 / 设置页（随机事件 / 音效两个页签）（`Menu` 的九个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页（多球混战 / 团队作战开的局回原页）
 - 随机事件设置的持有与落盘（`io/UserSettings.hpp`：`%LOCALAPPDATA%\OrbDuel\events.json`，写不进去退到 `<cwd>\user\events.json`）
+- 音量设置的持有与落盘（同一套目录，`sound.json`）+ 音频层的生命周期、BGM 跟随屏幕、`M` 键静音
 - 读 `hit_stop` 状态决定本帧是否跳过物理推进
 - 编辑器保存 / 删除后重新 `loadAll()`，并把所有指向 `ContentPack` 内部元素的指针重新绑定
 
@@ -23,8 +24,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen` / `fighters`） |
-| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Select` / `Roster` / `Maps` / `Events`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsEvents` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口 |
+| `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen` / `fighters` / `noAudio` / `audioLog`） |
+| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Teams` / `Select` / `Roster` / `Maps` / `Events` / `SoundLab` / `Settings`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsTeams` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsSettings` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态，`teamCount()` / `teamPicks(k)` 给团队作战页：队数 2~4、每队一份和 `pack.characters` 对齐的名单，同一角色可同时在多队）；`setSettingsTab` / `settingsTab` / `clearSettingsRequest` 是设置页的页签（0 = 随机事件，1 = 音效）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口；`setSoundVolume` / `soundVolume` / `wantsSoundChange` / `clearSoundChange` 是右上角 SOUND 按钮的请求（真音量与落盘归 Game）；`setSoundFiles` / `setAudioAvailable` / `wantsPreview` / `previewPath` / `clearPreview` / `bgmRequest` / `clearBgmRequest` 是音效页签（清单由 Game 扫盘后灌入，Menu 不碰文件系统；试听与换曲由 Game 调 `Audio` 完成）；`setSoundBindings` / `wantsBind` / `bindSlot` / `bindClear` / `clearBind` / `selectedSoundPath` 是音效绑定（绑定表归 Game，落盘 `sound_map.json`） |
 | `game/BackgroundBalls.hpp` | `reset(seed)` / `ready()` / `update(seconds)` / `draw(renderer)` / `seed()`；两个纯物理球在 1280×720 空场里对撞，自带 `EventBus` / `Arena` / `World` / `Rng`，只给菜单当背景（ADR-020） |
 | `game/Input.hpp` | `Input::sample()`；现阶段返回全零 —— 观战型没有玩家输入（ADR-016），接口只是预留 |
 | `src/game/Forecast.hpp`（私有头，不进 `include/`） | `Forecast::run(lineup, map, pack, rngState, hazardSettings, alphas)` → `ForecastResult{ valid, truth, seconds, guesses }`；开局旁路重跑一整局拿真实冠军，并按每个 alpha 给一个「那一刻的领先者」（见不变量 28） |
@@ -39,8 +40,8 @@
 3. `--autotest` 不创建窗口，输出机器可读的一行汇总（碰撞数、最长静默、总伤害、用时）——**未实现**，现在用 `--headless --seconds N` + 日志回归。
 4. `Options::seed == 0` 时：`--headless` / `--screenshot` 用地图 `seed`（没有才用固定值 `20261124`，**不是时间戳**）；正常开窗口用时钟，所以每局出生与事件位置都不同。实际 seed 永远打一行 `seed = N` 日志，抄下来用 `--seed N` 能重放同一局。
 5. 退出码：`0` 正常，`2` 初始化失败，`3` 内容致命错误。
-6. 菜单帧**不推进**对局的 `Clock` 与物理：七个非对局页（主菜单 / 多球混战 / 选角 / 图鉴 / 地图 / 随机事件 / 编辑器）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 21 条），停留时间不计入对局。
-7. `ESC` 不退出进程：对局内回选角页，编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
+6. 菜单帧**不推进**对局的 `Clock` 与物理：九个非对局页（主菜单 / 多球混战 / 团队作战 / 选角 / 图鉴 / 地图 / 设置 / 编辑器；设置页内部再分随机事件 / 音效两个页签）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 21 条），停留时间不计入对局。
+7. `ESC` 不退出进程：对局内回开局的页面（选角页 / 多球混战页 / 团队作战页），编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页 / 团队作战页 / 设置页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
 8. `--headless` 一律不进菜单（没有输入来源，停在菜单等于空转）；`--no-menu` 直接开局；`--char/--enemy` 只作为菜单的预选项。
 9. 左右两侧各自选角，允许同一个角色互打；同角色时右侧整体偏蓝以便区分。多球（`--ffa N`）时：
    前两个球用选中的左右角色，其余按 `ContentPack::characters` 的顺序补（不写死角色名）；
@@ -56,24 +57,67 @@
 18. 地图编辑器只在 `Editor` 屏跑：`update` 收输入、`draw` 画；页面切换由 `Game` 根据 `MapEditor::finish()` 决定，编辑器自己不切屏。编辑器内部的规则（只有点保存才写盘、内置图只读、网格吸附）见 `editor.md`。
 19. 保存 / 删除成功后必须 `loader.loadAll()`，并且**重新绑定** `left` / `right` / `map` 三个裸指针（它们指向 `ContentPack` 内部元素，`loadAll()` 之后全部悬空）。保存成功还要 `menu.selectMap(savedId)`，让地图页停在新图上。
 20. 地图选择在**选角页**（`Menu` 的 `Select` 页底部那条），和地图页共用 `Menu::mapIndex_`；`FIGHT` 时 `Game` 用 `menu.selectedMapId()` 找 `MapDef`，找不到就拒绝开局。没指定 `--map` 时默认取第一个非 `custom-*` 的地图（ADR-018）。
-21. 菜单背景球（`BackgroundBalls`）只画在**主菜单 / 选角 / 图鉴 / 地图 / 随机事件**五页，编辑器和对局不画；它有自己的 `World` 与 `Rng`（固定 seed），**不消耗对局 Rng**，也不进 `Clock` 的对局时间。画在 `beginFrame()` 之后、`Menu::draw()` 之前，面板压在球上面（ADR-020）。
+21. 菜单背景球（`BackgroundBalls`）只画在**主菜单 / 选角 / 图鉴 / 地图 / 多球混战 / 团队作战 / 设置**这些非编辑器、非对局的页面，编辑器和对局不画；它有自己的 `World` 与 `Rng`（固定 seed），**不消耗对局 Rng**，也不进 `Clock` 的对局时间。画在 `beginFrame()` 之后、`Menu::draw()` 之前，面板压在球上面（ADR-020）。
 22. 所有卡片 / 面板 / 按钮统一用 `render/ui/GlassCard.hpp` 的 `glass::drawCard` 画，不要再用 `drawRect + drawRectLines` 拼直角卡片。小格子（tile、工具栏胶囊）关掉阴影（`Style::shadowOn = false`），它们挨得近，阴影会糊到邻居上（ADR-021）。
 23. 随机事件设置（`HazardSettings`）归 `Game` 持有：`menu.setHazardSettings()` 给界面一份副本，界面改完置 `wantsHazardChange()`，`Game` 取回后 `usersettings::saveHazardSettings()` 落盘，并在下一次 `setupMatch()` 里 `match.hazards().setSettings()`。**不让 `Menu` 碰文件、也不让设置影响正在打的那一局**（下一局才生效）。
 24. 设置文件坏了 / 写不进去不能挡住游戏：读失败就退回默认（每局 3 个、全开），写失败只 `warn`。落盘位置按 `%LOCALAPPDATA%\OrbDuel\events.json` → `<cwd>\user\events.json` 的顺序找第一个能写的。
 25. `--ffa N` 把一局改成 N 球自由混战（夹到 `[2, kMaxFighters]`，默认 2）。N = 2 的代码路径与加这个开关之前逐行等价（血条、技能条、脱困点全都不变）；N > 2 时 HUD 换成顶部一排等宽血条（名字在条下、血量在条内），技能冷却条与脱困点不画。
 26. 多球混战页（主菜单第二个按钮 `FREE FOR ALL`）是 `--ffa` 的可视化入口：左边角色网格点一下加入 / 移出（每个角色最多一次，最多 `kMaxFighters` 个），右边按 P1..Pn 列出已选，底部地图条与选角页共用 `mapIndex_`；**选不够 2 个时 FIGHT 画成灰的、点了不开**。勾选状态跨 `menu.open()` 保留（只按角色数量重建），所以打完一局回来还是刚才那套阵容。从这一页开的局，`ESC` 和结算返回都回这一页，不回落选角页。
+26b. 团队作战页（主菜单第三个按钮 `TEAM BATTLE`，`Screen::Teams` / `Page::Teams`）：顶部 2/3/4 三颗按钮定队伍数（默认 2，只画启用中的框），下面每个队一个框、框里**列出全部角色**，点一下加入 / 移出该队；**同一个角色可以同时在多个队**（镜像对战），所以名单是每队一份、互不排斥。底部 BACK + 地图条（和混战页共用 `mapIndex_`）+ FIGHT。
+    `FIGHT` 的条件是**每个启用中的队都 ≥ 1 人**且总数 ≤ `kMaxFighters`（不满足就画灰、点了不开）；减队时被砍掉那几队的名单清空（角色退回未分配）。
+    开局的球序号 = 依次遍历 0..队数-1、每队按角色顺序；`Game` 同时把队号表交给 `Match::setup(..., teams)`，队号 0..3 对应 RED / BLUE / GREEN / YELLOW。从这一页开的局，`ESC` 和结算返回都回这一页。
+    对局里每个球外面套一圈队伍色（画在身体循环之后，三条绘制路径都能看到）；结算报队名（`TEAM RED WINS`）而不是角色名。**团队战不跑旁路预测**（见第 28 条）。
 27. 开场动画（`kIntroSeconds = 1.2`，两拍 `kIntroBlinkPeriod = 0.6`）：`setupMatch()` 把 `introLeft` 置满并立刻放第一拍，之后每拍在出生点放一圈扩散环 + 粒子；球体每拍前半段实心、后半段压暗，并画一条指向初速方向的短线 + 端点。
     期间**不喂 `Clock`、不调 `match.update()` / `world.step()`**，所以 `match.elapsed()` 停在 0.0、缩圈 / 冷却 / 随机事件都没开始——「开场动画不占对局时间」。特效靠 `fx.update(frameSeconds)` 自己推进（`frozen` 分支不推）。
     按**真实秒**走，不受倍速影响；`--headless` 不放（`introEnabled = !options.headless`）；每次 `setupMatch()`（含 `R` 重开、换图开局）都重放。
 28. 开局旁路模拟（`src/game/Forecast.hpp`，game 私有类）：`setupMatch()` 在正式 `match.setup()` **之前**取 `rng.state()`，用 `Rng::fromState()` 复制一条流（**不能** `Rng(state)`，那会再 mixSeed 一次，两条流就岔了），自己造一套 `EventBus` / `Arena` / `World` / `Match` 把整局重跑一遍。
     因为 OrbDuel 是确定性的（无玩家输入 + 固定 1/120 s 步长 + 唯一 `Rng`），跑出来的冠军**就是**这一局的结局，不是统计预测；正式对局结束时自检，模拟冠军 ≠ 实际冠军就 `warn`（说明旁路漏配了东西，比预测不准严重）。
     旁路期间 `log::setQuiet(true)` 跑完恢复；`--headless` 下同样跑；重跑不动正式对局那条 `Rng`。
+    **团队战不跑**：`Forecast` 内部每个球自成一队，算出来的冠军和按队判的终局对不上，`lineupTeams` 非空时直接跳过并打一行 `forecast: 团队战不预测`。
     顺带：`--headless` 的结算不再等 `kReturnToSelectSeconds` 那 5 秒（没有画面，等了白等），回归跑得更快。
     `ForecastResult::guesses` 按传入的 alphas 各给一个「那一刻血比例领先者」：alpha 越小越不准，命中率随 alpha 单调上升 —— 这是给「需要会猜错的模型」准备的难度旋钮，标定表见 `docs/STATUS.md`。
 29. 夺冠预测器（`src/game/Predictor.hpp`）：订阅除 `RoundEnd` 外的全部事件，**每个事件之后**让五个模型各押一次「谁会赢」，所以押注次数 = 事件条数（一局几千次，不是几千秒）。
     五个模型只看公开状态：`BASELINE` 永远押 1 号球、`HP` 押血比例最高、`MOMENTUM` 押最近 3 秒血掉得最少、`SURVIVAL` 押血过半且离场地中心最近、`ANTI-LEAD` 押领先者之外的第二名。
     只读 `Match` / `World` / `Arena`，不写任何状态，也不消耗 `Rng` —— 同 seed 的物理与伤害序列必须逐字节不变。
     **不画面板**：成绩只走 `log`（每个模型一行 `predict <NAME>: hits/trials (%), early %, winner=#i`），结算页仍然只有名字 + WINS + 倒计时。
+
+30. 音频（`src/audio/Audio.hpp`，ADR-041）：`Game` 持有唯一的 `Audio`，`init(loader.root(), volume)` 之后 `bind(events)`，
+    每帧按屏幕推 `setBgm()`（菜单类页面 → `Menu`；对局中 → `Match`；结算 → `None`）。菜单曲 / 对局曲 / 静音都是同一条幂等调用。
+31. 音频起不来（没声卡、缺 `SDL2_mixer.dll`、内容缺文件）**不能影响任何玩法**：`init()` 返回 `false` 后所有调用都是空操作，
+    日志里只有 `warn`。`--headless`、`--screenshot`、`--no-audio` 三种模式**不初始化**音频。
+32. 音量所有权在 `Game`：主菜单右上 `SOUND` 按钮循环 `0 → 33 → 66 → 100 → 0`，对局中 `M` 键在原档位与 0 之间切；
+    两条路都走同一份状态，并立刻落盘到 `%LOCALAPPDATA%\OrbDuel\sound.json`（照 `io/UserSettings` 的候选目录）。
+    改音量时先 `setVolume` 再放试听音，**不能**为了试听临时改全局音量。
+    BGM 总开关也在同一份存档里（`bgm` 字段）：主菜单右上的 `BGM ON/OFF` 和试听页顶栏那颗是同一个状态，
+    关掉后每帧推 `Bgm::None`（音效照放），开回来下一帧按屏幕重新推曲；试听页里点 `MENU BGM / MATCH BGM`
+    属于显式请求，**关着 BGM 也能试听**（那一页本来就不跑每帧兜底）。
+33. 技能施放音色只认内容里的 `SkillDef::sfx`（`laser` / `energy` / `dark`，空 = 不出声）；
+    `Game` 在 `SkillCast` 订阅里连同技能名飘字一起转给 `Audio::playCast()`，具体音效文件归 `audio` 管。
+34. 设置页（`Screen::Settings`，主菜单第六个按钮 `SETTINGS` 进）：顶部两个页签，`settingsTab()` 0 = 随机事件、
+    1 = 音效；`Menu` 的 `update/draw` 收到 `Page::Settings` 时先画 / 先判页签，再把内容转发给 `Page::Events` /
+    `Page::SoundLab` 那两块逻辑（这两页不再有独立入口，也不再有主菜单右上角的 `SOUND LAB` 按钮）。
+    音效页签的清单：`Game` 在**启动时和每次进设置页前**用 `<filesystem>` 递归扫 `<content>/audio/` 下的
+    `.ogg` / `.wav`，按「目录 → 文件名」排序后 `menu.setSoundFiles()`（重扫时尽量停在原来的目录上，
+    方便一边往目录里塞文件一边试听）；`Menu` 只显示文件名 / 目录名并发出请求，`Game` 收到 `wantsPreview()`
+    后调 `Audio::previewFile()` 现载现播（不做间隔限流：试听要的是「点了就响」）。`bgmRequest()` 0/1/2 =
+    菜单曲 / 对局曲 / 关，允许打断菜单曲且**离开页面不恢复**。
+    **音效页签不跑每帧的 `setBgm()` 兜底**——否则菜单曲会立刻把点出来的对局曲顶回去；回到别的页面后
+    照常按屏幕推 BGM。
+    绑定：中间一列是 16 个游戏音效槽位（`kSfxSlotCount`，顺序 = `Game` 的 `kSfxSlots` = `UiText` 的槽位文案，
+    `static_assert` 兜着）：12 个有内置默认（轻/重撞击、撞墙、技能命中、技能爆开、KO、开场、胜利、失败、
+    选择、换角色、受击），4 个是**留空的位置**——`UI CLICK`（菜单里任何控件被点中）、`PAGE SWITCH`
+    （菜单类页面之间切换）、`OBSTACLE`（缩圈压碎障碍）、`SKILL CAST`（任意技能施放），在绑定之前它们**不出声**。
+    选槽位 + 选文件 → `wantsBind()`：`Game` 把绝对路径换成相对 content 根的路径，
+    调 `Audio::bindOverride()` 立刻生效，成功才写 `sound_map.json`（`usersettings::saveSoundMap`）；
+    `bindClear()` = 清掉该槽位、回内置默认。启动时读 `sound_map.json` 逐条套上，文件已不存在的项
+    清掉并回写——宁可回到默认音，也不要那个槽位静音。
+    点击 / 切页的判定都在 `Game`：`menu.update()` 之后把全部请求标志 OR 成一次「点击」，处理完请求再
+    `playSfx(Sfx::UiClick)`；`lastFrameScreen` 与当前 `screen` 不同且两端都不是对局时 `playSfx(Sfx::UiPage)`。
+    `Sfx::SkillCast` 在 `SkillCast` 订阅里无条件先放一次，再按内容 `sfx` 放 `playCast()`。
+    选择音分两级：`wantsSelect()` = 任一列表项被选中（角色格子、地图格子/箭头、混战勾选、试听页目录/槽位），
+    `wantsCharSelect()` = 选中的角色变了（选角页左右两侧、图鉴页）；两者都只在本帧真的变了时置位，
+    由 `Game` 放 `Sfx::UiSelect` / `Sfx::CharSelect` 后 `clearSelectionSounds()`。
+    试听页的清单**排除** `kenney/voiceover-pack/`（念单词的人声，挑拟音时容易混淆），文件本身仍留在 content 里。
 
 ## 禁止
 
@@ -84,7 +128,9 @@
 ## 验收
 
 - 干净 clone + `build.ps1` + 双击 exe 能跑
-- 主菜单可点：开始游戏 / 查看角色 / 查看地图 / 随机事件 / 退出（确认框）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；随机事件页点整行开关 + 两个步进器（`PER MATCH` 每局数量、`INTERVAL` 间隔）改一改，改完立刻落盘；结算 5 秒自动回选角页
+- 主菜单可点：开始游戏 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出（确认框）；右上角 SOUND 按钮点一下换一档并试听、`BGM` 开关关背景音乐、对局里 `M` 静音；设置页两个页签可来回切（随机事件改完立刻落盘、音效页签点文件名即播）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；结算 5 秒自动回选角页
+- 团队作战页：2/3/4 切队伍数（只画启用的框）、点框里的角色加入/移出该队（同一角色可跨队）、每队都有人时 `FIGHT` 可点；开局后场上每球带一圈队伍色，队友互撞不掉血，结算显示队名且两个队友都活着时会正常结束
+- 设置页 → 音效页签：点文件名立刻出声、`PREV` / `NEXT` 翻页；选槽位 → 选文件 → `BIND` 后 `sound_map.json` 出现该槽位；重开游戏绑定还在；把绑定的文件删掉再启动 → 日志一行「绑定文件读不到，回退内置默认」，`sound_map.json` 里那条被清掉，槽位回到默认音
 - 地图页右下角「新建地图」→ 编辑器：放圆 / 横条 / 竖条（中心吸到格线交点）、拖动、右键删、拖出生点与箭头、切尺寸/配色/缩圈 → 保存后回地图页，列表里多一张带 `CUSTOM` 角标的新图并自动选中
 - 选中自建图时地图页出现「编辑」；编辑器左上「删除此图」要过一次确认框
 - 同 seed 下 `--headless --seconds 60` 与 `--headless --seconds 60 --speed 8` 的日志 `elapsed` / `hits` / `hp0` / `hp1` 完全一致

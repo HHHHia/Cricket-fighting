@@ -13,6 +13,7 @@ struct FightStatus {
     float hp = 1.0f;
     float maxHp = 1.0f;
     bool alive = true;
+    int team = 0;   // 同 team 互为队友；自由混战 / 1v1 时每个球自成一队
 };
 
 struct MatchResult {
@@ -38,7 +39,8 @@ public:
                                  float elapsedSeconds) const = 0;
 };
 
-// 单局 HP 制：只剩一个球活着就结束（2 球时＝任一球 HP 归零）；同一步全部归零算平局。
+// 单局 HP 制：只剩一个队活着就结束（单球各一队时＝只剩一个球；2 球时＝任一球 HP 归零）；
+// 同一步全部归零算平局。
 class HpRule : public IMatchRule {
 public:
     HpRule() = default;
