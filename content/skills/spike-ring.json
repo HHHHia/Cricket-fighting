@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "spike-ring",
+  "name": { "en": "Spike Ring", "zh": "刺环" },
+  "desc": {"en": "8 spikes orbit you at 150 deg/s: 7 damage and a 90 shove per hit; each spike regrows in 3 s.", "zh": "8 根刺以 150°/s 绕身旋转：碰到 7 伤并推开 90，每根 3 秒补回。"},
+  "trigger": { "kind": "passive" },
+  "orbit": {
+    "count": 8, "countMax": 8, "growthSeconds": 1.0,
+    "radius": 44.0, "orbRadius": 10.0, "spinDeg": 150.0,
+    "damage": 7.0, "push": 90.0, "respawn": 3.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 50
+}

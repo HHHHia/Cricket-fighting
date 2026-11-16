@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "colossus",
+  "name": { "en": "Colossus", "zh": "巨像" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 34.0, "offset": [0, 0] },
+  "stats": { "mass": 4.0, "restitution": 0.88, "maxHp": 300.0, "startSpeed": 375.0 },
+  "skills": ["ground-slam", "hard-wall"]
+}

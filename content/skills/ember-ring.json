@@ -2,10 +2,7 @@
   "format": 1,
   "id": "ember-ring",
   "name": { "en": "Ember Ring", "zh": "熔火环" },
-  "desc": {
-    "en": "Embers circle you; each one burns the foe and is spent",
-    "zh": "熔岩小球绕身旋转：撞到对手燃烧并消失，几秒后补回"
-  },
+  "desc": {"en": "4 embers orbit you at 120 deg/s, growing to 8 over 90 s. Each contact: 7 damage and a 70 shove; every ember regrows in 4.5 s.", "zh": "4 颗火球以 120°/s 绕身旋转，90 秒内长到 8 颗；碰到 7 伤并推开 70，每颗 4.5 秒补回。"},
   "trigger": { "kind": "passive" },
   "orbit": {
     "count": 4,

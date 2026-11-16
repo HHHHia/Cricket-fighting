@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "spike-burst",
+  "name": { "en": "Spike Burst", "zh": "刺爆" },
+  "desc": {"en": "When your speed passes 300 px/s you burst: 36 damage and a 260 shove inside 170 px, then speed resets. The threshold rises 40 per burst (max 800); 1.5 s cooldown.", "zh": "速度超过 300 px/s 就炸开：170 px 内 36 伤并击退 260，然后速度重置。每次自爆阈值 +40（上限 800），冷却 1.5 秒。"},
+  "trigger": { "kind": "passive" },
+  "burst": {
+    "threshold": 300.0, "thresholdStep": 40.0, "thresholdMax": 800.0,
+    "cooldown": 1.5, "resetSpeed": 200.0, "selfDamage": 0.0,
+    "radius": 170.0, "damage": 36.0, "push": 260.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 55
+}

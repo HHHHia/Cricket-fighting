@@ -2,7 +2,7 @@
   "format": 1,
   "id": "omnipull",
   "name": { "en": "Omnipull", "zh": "万向天引" },
-  "desc": { "en": "Pulls everything in, then explodes; immune meanwhile", "zh": "吸住全场后原地爆炸，期间自己无敌" },
+  "desc": {"en": "Pulls every foe toward you for 2-5 s (range 220-420, 22-60 damage over the cast). You are invincible and your passive is suppressed while pulling.", "zh": "把场上所有对手拽向自己，持续 2~5 秒（半径 220~420、总伤 22~60）；拉拽期间自己无敌、被动失效。"},
   "trigger": { "kind": "cooldown", "cooldown": 8.0 },
   "omnipull": {
     "rangeFrom": 220.0,

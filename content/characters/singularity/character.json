@@ -9,8 +9,8 @@
     "massMax": 5.0,
     "massRamp": 90.0,
     "restitution": 0.9,
-    "maxHp": 250.0,
-    "startSpeed": 300.0
+    "maxHp": 240.0,
+    "startSpeed": 315.0
   },
   "skills": ["gravity-well", "omnipull"]
 }

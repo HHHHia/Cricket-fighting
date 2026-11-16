@@ -5,50 +5,7 @@
     "en": "Custom Map 2",
     "zh": "自定地图 2"
   },
-  "obstacles": [
-    {
-      "pos": [
-        640.0,
-        160.0
-      ],
-      "radius": 40.0,
-      "restitution": 1.0,
-      "shape": "circle"
-    },
-    {
-      "pos": [
-        640.0,
-        560.0
-      ],
-      "radius": 40.0,
-      "restitution": 1.0,
-      "shape": "circle"
-    },
-    {
-      "pos": [
-        320.0,
-        160.0
-      ],
-      "restitution": 1.0,
-      "shape": "rect",
-      "size": [
-        24.0,
-        240.0
-      ]
-    },
-    {
-      "pos": [
-        960.0,
-        560.0
-      ],
-      "restitution": 1.0,
-      "shape": "rect",
-      "size": [
-        24.0,
-        240.0
-      ]
-    }
-  ],
+  "obstacles": [],
   "physics": {
     "bounceJitterDeg": 1.5,
     "damageScale": 0.0,

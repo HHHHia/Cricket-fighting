@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "condemn",
+  "name": { "en": "Condemn", "zh": "定罪" },
+  "desc": {"en": "Marks the foe for 3 s. Every hit it takes while marked deals 10% more damage.", "zh": "标记对手 3 秒；标记期间它受到的任何伤害都 +10%。"},
+  "trigger": { "kind": "cooldown", "cooldown": 16.0 },
+  "mark": { "seconds": 3.0, "damageScale": 1.1 },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 10
+}

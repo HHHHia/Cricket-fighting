@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "plague-burst",
+  "name": { "en": "Plague Burst", "zh": "疫爆" },
+  "desc": {"en": "Detonates every poison stack within 200 px: 8 damage per stack (max 4).", "zh": "引爆 200 px 内的所有毒层：每层 8 伤（最多 4 层）。"},
+  "trigger": { "kind": "cooldown", "cooldown": 10.0 },
+  "detonate": { "radius": 200.0, "damagePerStack": 8.0, "maxStacks": 4 },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 25
+}

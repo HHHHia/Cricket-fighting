@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "siphon",
+  "name": { "en": "Siphon", "zh": "虹吸" },
+  "desc": {"en": "Drains every foe within 235 px: 20 damage each, and you heal 20 per foe hit.", "zh": "抽走 235 px 内每个对手 20 血，自己每个目标回 20 血。"},
+  "trigger": { "kind": "cooldown", "cooldown": 6.5 },
+  "siphon": { "radius": 235.0, "damage": 20.0, "selfHeal": 20.0 },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 15
+}

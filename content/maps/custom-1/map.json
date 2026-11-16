@@ -5,41 +5,7 @@
     "en": "Custom Map 1",
     "zh": "自定地图 1"
   },
-  "obstacles": [
-    {
-      "pos": [
-        960.0,
-        480.0
-      ],
-      "radius": 96.0,
-      "restitution": 1.0,
-      "shape": "circle"
-    },
-    {
-      "pos": [
-        480.0,
-        240.0
-      ],
-      "restitution": 1.0,
-      "shape": "rect",
-      "size": [
-        400.0,
-        32.0
-      ]
-    },
-    {
-      "pos": [
-        1440.0,
-        840.0
-      ],
-      "restitution": 1.0,
-      "shape": "rect",
-      "size": [
-        400.0,
-        32.0
-      ]
-    }
-  ],
+  "obstacles": [],
   "physics": {
     "bounceJitterDeg": 1.5,
     "damageScale": 0.0,

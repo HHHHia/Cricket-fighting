@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "bastion",
+  "name": { "en": "Bastion", "zh": "堡垒" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 38.0, "offset": [0, 0], "contact": 0.0 },
+  "stats": { "mass": 6.0, "restitution": 0.85, "maxHp": 280.0, "startSpeed": 280.0 },
+  "skills": ["armor-plates", "hook"]
+}

@@ -26,3 +26,7 @@ legacy-mindreader/
 # 探针产物（tools/probes/ 下源码进仓库，exe / 截图 / 输出不进）
 tools/probes/*.png
 tools/probes/out/
+
+# Kenney 音效原包（13 MB / 711 个 OGG）：可在 kenney.nl 免费重新下载（CC0），
+# 引擎只播 content/audio/orbduel/ 里的精选副本，原包不进仓库。
+content/audio/kenney/

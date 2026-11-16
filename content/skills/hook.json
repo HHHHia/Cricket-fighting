@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "hook",
+  "name": { "en": "Chain Hook", "zh": "钩锁" },
+  "desc": {"en": "Fires a hook 720 px at 1300 px/s. On hit it drags the foe in over 1.2 s; the impact deals 17 damage and a 0.48 s stun. Each landing adds +2 damage / +0.03 s (max 60 / 1.1 s). Missing halves the cooldown.", "zh": "钩头以 1300 px/s 飞出 720 px；咬住后把对手拽向自己 1.2 秒，撞上 17 伤 + 眩晕 0.48 秒。每撞中一次 +2 伤 / +0.03 秒（上限 60 / 1.1 秒）；打空则冷却减半。"},
+  "trigger": { "kind": "cooldown", "cooldown": 9.0 },
+  "hook": {
+    "range": 720.0,
+    "speed": 1300.0,
+    "radius": 16.0,
+    "pullAccel": 2400.0,
+    "pullSeconds": 1.2,
+    "pullMaxDist": 900.0,
+    "damage": 17.0,
+    "stunSeconds": 0.48,
+    "damageStep": 2.0,
+    "damageMax": 60.0,
+    "stunStep": 0.03,
+    "stunMax": 1.1
+  },
+  "modifiers": [],
+  "vfx": [],
+  "stack": "refresh",
+  "priority": 10
+}

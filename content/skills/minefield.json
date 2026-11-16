@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "minefield",
+  "name": { "en": "Minefield", "zh": "布雷" },
+  "desc": {"en": "Drops a mine every 5 s (2 alive max). A foe within 80 px triggers it after 0.4 s: 130 px blast, 20 damage, 160 shove; the blast chains to mines within 90 px.", "zh": "每 5 秒埋 1 颗雷（同时最多 2 颗）；对手进入 80 px 后 0.4 秒引爆：130 px 内 20 伤、击退 160，爆炸会引燃 90 px 内的雷。"},
+  "trigger": { "kind": "cooldown", "cooldown": 5.0 },
+  "mine": {
+    "maxAlive": 2, "triggerRadius": 80.0, "fuse": 0.4,
+    "blastRadius": 130.0, "damage": 20.0, "push": 160.0, "chainRadius": 90.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 30
+}

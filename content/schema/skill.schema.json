@@ -23,6 +23,10 @@
         "zh": { "type": "string", "maxLength": 60 }
       }
     },
+    "sfx": {
+      "description": "施放音色：省略 = 不出声。只认引擎内置的三个 id（ADR-041）。",
+      "enum": ["laser", "energy", "dark"]
+    },
     "trigger": {
       "type": "object",
       "required": ["kind"],
@@ -44,7 +48,8 @@
         "properties": {
           "op": {
             "enum": ["add_speed", "shield", "lifesteal", "slow_field",
-                     "teleport", "resize", "bounce_boost", "heal", "pierce"]
+                     "teleport", "resize", "bounce_boost", "heal", "pierce",
+                     "cooldown_reset", "wall_gain"]
           },
           "value": { "type": "number" },
           "duration": { "type": "number", "minimum": 0, "maximum": 120 },
@@ -52,6 +57,8 @@
           "factor": { "type": "number", "minimum": 0, "maximum": 1 },
           "minSpeed": { "type": "number", "minimum": 0, "maximum": 1800 },
           "push": { "type": "number", "minimum": 0, "maximum": 600 },
+          "cap": { "type": "number", "minimum": 0, "maximum": 1 },
+          "capWindow": { "type": "number", "minimum": 0, "maximum": 60 },
           "curve": { "enum": ["linear", "ease_out", "ease_in_out"] }
         }
       }
@@ -171,7 +178,127 @@
         "spinDeg": { "type": "number", "minimum": -720, "maximum": 720 },
         "damage": { "type": "number", "minimum": 0, "maximum": 500 },
         "push": { "type": "number", "minimum": 0, "maximum": 600 },
-        "respawn": { "type": "number", "minimum": 0, "maximum": 30 }
+        "respawn": { "type": "number", "minimum": 0, "maximum": 30 },
+        "contactCooldown": { "type": "number", "minimum": 0, "maximum": 30 },
+        "launchInterval": { "type": "number", "minimum": 0, "maximum": 30 },
+        "launchSpeed": { "type": "number", "minimum": 0, "maximum": 3000 },
+        "launchRange": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "launchDamage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "launchRadius": { "type": "number", "minimum": 0, "maximum": 60 }
+      }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "range": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "speed": { "type": "number", "exclusiveMinimum": 0, "maximum": 3000 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "pullAccel": { "type": "number", "exclusiveMinimum": 0, "maximum": 6000 },
+        "pullSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 3 },
+        "pullMaxDist": { "type": "number", "minimum": 0, "maximum": 3000 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "stunSeconds": { "type": "number", "minimum": 0, "maximum": 3 },
+        "damageStep": { "type": "number", "minimum": 0, "maximum": 100 },
+        "damageMax": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "stunStep": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "stunMax": { "type": "number", "minimum": 0, "maximum": 5 }
+      }
+    },
+    "siphon": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "selfHeal": { "type": "number", "minimum": 0, "maximum": 500 }
+      }
+    },
+    "slam": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windup": { "type": "number", "minimum": 0, "maximum": 10 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "push": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "selfScale": { "type": "number", "minimum": 1, "maximum": 2 },
+        "selfScaleSeconds": { "type": "number", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "beam": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windup": { "type": "number", "minimum": 0, "maximum": 10 },
+        "length": { "type": "number", "exclusiveMinimum": 0, "maximum": 4000 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "push": { "type": "number", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "mine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAlive": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "triggerRadius": { "type": "number", "exclusiveMinimum": 0, "maximum": 500 },
+        "fuse": { "type": "number", "minimum": 0, "maximum": 5 },
+        "blastRadius": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "push": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "chainRadius": { "type": "number", "minimum": 0, "maximum": 600 }
+      }
+    },
+    "boomerang": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "range": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "speed": { "type": "number", "exclusiveMinimum": 0, "maximum": 3000 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "catchBonus": { "type": "number", "minimum": 0, "maximum": 4 },
+        "catchRefund": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "aura": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "dps": { "type": "number", "minimum": 0, "maximum": 100 },
+        "stackInterval": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+        "stackMax": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "stackClear": { "type": "number", "minimum": 0, "maximum": 30 }
+      }
+    },
+    "detonate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "damagePerStack": { "type": "number", "minimum": 0, "maximum": 500 },
+        "maxStacks": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
+    },
+    "strike": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval": { "type": "number", "exclusiveMinimum": 0, "maximum": 120 },
+        "warnTime": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "follow": { "type": "boolean" }
+      }
+    },
+    "mark": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "damageScale": { "type": "number", "minimum": 1, "maximum": 5 }
       }
     },
     "vfx": {

@@ -2,7 +2,7 @@
   "format": 1,
   "id": "lifesteal",
   "name": { "en": "Lifesteal", "zh": "吸血" },
-  "desc": { "en": "Heals a share of the damage it deals", "zh": "命中时把一部分伤害转成血量" },
+  "desc": {"en": "On hit: heals 35% of damage dealt for 3 s.", "zh": "命中时：3 秒内造成伤害的 35% 转为回血。"},
   "trigger": { "kind": "on_hit", "cooldown": 2.0 },
   "modifiers": [
     { "op": "lifesteal", "value": 0.35, "duration": 3.0 }

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "sapper",
+  "name": { "en": "Sapper", "zh": "工兵" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 22.0, "offset": [0, 0] },
+  "stats": { "mass": 1.4, "restitution": 0.9, "maxHp": 200.0, "startSpeed": 400.0 },
+  "skills": ["minefield"]
+}

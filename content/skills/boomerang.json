@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "boomerang",
+  "name": { "en": "Boomerang", "zh": "回旋镖" },
+  "desc": {"en": "Flies out 620 px and back at 950 px/s, 33 damage each way. Catching it refunds 50% of the cooldown and makes the next throw 40% stronger.", "zh": "回旋镖以 950 px/s 飞出 620 px 再飞回，单程 33 伤；自己接住返还 50% 冷却，下一发伤害 +40%。"},
+  "trigger": { "kind": "cooldown", "cooldown": 5.0 },
+  "boomerang": {
+    "range": 620.0, "speed": 950.0, "radius": 18.0,
+    "damage": 33.0, "catchBonus": 0.4, "catchRefund": 0.5
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 35
+}

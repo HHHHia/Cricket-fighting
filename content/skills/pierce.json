@@ -2,7 +2,7 @@
   "format": 1,
   "id": "pierce",
   "name": { "en": "Pierce", "zh": "贯穿" },
-  "desc": { "en": "At high speed it passes through the foe, adding a hit", "zh": "高速撞上对手时直接穿过去并追加伤害" },
+  "desc": {"en": "Above 200 px/s you punch through the foe instead of bouncing: +8 damage and a 120 shove.", "zh": "速度高于 200 px/s 时穿过对手而不是弹开：额外 8 伤并推开 120。"},
   "trigger": { "kind": "passive" },
   "modifiers": [
     { "op": "pierce", "value": 8.0, "minSpeed": 200.0, "push": 120.0 }

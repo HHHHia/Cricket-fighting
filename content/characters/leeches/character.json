@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "leeches",
+  "name": { "en": "Leeches", "zh": "血蛭" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 24.0, "offset": [0, 0] },
+  "stats": { "mass": 1.2, "restitution": 0.95, "maxHp": 180.0, "startSpeed": 400.0 },
+  "skills": ["siphon", "blood-debt", "membrane"]
+}

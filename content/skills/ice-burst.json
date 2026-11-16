@@ -2,10 +2,7 @@
   "format": 1,
   "id": "ice-burst",
   "name": { "en": "Ice Burst", "zh": "冰爆" },
-  "desc": {
-    "en": "Too fast: explodes, hurting nearby foes; each burst raises the bar",
-    "zh": "速度越过阈值就炸开：溅射周围对手；每爆一次阈值提高 40，越爆越难爆"
-  },
+  "desc": {"en": "When your speed passes 400 px/s you burst: 40 damage and a 200 shove inside 150 px, then speed resets. The threshold rises 40 per burst (max 800); 1.5 s cooldown.", "zh": "速度超过 400 px/s 就自爆：150 px 内 40 伤并击退 200，然后速度重置。每次自爆阈值 +40（上限 800），冷却 1.5 秒。"},
   "trigger": { "kind": "passive" },
   "burst": {
     "threshold": 400.0,

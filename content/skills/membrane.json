@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "membrane",
+  "name": { "en": "Membrane", "zh": "护膜" },
+  "desc": {"en": "When hit, grows a 50 point shield for 4 s.", "zh": "挨打时张开 50 点护盾，持续 4 秒。"},
+  "trigger": { "kind": "on_hit_by", "cooldown": 6.0 },
+  "modifiers": [
+    { "op": "shield", "value": 50.0, "duration": 4.0 }
+  ],
+  "vfx": [],
+  "priority": 5
+}

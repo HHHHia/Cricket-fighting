@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "judge",
+  "name": { "en": "Judge", "zh": "审判" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 24.0, "offset": [0, 0] },
+  "stats": { "mass": 1.3, "restitution": 0.94, "maxHp": 190.0, "startSpeed": 420.0 },
+  "skills": ["judgment", "condemn"]
+}

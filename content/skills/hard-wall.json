@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "hard-wall",
+  "name": { "en": "Hard Wall", "zh": "硬壁" },
+  "desc": {"en": "Wall bumps stop draining speed and instead add 30%.", "zh": "撞墙不再掉速，反而加 30%。"},
+  "trigger": { "kind": "passive" },
+  "modifiers": [
+    { "op": "wall_gain", "value": 0.3 }
+  ],
+  "vfx": [],
+  "priority": 40
+}

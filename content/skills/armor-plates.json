@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "armor-plates",
+  "name": { "en": "Armor Plates", "zh": "装甲板" },
+  "desc": {"en": "5 plates orbit you, growing to 8 over 90 s. Contact: 1.5 damage with a 4.5 s per-plate cooldown. Every 4 s the live plates fire outward: 4 damage, 500 range.", "zh": "5 块装甲板绕身旋转，90 秒内长到 8 块。贴身 1.5 伤、每块 4.5 秒冷却；每 4 秒在位的板向外齐射，命中 4 伤、射程 500。"},
+  "trigger": { "kind": "passive" },
+  "orbit": {
+    "count": 5,
+    "countMax": 8,
+    "growthSeconds": 90.0,
+    "radius": 56.0,
+    "orbRadius": 11.0,
+    "spinDeg": 70.0,
+    "damage": 1.5,
+    "push": 20.0,
+    "respawn": 2.6,
+    "contactCooldown": 4.5,
+    "launchInterval": 4.0,
+    "launchSpeed": 800.0,
+    "launchRange": 500.0,
+    "launchDamage": 4.0,
+    "launchRadius": 18.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 25
+}

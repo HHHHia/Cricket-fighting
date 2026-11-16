@@ -2,7 +2,7 @@
   "format": 1,
   "id": "shield",
   "name": { "en": "Shield", "zh": "护盾" },
-  "desc": { "en": "Raises a shield when hit to soak damage", "zh": "挨打时张开护盾，挡掉一部分伤害" },
+  "desc": {"en": "When hit, raises a 30 point shield for 4 s.", "zh": "挨打时张开 30 点护盾，持续 4 秒。"},
   "trigger": { "kind": "on_hit_by", "cooldown": 5.0 },
   "modifiers": [
     { "op": "shield", "value": 30.0, "duration": 4.0 }

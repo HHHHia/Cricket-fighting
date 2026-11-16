@@ -2,7 +2,7 @@
   "format": 1,
   "id": "gravity-well",
   "name": { "en": "Gravity Well", "zh": "吸引" },
-  "desc": { "en": "Drags the foe in; range and damage grow over time", "zh": "把敌人往自己身上拉，越打吸力越强" },
+  "desc": {"en": "Pulls foes within 280 px (grows to 440 over 90 s) toward you at 460 px/s2. Edge damage 1/s, core damage 8/s, plus a 6-24 hit when they touch you.", "zh": "把 280 px 内的对手往自己身上拉（90 秒内长到 440 px），加速度 460 px/s²；边缘每秒 1 伤、核心每秒 8 伤，贴身时额外 6~24 伤。"},
   "trigger": { "kind": "passive" },
   "gravity": {
     "range": 280.0,

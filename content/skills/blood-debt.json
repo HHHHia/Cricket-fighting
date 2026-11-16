@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "blood-debt",
+  "name": { "en": "Blood Debt", "zh": "血债" },
+  "desc": {"en": "Heals 32% of the damage you deal, at most 20% of max HP per 3 s.", "zh": "你造成的伤害有 32% 转为回血，每 3 秒最多回 20% 最大生命。"},
+  "trigger": { "kind": "passive" },
+  "modifiers": [
+    { "op": "lifesteal", "value": 0.32, "cap": 0.2, "capWindow": 3.0 }
+  ],
+  "vfx": [],
+  "priority": 20
+}

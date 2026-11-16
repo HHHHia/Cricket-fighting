@@ -2,10 +2,7 @@
   "format": 1,
   "id": "cryo-trail",
   "name": { "en": "Frost Trail", "zh": "霜痕" },
-  "desc": {
-    "en": "Leaves ice while moving: fast on it, foes slow and can freeze",
-    "zh": "走过就留冰痕：自己加速，对手减速，待久了被冻住"
-  },
+  "desc": {"en": "Leaves an ice patch every 75 px moved (6 max, 3 s each). Inside: 2.5 damage/s; you speed up, foes slow to 70%. A foe that stays 0.6 s is frozen 0.45 s and takes double damage.", "zh": "每移动 75 px 留下 1 块冰痕（最多 6 块、各 3 秒）：冰面每秒 2.5 伤，自己加速、对手减速到 70%；对手待满 0.6 秒被冻 0.45 秒，冻住期间受伤 ×2。"},
   "trigger": { "kind": "passive" },
   "trail": {
     "radius": 78.0,

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "prism",
+  "name": { "en": "Prism", "zh": "棱镜" },
+  "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
+  "hitbox": { "shape": "circle", "radius": 20.0, "offset": [0, 0] },
+  "stats": { "mass": 0.9, "restitution": 0.97, "maxHp": 150.0, "startSpeed": 470.0 },
+  "skills": ["pierce-beam"]
+}

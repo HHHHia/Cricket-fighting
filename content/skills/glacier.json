@@ -2,10 +2,7 @@
   "format": 1,
   "id": "glacier",
   "name": { "en": "Glacier", "zh": "冰封领域" },
-  "desc": {
-    "en": "Leaves a wide patch of ice under itself; it lingers longer as the match goes on",
-    "zh": "在脚下铺一大片冰痕，存续 2 秒起、随对局时间变长到 5 秒（最多 3 块）"
-  },
+  "desc": {"en": "Drops a 190 px ice field (3 max, lasts 2-5 s): 4 damage/s and a 15 burst; foes are slowed and frozen for 0.7 s, taking double damage.", "zh": "在脚下铺开 190 px 冰场（同时最多 3 块、存在 2~5 秒）：每秒 4 伤、入场 15 爆伤；对手减速并被冻 0.7 秒，冻住期间受伤 ×2。"},
   "trigger": { "kind": "cooldown", "cooldown": 9.0 },
   "trail": {
     "radius": 190.0,

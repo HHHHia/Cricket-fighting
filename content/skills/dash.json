@@ -2,7 +2,7 @@
   "format": 1,
   "id": "dash",
   "name": { "en": "Dash", "zh": "冲刺" },
-  "desc": { "en": "Winds up, then dashes at the foe for a heavy ram", "zh": "蓄力后朝敌人冲出，撞上算一次重击" },
+  "desc": {"en": "Charges up to 3 s, then dashes at the foe at 500 px/s. The first contact adds 0.12 x closing speed as damage (about 60 at full speed). Charge time and aim error shrink with every cast.", "zh": "蓄力最多 3 秒后朝对手冲出，速度 500 px/s；撞上的第一下额外造成 0.12 × 相对速度 的伤害（满速约 60）。蓄力时长和瞄准误差随施放次数递减。"},
   "trigger": { "kind": "cooldown", "cooldown": 6.0 },
   "charge": {
     "duration": 3.0,

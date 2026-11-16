@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "corrosion-aura",
+  "name": { "en": "Corrosion Aura", "zh": "腐蚀光环" },
+  "desc": {"en": "Foes within 200 px lose 5.8 HP/s and gain a poison stack every second (max 4). Stacks clear 2 s after leaving the ring.", "zh": "200 px 内的对手每秒掉 5.8 血，并每秒叠 1 层毒（最多 4 层）；离开范围 2 秒后毒层清空。"},
+  "trigger": { "kind": "passive" },
+  "aura": {
+    "radius": 200.0, "dps": 5.8, "stackInterval": 1.0,
+    "stackMax": 4, "stackClear": 2.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 45
+}
