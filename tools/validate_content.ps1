@@ -261,14 +261,17 @@ if (Test-Path $SkillDir) {
         $detonate = Prop $d 'detonate'
         $strike = Prop $d 'strike'
         $mark = Prop $d 'mark'
+        $missile = Prop $d 'missile'
+        $chaos = Prop $d 'chaos'
         $hasBlock = $null -ne $charge -or $null -ne $gravity -or $null -ne $omnipull -or
             $null -ne $trail -or $null -ne $burst -or $null -ne $meteor -or $null -ne $orbit -or
             $null -ne $hook -or $null -ne $siphon -or $null -ne $vessel -or $null -ne $pack -or
             $null -ne $slam -or $null -ne $beam -or
             $null -ne $mine -or $null -ne $boomerang -or $null -ne $aura -or
-            $null -ne $detonate -or $null -ne $strike -or $null -ne $mark
+            $null -ne $detonate -or $null -ne $strike -or $null -ne $mark -or
+            $null -ne $missile -or $null -ne $chaos
         if ($mods.Count -eq 0 -and -not $hasBlock) {
-            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/vessel/pack/slam/beam/mine/boomerang/aura/detonate/strike/mark）"
+            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/vessel/pack/slam/beam/mine/boomerang/aura/detonate/strike/mark/missile/chaos）"
         }
         foreach ($m in $mods) {
             if ($null -eq $m) { continue }
@@ -441,12 +444,21 @@ if (Test-Path $SkillDir) {
             }
         }
 
-        # ---- ADR-040 的九个新块 + ADR-042 的血管 / 血包 ----
+        # ---- ADR-040 的九个新块 + ADR-042 的血管 / 血包 + ADR-044 的导弹 / 混沌 ----
         if (($null -ne $siphon -or $null -ne $vessel -or $null -ne $slam -or $null -ne $beam -or
-             $null -ne $mine -or $null -ne $boomerang -or $null -ne $detonate -or
-             $null -ne $mark) -and
+             $null -ne $boomerang -or $null -ne $detonate -or
+             $null -ne $mark -or $null -ne $missile) -and
             $SkillTriggerKinds[$id] -ne 'cooldown') {
-            Fail $src "siphon/vessel/slam/beam/mine/boomerang/detonate/mark 只能配 trigger.kind = cooldown"
+            Fail $src "siphon/vessel/slam/beam/boomerang/detonate/mark/missile 只能配 trigger.kind = cooldown"
+        }
+        # 地雷既可以主动施放，也可以做常驻被动（ADR-044 把工兵的地雷改成了被动）
+        if ($null -ne $mine -and $SkillTriggerKinds[$id] -ne 'cooldown' -and
+            $SkillTriggerKinds[$id] -ne 'passive') {
+            Fail $src "mine 只能配 trigger.kind = cooldown 或 passive"
+        }
+        # 混沌碰撞是纯被动：没有施放动作，只在碰撞之后改速度
+        if ($null -ne $chaos -and $SkillTriggerKinds[$id] -ne 'passive') {
+            Fail $src "chaos 只能配 trigger.kind = passive"
         }
         if ($null -ne $siphon) {
             InRange $siphon 'radius' 1 2000 $src
@@ -490,6 +502,23 @@ if (Test-Path $SkillDir) {
             InRange $mine 'damage' 0 500 $src
             InRange $mine 'push' 0 1000 $src
             InRange $mine 'chainRadius' 0 600 $src
+        }
+        if ($null -ne $missile) {
+            InRange $missile 'count' 1 64 $src
+            InRange $missile 'spread' 0 10 $src
+            InRange $missile 'fallTime' 0.01 5 $src
+            InRange $missile 'radius' 1 400 $src
+            InRange $missile 'damage' 0 500 $src
+            InRange $missile 'selfDamageScale' 0 1 $src
+            InRange $missile 'areaRadius' 1 800 $src
+            InRange $missile 'repelSpeed' 0 2000 $src
+            $center = Prop $missile 'center'
+            if ($null -ne $center -and @('foe', 'self', 'midpoint') -notcontains $center) {
+                Fail $src ("missile.center='{0}' 不合法（foe / self / midpoint）" -f $center)
+            }
+        }
+        if ($null -ne $chaos) {
+            InRange $chaos 'jitterDeg' 0 45 $src
         }
         if ($null -ne $boomerang) {
             InRange $boomerang 'range' 1 2000 $src

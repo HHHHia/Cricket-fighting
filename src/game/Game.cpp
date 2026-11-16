@@ -503,6 +503,23 @@ void drawMine(Renderer& renderer, const Mine& mine) {
     }
 }
 
+// 导弹弹幕的圈（ADR-044）：淡红填充 + 虚线边界。这个圈对外人没有物理效果，
+// 只对施法者自己是墙 —— 不画出来，观众会以为他穿墙。
+void drawMissileZone(Renderer& renderer, const MissileZone& zone) {
+    renderer.drawCircle(zone.center, zone.radius, Rgba{255, 92, 70, 16});
+    constexpr int kSegments = 48;
+    const float step = 2.0f * kPi / static_cast<float>(kSegments);
+    for (int i = 0; i < kSegments; i += 2) {
+        const float a0 = step * static_cast<float>(i);
+        const float a1 = a0 + step;
+        const Vec2 p0{zone.center.x + std::cos(a0) * zone.radius,
+                      zone.center.y + std::sin(a0) * zone.radius};
+        const Vec2 p1{zone.center.x + std::cos(a1) * zone.radius,
+                      zone.center.y + std::sin(a1) * zone.radius};
+        renderer.drawLine(p0, p1, 2.0f, Rgba{255, 130, 100, 160});
+    }
+}
+
 // 落雷预警：外圈钉在落点，内圈从满半径收到 0（收完就砸）
 void drawStrikeWarning(Renderer& renderer, Vec2 pos, float radius, float ratio) {
     renderer.drawCircle(pos, radius, Rgba{150, 190, 255, 26});
@@ -969,6 +986,9 @@ int Game::run(const Options& options) {
     events.subscribe(EventType::Hit, [&match](const Event& event) { match.onEvent(event); });
     // 障碍被缩圈压碎 → 压碎爆伤（地图没配 crush 就什么都不做）
     events.subscribe(EventType::ObstacleCrushed,
+                     [&match](const Event& event) { match.onEvent(event); });
+    // 墙反弹 → 混沌碰撞（ADR-044）把工兵自己那一侧的速度偏一下
+    events.subscribe(EventType::WallBounce,
                      [&match](const Event& event) { match.onEvent(event); });
 
     // 夺冠预测器：五个只会数数的模型，每个事件之后各押一次「谁会赢」，成绩单在结算页揭晓。
@@ -1916,6 +1936,9 @@ int Game::run(const Options& options) {
             }
 
             // 地雷与落雷预警：都贴在地上，画在球下面
+            for (const MissileZone& zone : match.missileZones()) {
+                drawMissileZone(renderer, zone);
+            }
             for (const Mine& mine : match.mines()) {
                 drawMine(renderer, mine);
             }

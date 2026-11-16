@@ -45,10 +45,12 @@ ForecastResult Forecast::run(const std::vector<const CharacterDef*>& lineup, con
     World world(events, arena);
     Match match(events, world, arena);
 
-    // 正式对局在 Game::run 里就订阅这两条。少一条伤害不结算，模拟出来的冠军立刻不对，
+    // 正式对局在 Game::run 里就订阅这三条。少一条伤害不结算，模拟出来的冠军立刻不对，
     // 所以这里必须和那边保持一致。
     events.subscribe(EventType::Hit, [&match](const Event& event) { match.onEvent(event); });
     events.subscribe(EventType::ObstacleCrushed,
+                     [&match](const Event& event) { match.onEvent(event); });
+    events.subscribe(EventType::WallBounce,
                      [&match](const Event& event) { match.onEvent(event); });
 
     match.hazards().setSettings(hazardSettings);

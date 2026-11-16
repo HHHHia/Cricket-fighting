@@ -236,6 +236,40 @@ struct MeteorDef {
     float selfHeal = 12.0f;    // 砸中自己的回血（不扣血，也不封顶）
 };
 
+// 导弹弹幕（主动，ADR-044）：在圆心周围 areaRadius 的圈里撒 count 枚导弹，落点先亮预警、
+// 再下落 fallTime 秒。砸中对手吃 damage；砸中自己按 selfDamageScale 掉血 —— 这是目前唯一
+// 会自伤的主动块。弹幕期间，那个圈对**施法者自己**是一道墙：第一次碰到就被沿径向弹出去
+// （repelOnce = true），之后可以自由进出、进了就吃自伤。
+// 圆心由 center 决定：foe = 施放瞬间对手的位置、self = 自己、midpoint = 两者中点。
+enum class MissileCenter {
+    Foe = 0,
+    Self,
+    Midpoint
+};
+
+struct MissileDef {
+    bool enabled = false;
+    int count = 16;              // 一次撒几枚
+    float spread = 3.0f;         // 多少秒内撒完（错开发射，像弹幕不像一次性爆炸）
+    float fallTime = 1.0f;       // 每枚从「出现在天上」到落地的时长（也是落点预警时长）
+    float radius = 90.0f;        // 每枚的判定半径
+    float damage = 30.0f;        // 砸中对手的伤害
+    float selfDamageScale = 0.75f; // 砸中自己时按 damage × 本值掉血（0 = 不自伤）
+    float areaRadius = 380.0f;   // 落点圈的半径，也是「只对自己生效的墙」的半径
+    MissileCenter center = MissileCenter::Foe;
+    float repelSpeed = 700.0f;   // 被自己那道墙弹开时给的速度（沿径向）
+    bool repelOnce = true;       // true = 整个弹幕期间只弹一次；false = 每次碰边界都弹
+};
+
+// 混沌碰撞（被动，ADR-044）：墙反弹 / 撞球之后，把自己的速度方向随机偏 ±jitterDeg。
+// 只改方向不改模长（旋转不会凭空加速）；同一 seed 可复现（走 Match 那条 Rng）。
+struct ChaosDef {
+    bool enabled = false;
+    float jitterDeg = 10.0f;     // 偏移幅度（度，±）
+    bool affectWall = true;      // 撞墙反弹后扰动
+    bool affectBall = true;      // 球-球相撞后扰动
+};
+
 // 环绕小球（熔火环）：常驻被动，几颗小球绕着自己转。碰到对手造成 damage + 沿法线 push，
 // 碰一次就消失，respawn 秒后补回同一个槽位。槽位上限按对局时间从 count 长到 countMax（ADR-034）。
 struct OrbitDef {
@@ -416,6 +450,8 @@ struct SkillDef {
     TrailDef trail;
     BurstDef burst;
     MeteorDef meteor;
+    MissileDef missile;
+    ChaosDef chaos;
     OrbitDef orbit;
     HookDef hook;
     SiphonDef siphon;

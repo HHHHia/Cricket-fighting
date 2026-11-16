@@ -503,7 +503,8 @@ content/
 ### 2.14 八个角色块（ADR-040）
 
 这九个块一次补齐了「有伤害、但不像钩锁/火雨」的一批机制。全部走 `Match` 结算，
-`modifiers` 可以为空。**主动块只能配 `trigger.kind = cooldown`**（观战型没有玩家输入）：
+`modifiers` 可以为空。**主动块只能配 `trigger.kind = cooldown`**（观战型没有玩家输入；
+唯一的例外是 ADR-044 之后的 `mine`：它也可以做成常驻被动）：
 
 | 块 | 触发 | 一句话 |
 |---|---|---|
@@ -514,8 +515,10 @@ content/
 | `boomerang` | 主动 | 飞出去再飞回来，去程/回程各结算一次 |
 | `detonate` | 主动 | 引爆对手身上的毒层（毒层来自 `aura`） |
 | `mark` | 主动 | 标记对手，期间它受到的伤害放大 |
+| `missile` | 主动 | 在对手周围撒一圈导弹：每枚独立预警、落地伤害，**会砸到自己** |
 | `aura` | 被动 | 每秒磨血 + 叠毒层 |
 | `strike` | 被动 | 定时在对手脚下亮预警圈，到时落雷 |
+| `chaos` | 被动 | 每次撞墙 / 撞球之后，自己的速度方向随机偏一点 |
 
 ```json
 "siphon":   { "radius": 200.0, "damage": 16.0, "selfHeal": 16.0 },
@@ -530,7 +533,11 @@ content/
               "stackClear": 2.0 },
 "detonate": { "radius": 200.0, "damagePerStack": 8.0, "maxStacks": 4 },
 "strike":   { "interval": 5.0, "warnTime": 0.8, "radius": 90.0, "damage": 28.0, "follow": true },
-"mark":     { "seconds": 4.0, "damageScale": 1.2 }
+"mark":     { "seconds": 4.0, "damageScale": 1.2 },
+"missile":  { "count": 16, "spread": 3.0, "fallTime": 1.0, "radius": 90.0, "damage": 30.0,
+              "selfDamageScale": 0.75, "areaRadius": 380.0, "center": "foe",
+              "repelSpeed": 700.0, "repelOnce": true },
+"chaos":    { "jitterDeg": 10.0, "affectWall": true, "affectBall": true }
 ```
 
 | 字段 | 说明 |
@@ -549,16 +556,28 @@ content/
 | `detonate` | 每个对手按 `min(毒层, maxStacks) × damagePerStack` 结算，引爆后清空 |
 | `strike.follow` | `true` = 预警圈跟着对手走（跑不掉）；`false` = 钉在亮圈的位置（能躲） |
 | `mark.damageScale` | 1.2 = +20%；只放大**非环境伤害**（和冰冻同一条口径） |
+| `missile.center` | 圈的圆心：`foe`（施放瞬间对手的位置）/ `self` / `midpoint`（两者中点） |
+| `missile.areaRadius` | 落点圈的半径，也是「只对施法者生效的墙」的半径；被场地短边的一半夹住 |
+| `missile.selfDamageScale` | 砸到自己时按 `damage × 本值` 掉血（0 = 不自伤，1 = 和对手同伤） |
+| `missile.repelSpeed` | 自己第一次碰边界时被弹开的速度（沿径向，**覆盖**当前速度） |
+| `missile.repelOnce` | `true` = 整个弹幕只弹一次（之后能自己进去吃自伤）；`false` = 每次进圈都弹 |
+| `chaos.jitterDeg` | 每次碰撞后速度方向偏移的幅度（度，±）；只改方向，不改速度大小 |
+| `chaos.affectWall` / `affectBall` | 分别开关「撞墙」和「撞球」两条触发路径 |
 
 硬规则：
 
-- 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark`，以及 §2.15 的 `vessel`）
-  算「主动技能」，占「每个角色最多 1 个主动」的名额；`aura` / `strike` / `pack` 是常驻被动，不占名额。
+- 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark` / `missile`，
+  以及 §2.15 的 `vessel`）算「主动技能」，占「每个角色最多 1 个主动」的名额；
+  `aura` / `strike` / `pack` / `chaos` 是常驻被动，不占名额。
+- **`mine` 是例外**（ADR-044）：它既能配 `cooldown`（主动埋雷），也能配 `passive`（定时自动埋，工兵就是这么做的）。
+  `chaos` 只能配 `passive`，`missile` 只能配 `cooldown`。
 - **伤害归属**：`applyDamage(..., sourceBodyId)` 多了一个可选的「谁打的」。吸血只认带归属的伤害；
   撞击 / 缩圈 / 随机事件没有归属，不会给吸血供血。
 - 毒层挂在**受害者**身上，不区分来源：两个疫医同时贴脸会各叠各的，层数共享同一个上限。
 - `strike` 的预警圈是**画出来给观众看的**；判定只看 `warnTime` 结束那一帧的圆，和圈的颜色无关。
-- 地雷 / 回旋镖 / 光束都**不进物理**：不挡路、不产生撞击伤害，只按「圆 / 线段 + 身体半径」结算。
+- 地雷 / 回旋镖 / 光束 / 导弹都**不进物理**：不挡路、不产生撞击伤害，只按「圆 / 线段 + 身体半径」结算。
+- 导弹的圈对外人没有物理效果；它只对**施法者**是一道墙，而且默认只弹一次（`repelOnce`）。
+  自伤算环境伤害：不计连击、不吃冰冻 / 定罪倍率、也不给吸血供血。
 
 ### 2.15 血管 `vessel` + 血包 `pack`（ADR-042）
 

@@ -940,4 +940,32 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 | `--dummy --headless --seconds 25 --enemy leeches --seed 5` | ✅ `dummy stats: fighter 0 taken=53 hits=2 dps=2`，木人桩全程没动 |
 | `--dummy --no-menu --enemy magma --shot-at 14` 截图 | ✅ 血条 `977/1000` + 左下 `DUMMY dmg 23 hits 2 …`，与日志一致 |
 
+## 2026-11-17（十一）工兵重做：地雷转被动 + 混沌碰撞 + 导弹弹幕（ADR-044）
 
+工兵只有 1 个主动、0 个被动；而且两颗雷每 5 秒才换一次，对手不踩就是 5 秒白板（1v1 46.5%）。
+这一版把它改成 **2 被动 + 1 主动**，并补了两个原语（`missile` / `chaos`）：
+
+| 项 | 内容 |
+|---|---|
+| `minefield` | 主动 → **被动**：`trigger.kind = passive`，周期仍是 5 s（复用 `trigger.cooldown`），到点自己埋；数值不动（2 颗 / 20 伤 / r130 / 连锁 90） |
+| `chaos`（新被动） | 撞墙 / 撞球之后把自己的速度方向旋转 ±10°（只改方向、不改模长）；`affectWall` / `affectBall` 分开开关 |
+| `missile`（新主动） | 25 s CD：以对手为圆心 r380（duel-basic 上被场地短边夹到 354）撒 16 枚，撒 3 s、预警 1 s、r90 / 30 伤；**自伤 75%** |
+| 只对自己生效的墙 | 弹幕期间那圈只挡施法者：第一次碰边界把速度覆盖成 700 径向，之后（`repelOnce`）可以自由进出吃自伤 |
+| 引擎 | `MissileDef` / `MissileCenter` / `ChaosDef`；`MeteorField::addRock()` + `MeteorRock.selfDamage`；`Match::castMissile()` / `updateMissileZones()` / `applyChaos()`；`SkillSystem` 里被动地雷到点直接 `cast()`；`Game` 订阅 `WallBounce` 并画半透明圈 + 虚线边界 |
+
+验证（本机跑过，**没跑胜率矩阵** —— 用户明确说不需要）：
+
+| 项 | 结果 |
+|---|---|
+| 构建（`-Wall -Wextra`） | ✅ 0 警告 |
+| `tools/validate_content.ps1` | ✅ `15 characters, 32 skills, 3 maps`（脚本白名单不是 schema 驱动，四处都同步了；.ps1 必须存成 UTF-8 with BOM） |
+| `tools/probes/bestiary_probe.cpp` | ✅ **67/67**（新增 17 项：被动雷定时 / 导弹圈心与落点 / 自伤 22.5 / 对手 30 / 半径夹取 / 只弹一次 / 弹开 700 / 混沌 ±10° 与开关） |
+| `--headless --seconds 90 --seed 7 --char sapper --enemy colossus` | ✅ `missile cast x16 r=354`、`missile repel`、`missile self hit dmg=22`、`mine placed` / `mine blast`、`chaos: … deg=±10`，正常结算退出 |
+
+已知取舍：
+
+- 自伤在实战里很少触发（90 s 一局只吃到 1 次）：墙先把人弹出去，之后台球乱弹正好站在落点上的概率低。
+  数值上「自伤」目前是叙事，不是风险来源；要它真的疼，得把 `repelOnce` 改成 `false` 或把墙去掉。
+- 被动地雷**没有施放动作**，所以「第三颗顶掉最老那颗」在画面上完全不可见（和原主动版一样）。
+- `chaos` 会让球更容易在墙角反复擦；兜底是地图的 `physics.escape`。控制组（hunter）在缩圈后期
+  也跑到 1000+ px/s，说明高速度不是 chaos 带来的。

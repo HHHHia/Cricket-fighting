@@ -1193,5 +1193,43 @@ FFA 从 85.5% 掉到 27.2%、1v1 从 55.3% 掉到 44.7%，两项都在中游。�
 - `--dummy --no-menu --enemy magma --shot-at 14` 截图：血条 `977/1000`、左下角
   `DUMMY dmg 23 hits 2 abs 0 heal 0 dps 1 saves 0`，和日志一致。
 
+## ADR-044 工兵重做：地雷转被动 + 混沌碰撞 + 导弹弹幕
 
+**背景。** 工兵 `sapper` 原来只有一个主动技能 `minefield`，没有被动 —— 图鉴上「这角色没被动」本身就是
+一个说不通的地方；更实际的问题是**节奏太空**：两颗雷每 5 秒才换一次，如果对手没踩，接下来 5 秒它
+完全没有存在感（1v1 边际 46.5%，见 `STATUS.md` 第（九）节）。用户要求：把现有主动改成被动，
+再补一个新的高伤害主动（大范围召唤导弹、会伤到自己），并给一个「碰撞带随机偏移」的被动。
 
+**决定。** 工兵变成 3 个技能：`minefield`（被动）+ `chaos`（被动）+ `missile`（主动）。
+被动不占「每个角色最多 1 个主动」的名额（血蛭早就是 1 主动 + 2 被动）。
+
+| 块 | 决定 | 关键取舍 |
+|---|---|---|
+| `mine` 转被动 | `trigger.kind = passive`，周期仍用 `trigger.cooldown`（5 s），到点直接走 `cast()` | 不新增 `interval` 字段；世界效果和主动雷逐位一致，探针里只验「到点自己埋」 |
+| `chaos`（新） | 撞墙 / 撞球之后把自己的速度方向旋转 ±`jitterDeg`（10°），只改方向不改模长 | 不改 `physics/`：`WallBounce` / `Hit` 事件都带 `normal`，在 `Match::onEvent()` 里事后旋转即可，不产生公开契约变更；代价是观感「撞完才拐弯」 |
+| `missile`（新） | 以对手为圆心 `areaRadius`（380，被场地短边夹到 354）撒 16 枚，25 s CD，1 s 预警、r90、30 伤；自伤 75% | 复用 `MeteorField`（新增 `addRock()` + `MeteorRock.selfDamage`），不新写一套落下逻辑；自伤走 `DamageSource::Environment`，不计连击、不吃冰冻/定罪倍率、不给吸血供血 |
+| 只对自己生效的墙 | 弹幕期间那圈只挡施法者：第一次碰边界把速度**覆盖**成 700 径向，`repelOnce` 之后可以自由进出 | 覆盖而不是叠加：叠 700 会被 `physics.maxSpeed` 收掉，弹不出去；「只弹一次」实际只值约 0.5 s 保护，自伤得靠「施放瞬间被堵在圈里」这类意外触发 |
+
+**已知取舍。**
+
+- 圈半径被 `min(场地宽, 场地高) / 2` 夹住（duel-basic 上是 354 而不是 380）——不然落点会撒到墙外。
+- 自伤只在导弹落在自己身上时结算。实测 90 s 一局只吃到 1 次（22.5 伤）：因为墙先把人弹出去，
+  之后球又是台球乱弹，正好站在落点上的概率不高。数值上「自伤」目前更像叙事，不是风险来源。
+- `chaos` 会让球更容易在墙角反复擦（每步 ±10° 可能又被转回墙内），现场的兜底是地图的
+  `physics.escape`（2 s 低速 → +500 速度）。控制组（hunter）在缩圈后期同样跑到 1000+ px/s，
+  所以高速度不是 chaos 引入的。
+- 被动地雷没有施放动作，`Fighter` 里也没有「雷」的状态，所以**雷什么时候被拆掉完全不可见**
+  （和原来一样：`maxAlive` 超了静默 `erase` 最老的）。
+
+**验证。**（2026-11-17，未跑胜率矩阵 —— 用户明确说不需要）
+
+- `build.ps1 -SkipRun`：0 警告。
+- `tools/validate_content.ps1`：`15 characters, 32 skills, 3 maps`（`minefield` 转被动 + 新增
+  `chaos` / `missile`；`validate_content.ps1` 的白名单不是 schema 驱动，四处都要同步，
+  改 .ps1 后必须存成 **UTF-8 with BOM**，否则 PowerShell 5.1 按 GBK 读会直接语法崩）。
+- `tools/probes/bestiary_probe.cpp`：**67 项全过**（新增 17 项）—— 被动雷 5 s / 10 s / 上限 2；
+  导弹圈心在对手、落点在圈里、自伤 22.5、对手吃 30、圈半径被夹住、只弹一次、弹开速度 700；
+  混沌只转方向不改模长、±10° 内、`affectBall` 开关。
+- `--headless --seconds 90 --seed 7 --char sapper --enemy colossus`：日志出现
+  `missile cast: fighter 0 x16 r=354`、`missile repel: fighter 0`、`missile self hit: fighter 0 dmg=22`、
+  `mine placed` / `mine blast` / `chaos: fighter 0 deg=…`，`run finished` 正常退出。

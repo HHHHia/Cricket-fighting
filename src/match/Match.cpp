@@ -426,6 +426,12 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 fighter.gravity.teleportGuard = skill->gravity.teleportGuard;
                 fighter.gravity.teleportMinDist = skill->gravity.teleportMinDist;
             }
+            if (skill->chaos.enabled) {
+                // 混沌碰撞：碰撞之后把自己的速度旋转 ±chaosDeg（ADR-044）
+                fighter.chaosDeg = clampf(skill->chaos.jitterDeg, 0.0f, 45.0f);
+                fighter.chaosWall = skill->chaos.affectWall && fighter.chaosDeg > 0.0f;
+                fighter.chaosBall = skill->chaos.affectBall && fighter.chaosDeg > 0.0f;
+            }
         }
     }
 
@@ -455,6 +461,7 @@ void Match::reset() {
     meteors_.clear();
     plateShots_.clear();
     mines_.clear();
+    missileZones_.clear();
     packs_.clear();
     pendingHits_.clear();
     pendingHeals_.clear();
@@ -832,9 +839,17 @@ void Match::update(float dt) {
 
         // 砸中自己：回血（不扣血、不封顶；运气好一轮吃三四颗就是一大截）
         Fighter& self = fighters_[owner];
-        if (self.alive && rock.selfHeal > 0.0f &&
-            lengthOf(bodies[owner]->pos - rock.pos) <= rock.radius + bodies[owner]->radius) {
+        const bool selfInside =
+            lengthOf(bodies[owner]->pos - rock.pos) <= rock.radius + bodies[owner]->radius;
+        if (self.alive && rock.selfHeal > 0.0f && selfInside) {
             self.hp = std::min(self.maxHp, self.hp + rock.selfHeal);
+        }
+        // 砸中自己还掉血（导弹弹幕，ADR-044）：算环境伤害 —— 不计连击、不吃冰冻倍率、
+        // 也不给吸血供血（自伤拿去回血就成永动机了）。延迟到步末，和别的伤害同帧结算。
+        if (self.alive && rock.selfDamage > 0.0f && selfInside) {
+            deferDamage(self.bodyId, rock.selfDamage, false, DamageSource::Environment);
+            log::info("missile self hit: fighter " + std::to_string(owner) + " dmg=" +
+                      std::to_string(static_cast<int>(rock.selfDamage)));
         }
 
         Event event;
@@ -1098,6 +1113,7 @@ void Match::update(float dt) {
     // ---- 新原语（ADR-040）：崩地的体型回弹 / 地雷 / 回旋镖 / 腐蚀光环 / 落雷 ----
     updateGrow(dt, bodies);
     updateMines(dt, bodies);
+    updateMissileZones(dt, bodies);
     for (int i = 0; i < count_; ++i) {
         updateBoomerang(i, dt, bodies);
         updateStrike(i, dt, bodies);
@@ -1685,6 +1701,11 @@ void Match::onEvent(const Event& event) {
         applyCrushBlast(event);
         return;
     }
+    // 混沌碰撞（ADR-044）：撞墙反弹之后，把自己那一侧的速度再偏一点
+    if (event.type == EventType::WallBounce) {
+        applyChaos(event.a, true);
+        return;
+    }
     if (event.type != EventType::Hit) {
         return;
     }
@@ -1793,6 +1814,11 @@ void Match::onEvent(const Event& event) {
         }
         applyDamage(fighter.bodyId, damage, true);
     }
+
+    // 混沌碰撞（ADR-044）：撞球那一下之后，两个球各自按自己的被动偏一下方向。
+    // 放在最后：先把撞击伤害 / 连击 / 冲刺结清，再改速度，不会影响这一帧的结算。
+    applyChaos(event.a, false);
+    applyChaos(event.b, false);
 }
 
 // 延迟伤害：只记账，不动世界。结算在 flushDeferred()。
@@ -2302,6 +2328,7 @@ void Match::applyPickup(const HazardEffect& effect) {
 }
 
 const std::vector<Mine>& Match::mines() const { return mines_; }
+const std::vector<MissileZone>& Match::missileZones() const { return missileZones_; }
 
 const std::vector<BloodPack>& Match::packs() const { return packs_; }
 
@@ -2368,6 +2395,12 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
         dir = Vec2{1.0f, 0.0f};
     }
     dir = normalized(dir);
+
+    // ---- 导弹弹幕：以对手（/ 自己 / 中点）为圆心撒一圈巡航导弹（ADR-044）----
+    if (def.missile.enabled) {
+        castMissile(index, def, bodies);
+        return;
+    }
 
     // ---- 血管：朝最近的对手甩出一根血管头，咬住后两球硬连一段时间（ADR-042）----
     if (def.vessel.enabled) {
@@ -2593,6 +2626,131 @@ void Match::updateGrow(float dt, Body* bodies[]) {
         if (bodies[i]->active) {
             bodies[i]->radius = fighter.baseRadius;
         }
+    }
+}
+
+// ---- 导弹弹幕（ADR-044）：在圆心周围撒 count 枚，并把那一圈记进 missileZones_ ----
+void Match::castMissile(int index, const SkillDef& def, Body* bodies[]) {
+    if (index < 0 || index >= count_) {
+        return;
+    }
+    const MissileDef& spec = def.missile;
+
+    // 圆心：对手 / 自己 / 中点（没有对手时退回自己，免得整轮砸在空地）
+    const int foe = opponentOf(index);
+    Vec2 center = bodies[index]->pos;
+    if (spec.center == MissileCenter::Foe && foe >= 0) {
+        center = bodies[foe]->pos;
+    } else if (spec.center == MissileCenter::Midpoint && foe >= 0) {
+        center = (bodies[index]->pos + bodies[foe]->pos) * 0.5f;
+    }
+
+    // 圈半径不超过场地短边的一半：再大就有落点撒到墙外
+    const Rect field = arena_.bounds();
+    const float radius = clampf(spec.areaRadius, 20.0f, std::min(field.w, field.h) * 0.5f);
+    const int shots = std::max(1, spec.count);
+    const float spread = std::max(0.0f, spec.spread);
+    const float step = shots > 1 ? spread / static_cast<float>(shots) : 0.0f;
+    const float selfDamage = std::max(0.0f, spec.damage * spec.selfDamageScale);
+    const float margin = std::min(spec.radius, std::min(field.w, field.h) * 0.5f);
+
+    for (int i = 0; i < shots; ++i) {
+        // 圆内均匀采样：半径要取 sqrt(u)，否则全堆在圆心
+        const float rr = radius * std::sqrt(rngRef().range(0.0f, 1.0f));
+        const float ang = rngRef().range(0.0f, 2.0f * kPi);
+        Vec2 pos{center.x + std::cos(ang) * rr, center.y + std::sin(ang) * rr};
+        pos.x = clampf(pos.x, field.left() + margin, field.right() - margin);
+        pos.y = clampf(pos.y, field.top() + margin, field.bottom() - margin);
+        const float jitter = step > 0.0f ? rngRef().range(0.0f, step) : 0.0f;
+        meteors_.addRock(index, pos, spec.radius, spec.damage, selfDamage, 0.0f,
+                         spec.fallTime, step * static_cast<float>(i) + jitter);
+    }
+
+    MissileZone zone;
+    zone.owner = index;
+    zone.center = center;
+    zone.radius = radius;
+    zone.left = spread + std::max(0.05f, spec.fallTime) + 0.1f;
+    zone.once = spec.repelOnce;
+    zone.repelled = false;
+    zone.armed = true;
+    zone.repelSpeed = std::max(0.0f, spec.repelSpeed);
+    missileZones_.push_back(zone);
+
+    // 圈亮起来的那一刻也算一次「到点效果」：走 SkillExpire，音效/震屏复用现成的那条
+    Event event;
+    event.type = EventType::SkillExpire;
+    event.a = fighters_[index].bodyId;
+    event.pos = center;
+    event.value = radius;
+    events_.publish(event);
+    log::info("missile cast: fighter " + std::to_string(index) + " x" +
+              std::to_string(shots) + " r=" + std::to_string(static_cast<int>(radius)));
+}
+
+void Match::updateMissileZones(float dt, Body* bodies[]) {
+    for (std::size_t k = 0; k < missileZones_.size();) {
+        MissileZone& zone = missileZones_[k];
+        zone.left -= dt;
+        if (zone.left <= 0.0f) {
+            missileZones_.erase(missileZones_.begin() + static_cast<std::ptrdiff_t>(k));
+            continue;
+        }
+        ++k;
+
+        const int owner = zone.owner;
+        if (owner < 0 || owner >= count_ || !fighters_[owner].alive ||
+            bodies[owner] == nullptr) {
+            continue;
+        }
+        const Vec2 delta = bodies[owner]->pos - zone.center;
+        const float dist = lengthOf(delta);
+        if (dist > zone.radius) {
+            zone.armed = true;  // 已经在圈外：下次进圈才允许再弹（once = false 才用得上）
+            continue;
+        }
+        if (!zone.armed || (zone.once && zone.repelled)) {
+            continue;
+        }
+        Vec2 away = normalized(delta);
+        if (lengthSq(away) < 0.5f) {
+            away = Vec2{1.0f, 0.0f};
+        }
+        // 覆盖速度而不是叠加：叠 700 的话下一帧就被物理按 maxSpeed 收掉，弹不出去
+        bodies[owner]->vel = away * zone.repelSpeed;
+        zone.repelled = true;
+        zone.armed = false;
+
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = fighters_[owner].bodyId;
+        event.pos = bodies[owner]->pos;
+        event.value = 0.0f;
+        events_.publish(event);
+        log::info("missile repel: fighter " + std::to_string(owner));
+    }
+}
+
+// ---- 混沌碰撞（ADR-044）：碰撞之后把自己的速度旋转 ±chaosDeg ----
+void Match::applyChaos(int bodyId, bool wall) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.bodyId != bodyId || !fighter.alive) {
+            continue;
+        }
+        const bool active = wall ? fighter.chaosWall : fighter.chaosBall;
+        if (!active) {
+            return;
+        }
+        Body* body = world_.body(bodyId);
+        if (body == nullptr) {
+            return;
+        }
+        const float deg = rngRef().range(-fighter.chaosDeg, fighter.chaosDeg);
+        body->vel = rotated(body->vel, degToRad(deg));
+        log::info("chaos: fighter " + std::to_string(i) + " deg=" +
+                  std::to_string(static_cast<int>(deg)));
+        return;
     }
 }
 

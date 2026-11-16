@@ -95,6 +95,10 @@ struct Fighter {
     float wallBounceBoost = 0.0f;  // 反弹糖：额外的墙恢复系数 [0,1]，写进 Body
     float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
     float wallGain = 0.0f;         // 撞墙增值：墙反弹后速度放大 (1 + 本值)，被动读一次
+    // 混沌碰撞（被动，参数在 SkillDef::chaos，ADR-044）：碰撞后把自己的速度方向随机偏 ±chaosDeg。
+    float chaosDeg = 0.0f;
+    bool chaosWall = false;
+    bool chaosBall = false;
     float coreTick = 0.0f;    // 自己作为黑洞，距离下次核心伤害还要多久
     float coreGuard = 0.0f;   // 自己作为受害者，距离下次能被核心伤害/传送还要多久
 
@@ -228,6 +232,20 @@ struct Mine {
     MineDef spec{};
 };
 
+// 导弹弹幕的「场」（ADR-044）：一次施放对应一个，弹幕结束后消失。
+// 它只对 owner 自己是墙：第一次碰到边界就被沿径向弹开（repelOnce 之后不再弹），
+// 对外人没有物理效果 —— 外面的球照常进出，只是会吃落下来的导弹。
+struct MissileZone {
+    int owner = -1;
+    Vec2 center{};
+    float radius = 0.0f;
+    float left = 0.0f;      // 弹幕还要持续多久（撒完 + 最后一枚落地）
+    bool once = true;       // true = 整个弹幕期间只弹一次
+    bool repelled = false;  // 已经弹过（once 时从此不再弹）
+    bool armed = true;      // 人已经在圈外：下次进圈才允许再弹（once = false 时才用得上）
+    float repelSpeed = 700.0f; // 弹开时给的速度（沿径向，覆盖当前速度）
+};
+
 // 血包：血管吸完留在被吸者脚下的可拾取物（ADR-042）。不是物理实体，只做「圆 + 圆」判定，
 // 不挡路、不反弹。只有同队的球能捡；生成它的那具身体在 ownerLock 秒内捡不了自己的包。
 struct BloodPack {
@@ -321,6 +339,9 @@ public:
     // 地雷：场上还埋着的（含已点火的）。只读，给渲染画。
     const std::vector<Mine>& mines() const;
 
+    // 导弹弹幕的圈：还在持续的（含已经弹过自己一次)。只读，给渲染画边界。
+    const std::vector<MissileZone>& missileZones() const;
+
     // 血包：场上还没被捡走的。只读，给渲染画。
     const std::vector<BloodPack>& packs() const;
 
@@ -378,6 +399,15 @@ private:
 
     // 地雷：点火、引信、爆炸、连锁。
     void updateMines(float dt, Body* bodies[]);
+
+    // 导弹弹幕（ADR-044）：撒一整轮导弹 + 记下那一圈；之后推进倒计时，
+    // 并在施法者第一次碰边界时把他沿径向弹出去（只对自己生效）。
+    void castMissile(int index, const SkillDef& def, Body* bodies[]);
+    void updateMissileZones(float dt, Body* bodies[]);
+
+    // 混沌碰撞（ADR-044）：把 bodyId 这个球的速度旋转 ±chaosDeg。
+    // wall = true 走撞墙那条开关，false 走撞球那条。
+    void applyChaos(int bodyId, bool wall);
 
     // 血管：甩出血管头 → 咬住 → 刚性连在一起边连边吸 → 吸完掉血包（ADR-042）。
     void updateVessels(float dt, Body* bodies[]);
@@ -448,6 +478,7 @@ private:
     MeteorField meteors_;
     std::vector<PlateShot> plateShots_;
     std::vector<Mine> mines_;
+    std::vector<MissileZone> missileZones_;
     std::vector<BloodPack> packs_;
     // 本步攒下的伤害（见 PendingHit）。每步清空，容量按球数预留不用管。
     std::vector<PendingHit> pendingHits_;

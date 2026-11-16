@@ -144,6 +144,15 @@ void SkillSystem::update(float dt,
             continue;
         }
 
+        // 被动地雷（ADR-044）：没有施放动作，到点直接走 cast()，世界效果仍由 Match 结算。
+        // 周期直接用 trigger.cooldown（观战型不需要新的 interval 字段）。
+        if (state.def->mine.enabled && state.def->trigger.kind == TriggerKind::Passive) {
+            if (state.cooldownLeft <= 0.0f) {
+                cast(static_cast<int>(i), self, events);
+            }
+            continue;
+        }
+
         if (state.cooldownLeft > 0.0f || state.def->trigger.kind != TriggerKind::Cooldown) {
             continue;
         }
@@ -447,12 +456,12 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
         trailCastPending_ = state.def;
     }
 
-    // 主动块（虹吸 / 血管 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪）：挂起来，等 Match 结算
+    // 主动块（虹吸 / 血管 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪 / 导弹）：挂起来，等 Match 结算
     const bool activeBlock = state.def->siphon.enabled || state.def->vessel.enabled ||
                              state.def->slam.enabled ||
                              state.def->beam.enabled || state.def->mine.enabled ||
                              state.def->boomerang.enabled || state.def->detonate.enabled ||
-                             state.def->mark.enabled;
+                             state.def->mark.enabled || state.def->missile.enabled;
     if (activeBlock) {
         castPending_ = state.def;
         castDir_ = state.aimDir;

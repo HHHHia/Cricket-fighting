@@ -166,6 +166,31 @@
         "selfHeal": { "type": "number", "minimum": 0, "maximum": 200 }
       }
     },
+    "missile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "spread": { "type": "number", "minimum": 0, "maximum": 10 },
+        "fallTime": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "selfDamageScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "areaRadius": { "type": "number", "exclusiveMinimum": 0, "maximum": 800 },
+        "center": { "enum": ["foe", "self", "midpoint"] },
+        "repelSpeed": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "repelOnce": { "type": "boolean" }
+      }
+    },
+    "chaos": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "jitterDeg": { "type": "number", "minimum": 0, "maximum": 45 },
+        "affectWall": { "type": "boolean" },
+        "affectBall": { "type": "boolean" }
+      }
+    },
     "orbit": {
       "type": "object",
       "additionalProperties": false,

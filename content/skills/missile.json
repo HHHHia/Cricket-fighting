@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "missile",
+  "name": { "en": "Missile Barrage", "zh": "导弹弹幕" },
+  "desc": {
+    "en": "Calls 16 missiles into a 380 px circle around the foe (1 s warning, 90 px blast, 30 damage each). The missiles hurt you too (75%), and while the barrage lasts the circle is a wall to you alone: the first time you touch it you are thrown out.",
+    "zh": "在对手周围 380 px 的圈里召唤 16 枚导弹（预警 1 秒、每枚 90 px 内 30 伤、撒 3 秒）。导弹也会砸到自己（按 75% 结算）；弹幕期间这个圈只对你自己是墙：第一次碰到就被弹出去。"
+  },
+  "trigger": { "kind": "cooldown", "cooldown": 25.0 },
+  "missile": {
+    "count": 16,
+    "spread": 3.0,
+    "fallTime": 1.0,
+    "radius": 90.0,
+    "damage": 30.0,
+    "selfDamageScale": 0.75,
+    "areaRadius": 380.0,
+    "center": "foe",
+    "repelSpeed": 700.0,
+    "repelOnce": true
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 10
+}

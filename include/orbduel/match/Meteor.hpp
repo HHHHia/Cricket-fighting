@@ -24,6 +24,7 @@ struct MeteorRock {
     Vec2 pos{};           // 落点
     float radius = 0.0f;  // 判定半径
     float damage = 0.0f;  // 砸中对手的伤害
+    float selfDamage = 0.0f; // 砸中施法者自己的伤害（导弹用；火雨恒为 0）
     float selfHeal = 0.0f;
     float fall = 0.0f;    // 总下落时间（渲染按 1 - left/fall 算进度）
     float left = 0.0f;    // 距离落地还有多久；> fall 表示还在排队、天上还没出现
@@ -38,6 +39,11 @@ public:
     // 施放一轮火雨：撒 def.count 颗，落点在整个场地内均匀抽样，
     // `spread` 秒内按顺序错开。rng 用 Match 那条流，同一个 seed 可复现。
     void cast(int owner, const MeteorDef& def, const Rect& field, Rng& rng);
+
+    // 手动排一颗（ADR-044 的导弹弹幕用）：落点、判定、伤害、自伤、自回、下落时长、延迟
+    // 全由调用方给。cast() 内部也走它，所以火雨的老行为不变。
+    void addRock(int owner, Vec2 pos, float radius, float damage, float selfDamage,
+                 float selfHeal, float fall, float delay);
 
     // 每步推进：左移倒计时，把本步落地的挪进 landed()。
     void update(float dt);

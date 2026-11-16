@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "chaos",
+  "name": { "en": "Loose Bolts", "zh": "结构松动" },
+  "desc": {
+    "en": "Every wall bounce and every collision spins his own velocity by ±10°, so his path never repeats.",
+    "zh": "每次撞墙、每次撞球之后，自己的速度方向随机偏 ±10°；走位永远不重复，对手没法按老路线预判。"
+  },
+  "trigger": { "kind": "passive" },
+  "chaos": {
+    "jitterDeg": 10.0,
+    "affectWall": true,
+    "affectBall": true
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 25
+}

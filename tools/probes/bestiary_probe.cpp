@@ -525,6 +525,156 @@ void testMark() {
     check(std::fabs(c.harness.fighter(1).hp - (280.0f - 100.0f)) < 0.01f, "定罪：标记过期后恢复正常");
 }
 
+// ---------------------------------------------------------------- 被动地雷（ADR-044）
+
+void testPassiveMine() {
+    SkillDef skill = makeSkill("probe-mine-passive", TriggerKind::Passive, 5.0f);
+    skill.mine.enabled = true;
+    skill.mine.maxAlive = 2;
+    skill.mine.triggerRadius = 30.0f;  // 对手在 400 px 外，不会引燃
+    skill.mine.fuse = 0.4f;
+    skill.mine.blastRadius = 60.0f;
+    skill.mine.damage = 20.0f;
+    skill.mine.push = 160.0f;
+    skill.mine.chainRadius = 0.0f;
+
+    Case c({skill});
+    c.harness.seconds(5.1f);
+    check(c.harness.match.mines().size() == 1, "被动地雷：5 秒自己埋下 1 颗（不需要施放）");
+    c.harness.seconds(5.1f);
+    check(c.harness.match.mines().size() == 2, "被动地雷：10 秒后 2 颗");
+    c.harness.seconds(5.1f);
+    check(c.harness.match.mines().size() == 2, "被动地雷：上限 2 颗（超了拆最老的）");
+}
+
+// ---------------------------------------------------------------- 导弹弹幕（ADR-044）
+
+void testMissile() {
+    SkillDef skill = makeSkill("probe-missile", TriggerKind::Cooldown, 25.0f);
+    skill.missile.enabled = true;
+    skill.missile.count = 1;
+    skill.missile.spread = 0.0f;
+    skill.missile.fallTime = 0.1f;
+    skill.missile.radius = 60.0f;
+    skill.missile.damage = 30.0f;
+    skill.missile.selfDamageScale = 0.75f;
+    skill.missile.areaRadius = 150.0f;
+    skill.missile.center = MissileCenter::Foe;
+    skill.missile.repelSpeed = 0.0f;  // 本用例只看伤害，先把弹墙关掉
+    skill.missile.repelOnce = true;
+
+    Case c({skill});
+    c.resetCooldowns();
+    c.harness.step(1);
+    check(c.harness.match.missileZones().size() == 1, "导弹：施放后建立一道圈");
+    const MissileZone zone = c.harness.match.missileZones()[0];
+    check(std::fabs(zone.center.x - 700.0f) < 0.01f, "导弹：圈心在对手位置");
+    check(c.harness.match.meteors().rocks().size() == 1, "导弹：一次排 1 枚");
+
+    const Vec2 rockPos = c.harness.match.meteors().rocks()[0].pos;
+    check(lengthOf(rockPos - zone.center) <= zone.radius + 0.01f, "导弹：落点在圈里");
+
+    // 自己站到落点上：吃 75% 的自伤（30 × 0.75 = 22.5）
+    c.harness.body(0)->pos = rockPos;
+    c.harness.seconds(0.2f);
+    check(std::fabs(c.harness.fighter(0).hp - (300.0f - 22.5f)) < 0.01f,
+          "导弹：砸到自己按 75% 掉血（22.5）");
+
+    // 对手站在落点上：吃满 30
+    SkillDef foeCase = skill;
+    foeCase.id = "probe-missile-foe";
+    Case g({foeCase});
+    g.resetCooldowns();
+    g.harness.step(1);
+    g.harness.body(1)->pos = g.harness.match.meteors().rocks()[0].pos;
+    g.harness.seconds(0.2f);
+    check(std::fabs(g.harness.fighter(1).hp - (400.0f - 30.0f)) < 0.01f, "导弹：对手站在落点吃 30");
+
+    // 圈半径被场地短边夹住（1280×720 的场地，上限 ≈ 354）
+    SkillDef big = skill;
+    big.id = "probe-missile-big";
+    big.missile.areaRadius = 5000.0f;
+    Case e({big});
+    e.resetCooldowns();
+    e.harness.step(1);
+    const float clamped = e.harness.match.missileZones()[0].radius;
+    check(clamped > 300.0f && clamped < 400.0f, "导弹：圈半径不超过场地短边的一半");
+}
+
+void testMissileRepel() {
+    SkillDef skill = makeSkill("probe-missile-repel", TriggerKind::Cooldown, 25.0f);
+    skill.missile.enabled = true;
+    skill.missile.count = 1;
+    skill.missile.spread = 0.0f;
+    skill.missile.fallTime = 5.0f;  // 落得很慢，本用例不关心伤害
+    skill.missile.radius = 40.0f;
+    skill.missile.damage = 10.0f;
+    skill.missile.areaRadius = 150.0f;
+    skill.missile.center = MissileCenter::Foe;
+    skill.missile.repelSpeed = 700.0f;
+    skill.missile.repelOnce = true;
+
+    Case c({skill});
+    c.resetCooldowns();
+    c.harness.step(1);
+
+    // 自己走进圈里（圈心在对手身上，距离 50 < 150）：第一次碰边界被弹开
+    c.harness.body(0)->pos = Vec2{650.0f, 360.0f};
+    c.harness.step(1);
+    check(lengthOf(c.harness.body(0)->vel) > 600.0f, "导弹：第一次进圈被弹开（700 px/s）");
+    check(c.harness.match.missileZones()[0].repelled, "导弹：记下已经弹过一次");
+
+    // 再进一次：once = true，不再弹
+    c.harness.body(0)->vel = Vec2{0.0f, 0.0f};
+    c.harness.step(1);
+    check(lengthOf(c.harness.body(0)->vel) < 1.0f, "导弹：只弹一次，第二次进圈不再弹");
+}
+
+// ---------------------------------------------------------------- 混沌碰撞（ADR-044）
+
+void testChaos() {
+    SkillDef skill = makeSkill("probe-chaos", TriggerKind::Passive, 0.0f);
+    skill.chaos.enabled = true;
+    skill.chaos.jitterDeg = 10.0f;
+    skill.chaos.affectWall = true;
+    skill.chaos.affectBall = false;
+
+    Case c({skill});
+    Body* me = c.harness.body(0);
+    me->vel = Vec2{400.0f, 0.0f};
+
+    Event wall;
+    wall.type = EventType::WallBounce;
+    wall.a = me->id;
+    c.harness.match.onEvent(wall);
+    check(std::fabs(lengthOf(me->vel) - 400.0f) < 0.5f, "混沌：只旋转方向，不改速度大小");
+    const float deg = radToDeg(std::atan2(me->vel.y, me->vel.x));
+    check(std::fabs(deg) <= 10.01f, "混沌：撞墙偏移不超过 ±10°");
+
+    // affectBall = false：撞球那一路不扰动
+    me->vel = Vec2{400.0f, 0.0f};
+    Event hit;
+    hit.type = EventType::Hit;
+    hit.a = me->id;
+    hit.b = c.harness.body(1)->id;
+    hit.value = 400.0f;
+    c.harness.match.onEvent(hit);
+    check(std::fabs(me->vel.y) < 0.01f, "混沌：affectBall = false 时撞球不扰动");
+
+    // 打开撞球那一路，同一事件应当改变方向
+    skill.chaos.affectBall = true;
+    Case d({skill});
+    Body* other = d.harness.body(0);
+    other->vel = Vec2{400.0f, 0.0f};
+    Event hit2;
+    hit2.type = EventType::Hit;
+    hit2.a = other->id;
+    hit2.b = d.harness.body(1)->id;
+    hit2.value = 400.0f;
+    d.harness.match.onEvent(hit2);
+    check(std::fabs(lengthOf(other->vel) - 400.0f) < 0.5f, "混沌：撞球也保持速度大小");
+}
+
 } // namespace
 
 // 探针不链 ContentLoader，但 Match.cpp 用到 ContentPack::findSkill，这里补等价实现。
@@ -552,6 +702,10 @@ int main() {
     testAuraAndDetonate();
     testStrikeFollow();
     testMark();
+    testPassiveMine();
+    testMissile();
+    testMissileRepel();
+    testChaos();
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

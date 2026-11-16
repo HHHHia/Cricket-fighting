@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `MissileDef` `MissileCenter` `ChaosDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 | `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
@@ -36,6 +36,8 @@
 7. `TriggerKind::Passive` 的技能不进冷却循环，由 `match` 在开局读一次；`ModifierOp::Pierce` 的 `minSpeed` / `push` 只对它有意义。
 8. `gravity` / `omnipull` / `trail` / `meteor` / `orbit` 是独立的参数块（不是 `modifiers` 里的 op）：`SkillDef.gravity/omnipull/trail/meteor/orbit.enabled` 只有 JSON 里出现该块时才为真；
    `*From` → `*To` 的成长曲线归 `match`，`content` 只负责把数读对。有 `gravity` / `omnipull` / `trail` / `meteor` / `orbit` 的技能允许 `modifiers` 为空。`trail.spacing > 0` 表示移动留痕，`= 0` 表示只在施放时铺，`life = 0` 表示永久（见 CONTENT_FORMAT §2.9）；`burst` 是超速自爆的参数块（§2.10）；`meteor`（§2.11）与 `orbit`（§2.12）是熔岩的两个块。另外 `PhysicsDef.escape` 是地图级的低速脱困参数（所有球通用）。
+   `missile`（导弹弹幕）与 `chaos`（混沌碰撞）是 ADR-044 补的两个块：`missile` 是主动块，只能配 `cooldown`，
+   `chaos` 是纯被动，只能配 `passive`；`mine` 从 ADR-044 起**两种都允许**（工兵的地雷改成了常驻被动）。
 9. `hitbox.ghost` 是纯载体属性（这具身体能不能被穿过去），不绑定任何技能。
 10. **一个角色最多带 1 个主动技能**：`isActiveSkill()` 为真的技能（`trigger.kind` 是 `cooldown` / `manual`）在一个角色的 `skills` 里最多出现 1 次；被动技能（`passive` / `on_hit` / `on_hit_by` / `on_low_hp` / `on_wall_bounce`）不限个数。违反时记 `error`。
 11. `loadAll()` 只在「至少一个角色 + 至少一个地图」且 `hasFatal() == false` 时返回 true；任何 `error`（含第 10 条）都会让 `Game` 打印错误并以退出码 3 拒绝启动。

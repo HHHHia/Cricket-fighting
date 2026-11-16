@@ -29,6 +29,7 @@ void MeteorField::cast(int owner, const MeteorDef& def, const Rect& field, Rng& 
                         rng.range(field.top() + margin, field.bottom() - margin)};
         rock.radius = def.radius;
         rock.damage = def.damage;
+        rock.selfDamage = 0.0f;
         rock.selfHeal = def.selfHeal;
         rock.fall = std::max(0.05f, def.fallTime);
         rock.owner = owner;
@@ -37,6 +38,20 @@ void MeteorField::cast(int owner, const MeteorDef& def, const Rect& field, Rng& 
         rock.left = rock.fall + step * static_cast<float>(i) + jitter;
         rocks_.push_back(rock);
     }
+}
+
+void MeteorField::addRock(int owner, Vec2 pos, float radius, float damage, float selfDamage,
+                          float selfHeal, float fall, float delay) {
+    MeteorRock rock;
+    rock.owner = owner;
+    rock.pos = pos;
+    rock.radius = std::max(0.0f, radius);
+    rock.damage = std::max(0.0f, damage);
+    rock.selfDamage = std::max(0.0f, selfDamage);
+    rock.selfHeal = std::max(0.0f, selfHeal);
+    rock.fall = std::max(0.05f, fall);
+    rock.left = rock.fall + std::max(0.0f, delay);
+    rocks_.push_back(rock);
 }
 
 void MeteorField::update(float dt) {

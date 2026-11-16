@@ -167,6 +167,16 @@ Curve parseCurve(const std::string& text, std::vector<LoadIssue>& issues,
     return Curve::Linear;
 }
 
+// 导弹弹幕的圆心（ADR-044）：对手 / 自己 / 两者中点。
+MissileCenter parseMissileCenter(const std::string& text, std::vector<LoadIssue>& issues,
+                                 const std::string& source) {
+    if (text == "foe") { return MissileCenter::Foe; }
+    if (text == "self") { return MissileCenter::Self; }
+    if (text == "midpoint") { return MissileCenter::Midpoint; }
+    addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("missile.center", text));
+    return MissileCenter::Foe;
+}
+
 VfxType parseVfxType(const std::string& text, std::vector<LoadIssue>& issues,
                      const std::string& source) {
     if (text == "burst") { return VfxType::Burst; }
@@ -362,6 +372,30 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.meteor.selfHeal = readFloat(meteor, "selfHeal", 12.0f);
         }
 
+        if (root.contains("missile") && root["missile"].is_object()) {
+            const json& missile = root["missile"];
+            def.missile.enabled = true;
+            def.missile.count = readInt(missile, "count", 16);
+            def.missile.spread = readFloat(missile, "spread", 3.0f);
+            def.missile.fallTime = readFloat(missile, "fallTime", 1.0f);
+            def.missile.radius = readFloat(missile, "radius", 90.0f);
+            def.missile.damage = readFloat(missile, "damage", 30.0f);
+            def.missile.selfDamageScale = readFloat(missile, "selfDamageScale", 0.75f);
+            def.missile.areaRadius = readFloat(missile, "areaRadius", 380.0f);
+            def.missile.center =
+                parseMissileCenter(readString(missile, "center", "foe"), issues, def.sourceFile);
+            def.missile.repelSpeed = readFloat(missile, "repelSpeed", 700.0f);
+            def.missile.repelOnce = readBool(missile, "repelOnce", true);
+        }
+
+        if (root.contains("chaos") && root["chaos"].is_object()) {
+            const json& chaos = root["chaos"];
+            def.chaos.enabled = true;
+            def.chaos.jitterDeg = readFloat(chaos, "jitterDeg", 10.0f);
+            def.chaos.affectWall = readBool(chaos, "affectWall", true);
+            def.chaos.affectBall = readBool(chaos, "affectBall", true);
+        }
+
         if (root.contains("orbit") && root["orbit"].is_object()) {
             const json& orbit = root["orbit"];
             def.orbit.enabled = true;
@@ -547,18 +581,30 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             !def.siphon.enabled && !def.vessel.enabled && !def.pack.enabled &&
             !def.slam.enabled && !def.beam.enabled &&
             !def.mine.enabled && !def.boomerang.enabled && !def.aura.enabled &&
-            !def.detonate.enabled && !def.strike.enabled && !def.mark.enabled) {
+            !def.detonate.enabled && !def.strike.enabled && !def.mark.enabled &&
+            !def.missile.enabled && !def.chaos.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
         }
 
-        // 这八个是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
+        // 这些是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
+        // 地雷是例外：既可主动施放（cooldown），也可做成常驻被动（ADR-044）。
+        // 混沌碰撞是纯被动：只认 passive（它是「碰撞之后改速度」，没有施放动作）。
         if ((def.siphon.enabled || def.vessel.enabled || def.slam.enabled || def.beam.enabled ||
-             def.mine.enabled || def.boomerang.enabled || def.detonate.enabled ||
-             def.mark.enabled) &&
+             def.boomerang.enabled || def.detonate.enabled || def.mark.enabled ||
+             def.missile.enabled) &&
             def.trigger.kind != TriggerKind::Cooldown) {
             addIssue(issues, IssueSeverity::Error, def.sourceFile,
-                     "siphon / vessel / slam / beam / mine / boomerang / detonate / mark "
+                     "siphon / vessel / slam / beam / boomerang / detonate / mark / missile "
                      "只能配 trigger.kind = cooldown");
+        }
+        if (def.mine.enabled && def.trigger.kind != TriggerKind::Cooldown &&
+            def.trigger.kind != TriggerKind::Passive) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "mine 只能配 trigger.kind = cooldown 或 passive");
+        }
+        if (def.chaos.enabled && def.trigger.kind != TriggerKind::Passive) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "chaos 只能配 trigger.kind = passive");
         }
 
         if (def.vessel.enabled) {
@@ -720,6 +766,42 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             if (def.meteor.damage < 0.0f || def.meteor.selfHeal < 0.0f) {
                 addIssue(issues, IssueSeverity::Error, def.sourceFile,
                          "meteor.damage / selfHeal 不能为负");
+            }
+        }
+
+        if (def.missile.enabled) {
+            if (def.missile.count < 1 || def.missile.count > 64) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "missile.count 必须落在 1~64");
+            }
+            if (def.missile.radius <= 0.0f || def.missile.areaRadius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "missile.radius / areaRadius 必须大于 0");
+            }
+            if (def.missile.fallTime <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "missile.fallTime 必须大于 0");
+            }
+            if (def.missile.spread < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "missile.spread 不能为负");
+            }
+            if (def.missile.damage < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "missile.damage 不能为负");
+            }
+            if (def.missile.selfDamageScale < 0.0f || def.missile.selfDamageScale > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "missile.selfDamageScale 落在 0~1");
+            }
+            if (def.missile.repelSpeed < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "missile.repelSpeed 不能为负");
+            }
+        }
+
+        if (def.chaos.enabled) {
+            if (def.chaos.jitterDeg < 0.0f || def.chaos.jitterDeg > 45.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "chaos.jitterDeg 落在 0~45");
             }
         }
 

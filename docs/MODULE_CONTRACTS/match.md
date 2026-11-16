@@ -22,12 +22,12 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
-| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
+| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark/missile）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
 | `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`setSettings(HazardSettings)`、`reset(seed)`、`update(dt, elapsed, arena, targets, count)`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`spawnsLeft()`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[kMaxFighters], inward }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 | `match/Trail.hpp` | `TrailField::clear()`、`reset()`、`attachSource(owner, const SkillDef*)`、`update(dt, elapsed, bodies, count)`、`castPatch(owner, pos, elapsed, const SkillDef*)`、`covering(owner, pos, bodyRadius, selfClaim)`、`patches()`；`TrailPatch{ pos, radius, life, left, age, owner, source, permanent, spec }` |
 | `match/Meteor.hpp` | `MeteorField::clear()`、`cast(owner, const MeteorDef&, const Rect& field, Rng&)`、`update(dt)`、`rocks()`、`landed()`；`MeteorRock{ pos, radius, damage, selfHeal, fall, left, owner }` |
@@ -235,6 +235,22 @@
 69. `on_hit` / `on_hit_by` 只判「我在不在这次 `Hit` 里」（`event.a` 或 `event.b` 等于自己）。
     球-球相撞是双向的，`Hit` 事件里的 a / b 只是按球序号随手定的，**不能**拿它当「谁是攻击者」——
     否则 1 号位永远不触发 `on_hit_by`、2 号位永远不触发 `on_hit`。
+70. 被动地雷（ADR-044）：`mine.enabled` 且 `trigger.kind = passive` 时，`SkillSystem::update()` 用自己的
+    `cooldownLeft` 当定时器（周期仍是 `trigger.cooldown`），到点直接走 `cast()` → `castPending_` →
+    `Match::castActiveBlock()` 的埋雷分支。**没有施放动作、没有方向**，世界效果和主动雷逐位一致
+    （落点 = 自己脚下、只认对手点火、`maxAlive` 超了拆最老的）。
+71. 导弹弹幕（`SkillDef::missile`，ADR-044）：`Match::castMissile()` 在圆心（`center = foe|self|midpoint`）
+    周围 `areaRadius` 的圆里按 `sqrt(u)` 均匀采样撒 `count` 枚，落点夹进场地；圈半径被
+    `min(场地宽, 场地高) / 2` 夹住。导弹复用 `MeteorField`（`addRock()`），`MeteorRock.selfDamage > 0`
+    时砸到施法者自己会**掉血**（`DamageSource::Environment`，不计连击、不吃冰冻/定罪倍率、
+    不给吸血供血）；自伤和对手伤害都走 `deferDamage()` 记账。
+72. 那个圈**只对施法者是墙**（`Match::updateMissileZones()`）：自己进圈时把速度**覆盖**成
+    `repelSpeed × 径向`（叠加会被 `maxSpeed` 收掉，弹不出去），并发一次 `SkillImpact`；
+    `repelOnce = true` 时整个弹幕只弹一次，之后可以自由进出、进了就吃自伤。圈到期（撒完 + 最后一枚
+    落地 + 0.1 s）自动移除。圈对外人没有任何物理效果。
+73. 混沌碰撞（`SkillDef::chaos`，ADR-044）：`Match::onEvent()` 收到 `WallBounce` / `Hit` 之后，
+    把该球的**速度方向**旋转 `rng.range(-jitterDeg, +jitterDeg)`（模长不变），`affectWall` / `affectBall`
+    分开开关。它只改施法者自己，不改对手；因为事件在步末派发，观感是「撞完才拐弯」。
 
 ## 禁止
 
