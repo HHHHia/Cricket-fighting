@@ -12,4 +12,8 @@ namespace orbduel {
 
 constexpr int kMaxFighters = 8;
 
+// 贯穿光束最多切成几段直线（= 最多反射 kMaxBeamPoints-2 次）。渲染按这个长度存折线顶点，
+// 所以数据里的 beam.segments 会被夹到这个上限。
+constexpr int kMaxBeamPoints = 7;
+
 } // namespace orbduel

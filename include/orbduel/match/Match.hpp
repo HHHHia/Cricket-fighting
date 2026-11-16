@@ -131,6 +131,15 @@ struct Fighter {
     // 眩晕（钩锁撞中）：速度清零、不能放技能、打断蓄力；和冰冻（减速 + 双倍伤害）不是一回事
     float stunLeft = 0.0f;
 
+    // 贯穿光束（主动，参数在 SkillDef::beam）：出手那一下的折线，只给渲染看（ADR-046）。
+    // 光照到的每一段都会铺余辉；余辉规格优先取「同类被动技能里的 trail」，
+    // 没有就退回光束自己写的 trail —— 老内容包（beam + trail 写一起）照旧能用。
+    const SkillDef* beamTrailSkill = nullptr;
+    Vec2 beamPoints[kMaxBeamPoints]{};  // 折线顶点，第 0 个是出手时的球心
+    int beamPointCount = 0;
+    float beamLeft = 0.0f;              // 光柱还亮多久（纯表现，逻辑不读）
+    float beamWidth = 0.0f;             // 本次光柱的宽度（渲染用）
+
     // 血管（主动，参数在 SkillDef::vessel）：发射 → 咬住 → 硬连 duration 秒边连边吸（ADR-042）
     VesselDef vessel{};
     bool vesselEnabled = false;
@@ -282,6 +291,16 @@ struct PlateShot {
     float radius = 0.0f;
 };
 
+// 光束出手那一瞬的折线快照：只读，给渲染画「闪一下的光柱」。
+// 每段颜色由渲染按段序号决定（白 → 品红 → 青），所以这里不存颜色。
+struct BeamTrailView {
+    int pointCount = 0;
+    Vec2 points[kMaxBeamPoints]{};
+    float left = 0.0f;   // 还剩多久（秒）
+    float life = 1.0f;   // 一开始有多久（秒），渲染用 left / life 算淡出
+    float width = 0.0f;  // 光束宽度（px），渲染自己再放大一点
+};
+
 class Match {
 public:
     Match(EventBus& events, World& world, Arena& arena);
@@ -370,6 +389,9 @@ public:
 
     // 回旋镖：正在飞时填 pos / radius，否则返回 false。
     bool boomerangView(int index, Vec2& pos, float& radius) const;
+
+    // 贯穿光束：出手后的 `life` 秒内返回折线（球心 + 每个反射点 + 终点），否则返回 false。
+    bool beamView(int index, BeamTrailView& out) const;
 
     // 腐蚀光环半径（没有光环返回 0），给渲染画一圈范围。
     float auraRadius(int index) const;

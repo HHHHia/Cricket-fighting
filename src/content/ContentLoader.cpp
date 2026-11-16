@@ -329,6 +329,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         if (root.contains("trail") && root["trail"].is_object()) {
             const json& trail = root["trail"];
             def.trail.enabled = true;
+            def.trail.style = readString(trail, "style", "patch") == "shard" ? TrailStyle::Shard
+                                                                            : TrailStyle::Patch;
             def.trail.radius = readFloat(trail, "radius", 60.0f);
             def.trail.life = readFloat(trail, "life", 3.0f);
             def.trail.lifeMax = readFloat(trail, "lifeMax", def.trail.life);
@@ -480,6 +482,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.beam.width = readFloat(block, "width", 36.0f);
             def.beam.damage = readFloat(block, "damage", 30.0f);
             def.beam.push = readFloat(block, "push", 180.0f);
+            def.beam.segments = readInt(block, "segments", 1);
+            def.beam.falloff = readFloat(block, "falloff", 0.6f);
         }
 
         if (root.contains("mine") && root["mine"].is_object()) {
@@ -662,6 +666,16 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
                                  def.beam.windup < 0.0f)) {
             addIssue(issues, IssueSeverity::Error, def.sourceFile,
                      "beam.length / width 必须大于 0，windup 不能为负");
+        }
+        if (def.beam.enabled) {
+            if (def.beam.segments < 1 || def.beam.segments > 6) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "beam.segments 落在 1~6（引擎最多记 7 个折点）");
+            }
+            if (def.beam.falloff <= 0.0f || def.beam.falloff > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "beam.falloff 落在 (0, 1]（1 = 每段不减伤）");
+            }
         }
         if (def.mine.enabled) {
             if (def.mine.maxAlive < 1 || def.mine.maxAlive > 8) {

@@ -286,6 +286,7 @@ content/
 ```json
 "trigger": { "kind": "passive" },
 "trail": {
+  "style": "patch",
   "radius": 78.0, "life": 3.0, "lifeMax": 6.5, "growthSeconds": 90.0,
   "spacing": 75.0, "maxPatches": 6,
   "selfScale": 1.15, "foeScale": 0.7, "foeSpeedFloor": 260.0,
@@ -305,6 +306,7 @@ content/
 
 | 字段 | 说明 |
 |---|---|
+| `style` | 只影响渲染：`patch`（默认，冰面那套半透明圆 + 刻痕）或 `shard`（发光晶体碎片，给光束余晖用，ADR-046） |
 | `radius` | 单块半径（判定是圆，不追求跟贴图一致） |
 | `life` → `lifeMax` | 生命期，随对局时间线性成长 |
 | `growthSeconds` | 多少秒长满 |
@@ -524,7 +526,8 @@ content/
 "siphon":   { "radius": 200.0, "damage": 16.0, "selfHeal": 16.0 },
 "slam":     { "windup": 0.8, "radius": 180.0, "damage": 25.0, "push": 240.0,
               "selfScale": 1.5, "selfScaleSeconds": 2.0 },
-"beam":     { "windup": 1.2, "length": 900.0, "width": 36.0, "damage": 30.0, "push": 180.0 },
+"beam":     { "windup": 1.2, "length": 900.0, "width": 36.0, "damage": 30.0, "push": 180.0,
+              "segments": 1, "falloff": 0.6 },
 "mine":     { "maxAlive": 3, "triggerRadius": 90.0, "fuse": 0.4, "blastRadius": 140.0,
               "damage": 35.0, "push": 200.0, "chainRadius": 120.0 },
 "boomerang":{ "range": 500.0, "speed": 900.0, "radius": 18.0, "damage": 25.0,
@@ -547,7 +550,9 @@ content/
 | `slam.windup` | 前摇时长：这段时间速度清零，被撞会打断（和蓄力同一条规则，进 CD） |
 | `slam.selfScale` | 放大倍率（1–2）；改的是 `Body.radius`，质量不动，到点还原 |
 | `beam.length` / `width` | 线段长度 / 线宽；判定 = 点到线段距离 ≤ `width/2 + 身体半径` |
-| `beam` + `trail` | 同一条光束的残留伤害：`beam` 技能可以同时写 `trail` 块，`Match` 沿光束铺斑块（`trail.spacing` 必须是 0，否则还会按移动铺痕） |
+| `beam.segments` | 最多几段直线（1~6，默认 1 = 不折射）。**总长仍是 `length`**：碰到墙/障碍就按镜面拐弯，剩下的长度接着走；`1` 时也会在第一面停住，不再穿墙（ADR-046） |
+| `beam.falloff` | 每拐一次的伤害倍率（`(0, 1]`，默认 0.6 → 100% / 60% / 36%）；`push` 不衰减 |
+| `beam` + `trail` | 同一条光束的残留伤害：`trail` 可以写在这个光束技能里（老写法），也可以写在同角色的**被动**技能里（新写法，ADR-046）；两处都写时**被动优先**。`trail.spacing` 必须是 0，否则还会按移动铺痕 |
 | `mine.maxAlive` | 同一个人同时最多几颗（超过拆最老的）；**自己踩不炸**，只认对手 |
 | `mine.fuse` | 对手进入 `triggerRadius` 后多少秒爆；`chainRadius` 内的其他雷会被引燃（0.05 s 后爆） |
 | `boomerang.range` | 去程最远距离（不是时间）；命中会立刻折返 |

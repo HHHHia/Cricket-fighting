@@ -344,6 +344,35 @@ Rgba hazardColor(const HazardDef& def) {
 }
 
 // 假光晕：由外到内四层，alpha 递增。strength 用来在预警期压暗。
+// 发光晶体碎片（光束余晖，ADR-046）：菱形 + 亮芯 + 四条棱线。
+// 和冰面那套「半透明圆 + 刻痕」刻意不同 —— 观众要能一眼分出「这是光留下的」还是「这是冰面」。
+void drawShardPatch(Renderer& renderer, const TrailPatch& patch, float fade, float lifeRatio) {
+    const float r = patch.radius * (0.55f + 0.45f * lifeRatio);
+    const unsigned char outerA = static_cast<unsigned char>(64.0f * fade);
+    const unsigned char innerA = static_cast<unsigned char>(88.0f * fade);
+    const unsigned char edgeA = static_cast<unsigned char>(150.0f * fade);
+
+    const Vec2 outer[4] = {
+        patch.pos + Vec2{0.0f, -r},
+        patch.pos + Vec2{r * 0.74f, 0.0f},
+        patch.pos + Vec2{0.0f, r},
+        patch.pos + Vec2{-r * 0.74f, 0.0f},
+    };
+    const float r2 = r * 0.46f;
+    const Vec2 inner[4] = {
+        patch.pos + Vec2{0.0f, -r2},
+        patch.pos + Vec2{r2 * 0.74f, 0.0f},
+        patch.pos + Vec2{0.0f, r2},
+        patch.pos + Vec2{-r2 * 0.74f, 0.0f},
+    };
+
+    renderer.drawConvexPoly(outer, 4, Rgba{150, 110, 255, outerA});
+    renderer.drawConvexPoly(inner, 4, Rgba{230, 238, 255, innerA});
+    for (int k = 0; k < 4; ++k) {
+        renderer.drawLine(outer[k], outer[(k + 1) % 4], 1.5f, Rgba{206, 214, 255, edgeA});
+    }
+}
+
 // 地面痕迹（冰面）：铺在地上的那一层，画在障碍之上、事件和球之下。
 // 三层半透明圆 + 一圈亮边 + 六根短刻痕。老痕迹只留淡淡的底色，亮边和刻痕只给「新的」，
 // 否则一串淡淡的圈叠起来像一堆肥皂泡（实拍对比后改的）。
@@ -359,6 +388,10 @@ void drawTrailPatch(Renderer& renderer, const TrailPatch& patch) {
                                        : 0.0f);
     const float fade = fadeIn * (0.35f + 0.65f * lifeRatio);
     if (fade <= 0.0f) {
+        return;
+    }
+    if (patch.spec.style == TrailStyle::Shard) {
+        drawShardPatch(renderer, patch, fade, lifeRatio);
         return;
     }
     // 新鲜度：只有刚铺下的那 ~1.2 s 才画亮边和刻痕
@@ -390,6 +423,64 @@ void drawTrailPatch(Renderer& renderer, const TrailPatch& patch) {
                                   Rgba{214, 244, 255, static_cast<unsigned char>(110.0f * fresh)});
             }
         }
+    }
+}
+
+// 光束前摇的充能光（ADR-046）：六颗菱形晶体从 2.4r 收拢到 1.05r，越近越亮、转得越快。
+// 刻意不画方向线 —— 观众知道「有人要放光」，但猜不到往哪打，拐弯的惊喜留到出手那一瞬。
+void drawBeamCharge(Renderer& renderer, const Body& body, float windup, float windupLeft,
+                    float elapsed) {
+    const float span = std::max(0.01f, windup);
+    const float progress = clampf(1.0f - windupLeft / span, 0.0f, 1.0f);
+    const float spin = degToRad(220.0f * progress) + elapsed * 1.6f;
+    const float dist = body.radius * (2.4f - 1.35f * progress);
+    const unsigned char alpha = static_cast<unsigned char>(55.0f + 200.0f * progress);
+
+    for (int k = 0; k < 6; ++k) {
+        const float angle = spin + degToRad(60.0f * static_cast<float>(k));
+        const Vec2 dir{std::cos(angle), std::sin(angle)};
+        const Vec2 center = body.pos + dir * dist;
+        const float size = body.radius * (0.24f + 0.12f * progress);
+        const Vec2 diamond[4] = {
+            center + Vec2{0.0f, -size},
+            center + Vec2{size * 0.7f, 0.0f},
+            center + Vec2{0.0f, size},
+            center + Vec2{-size * 0.7f, 0.0f},
+        };
+        renderer.drawConvexPoly(diamond, 4, Rgba{232, 238, 255, alpha});
+        // 朝身体收的短尾：让「在收拢」这件事看得见
+        renderer.drawLine(center, center - dir * (size * 2.4f), 1.5f,
+                          Rgba{186, 214, 255, static_cast<unsigned char>(alpha / 2)});
+    }
+}
+
+// 出手的光柱（ADR-046）：逐段换色（白 → 品红 → 青），所以「拐了几次」看颜色就知道。
+// 每段三层叠加（宽光晕 + 主光 + 白芯）—— SDL_Renderer 没有 shader，发光只能靠叠。
+void drawBeamFlash(Renderer& renderer, const BeamTrailView& beam) {
+    static const Rgba kColors[3] = {
+        Rgba{244, 248, 255, 255},
+        Rgba{255, 92, 210, 255},
+        Rgba{96, 232, 255, 255},
+    };
+    const float k = clampf(beam.left / std::max(0.01f, beam.life), 0.0f, 1.0f);
+    const float width = std::max(2.0f, beam.width);
+    for (int s = 0; s + 1 < beam.pointCount; ++s) {
+        const Rgba base = kColors[std::min(s, 2)];
+        renderer.drawLine(beam.points[s], beam.points[s + 1], width * 1.9f,
+                          Rgba{base.r, base.g, base.b,
+                               static_cast<unsigned char>(70.0f * k)});
+        renderer.drawLine(beam.points[s], beam.points[s + 1], width * 0.75f,
+                          Rgba{base.r, base.g, base.b,
+                               static_cast<unsigned char>(215.0f * k)});
+        renderer.drawLine(beam.points[s], beam.points[s + 1], std::max(1.5f, width * 0.22f),
+                          Rgba{255, 255, 255, static_cast<unsigned char>(235.0f * k)});
+    }
+    // 折点亮斑：把「在这里拐弯」再强调一次
+    for (int s = 1; s + 1 < beam.pointCount; ++s) {
+        const Rgba base = kColors[std::min(s - 1, 2)];
+        renderer.drawCircle(beam.points[s], width * 0.62f,
+                            Rgba{base.r, base.g, base.b,
+                                 static_cast<unsigned char>(110.0f * k)});
     }
 }
 
@@ -2164,6 +2255,8 @@ int Game::run(const Options& options) {
             }
 
             // 蓄力虚线：沿身体当前朝向从尖角画出去，身体慢慢转，线跟着扫过去
+            // 光束前摇不画方向线（ADR-046）：只让身体周围的晶体收拢、变亮，观众知道
+            // 「它要出手了」，但不知道打哪 —— 拐弯的惊喜留到出手那一瞬。
             for (int i = 0; i < match.fighterCount(); ++i) {
                 const Body* body = world.body(match.fighter(i).bodyId);
                 const CharacterDef* self = match.fighter(i).def;
@@ -2174,6 +2267,11 @@ int Game::run(const Options& options) {
                 const float tip = skinTipDistance(self->skin, body->radius);
                 const Vec2 aim = fromAngle(bodyAngle[slot]);
                 for (const SkillState& state : match.skills(i).states()) {
+                    if (state.winding && state.def != nullptr && state.def->beam.enabled) {
+                        drawBeamCharge(renderer, *body, state.def->beam.windup,
+                                       state.windupLeft, match.elapsed());
+                        continue;
+                    }
                     if (!state.charging) {
                         continue;
                     }
@@ -2321,6 +2419,14 @@ int Game::run(const Options& options) {
                 renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.18f,
                                     Rgba{tint.r, tint.g, tint.b, 86});
                 renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
+            }
+
+            // 贯穿光束：出手那一瞬的折线，画在球之后（光压在身上，不该被身体挡住）
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                BeamTrailView beam;
+                if (match.beamView(i, beam)) {
+                    drawBeamFlash(renderer, beam);
+                }
             }
 
             // 团队战：每个球外面套一圈队伍色。画在身体循环之后 —— 那条循环里

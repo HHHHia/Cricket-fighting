@@ -32,6 +32,9 @@ constexpr float kVesselReelSpeed = 900.0f;
 // 血包的拾取半径（再叠加球的半径）。
 constexpr float kPackPickRadius = 14.0f;
 
+// 贯穿光束出手后，折线还留在画面上多久（秒）。纯表现：逻辑结算在出手那一步就做完了。
+constexpr float kBeamFlashSeconds = 0.18f;
+
 // 日志用：拾取物吃到的 op 名字（内容调试时一眼能看出哪条事件在起作用）
 const char* opName(ModifierOp op) {
     switch (op) {
@@ -329,6 +332,11 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
             }
             if (skill->trail.enabled) {
                 trails_.attachSource(i, skill);
+                // 被动写的 trail 优先给同角色的光束当余辉规格（ADR-046）：
+                // 主动只管「几何」，被动只管「残留」。主动自己写了 trail 照样能用（老数据）。
+                if (skill->trigger.kind == TriggerKind::Passive && fighter.beamTrailSkill == nullptr) {
+                    fighter.beamTrailSkill = skill;
+                }
             }
             // 超速自爆（冰爆）：开局读一次参数
             if (skill->burst.enabled) {
@@ -495,6 +503,13 @@ void Match::update(float dt) {
     }
 
     elapsed_ += dt;
+
+    // 光束折线的余亮时间（纯表现）：出手那一步刚写满，这里每步往下掉。
+    for (Fighter& fighter : fighters_) {
+        if (fighter.beamLeft > 0.0f) {
+            fighter.beamLeft = std::max(0.0f, fighter.beamLeft - dt);
+        }
+    }
 
     Body* bodies[kMaxFighters] = {};
     for (int i = 0; i < count_; ++i) {
@@ -2410,6 +2425,24 @@ bool Match::boomerangView(int index, Vec2& pos, float& radius) const {
     return true;
 }
 
+bool Match::beamView(int index, BeamTrailView& out) const {
+    if (index < 0 || index >= count_) {
+        return false;
+    }
+    const Fighter& fighter = fighters_[index];
+    if (!fighter.alive || fighter.beamLeft <= 0.0f || fighter.beamPointCount < 2) {
+        return false;
+    }
+    out.pointCount = fighter.beamPointCount;
+    for (int i = 0; i < fighter.beamPointCount && i < kMaxBeamPoints; ++i) {
+        out.points[i] = fighter.beamPoints[i];
+    }
+    out.left = fighter.beamLeft;
+    out.life = kBeamFlashSeconds;
+    out.width = fighter.beamWidth;
+    return true;
+}
+
 float Match::auraRadius(int index) const {
     if (index < 0 || index >= count_) {
         return 0.0f;
@@ -2533,38 +2566,80 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
         return;
     }
 
-    // ---- 贯穿光束：线段判定 + 沿路径铺灼烧带 ----
+    // ---- 贯穿光束：分段折射 + 线段判定 + 沿路径铺灼烧带（ADR-046）----
     if (def.beam.enabled) {
-        const Vec2 start = self.pos + dir * (self.radius * 0.5f);
-        const Vec2 end = self.pos + dir * def.beam.length;
+        // 余辉规格：优先用同角色被动里写的 trail（主动只管几何、被动只管残留）；
+        // 被动被压制时（万向天引这类）不铺 —— 语义上「被动没了，残留也就没了」。
+        const TrailDef* trail = &def.trail;
+        const SkillDef* trailSkill = &def;
+        if (me.beamTrailSkill != nullptr && !skills_[index].suppressesPassive()) {
+            trail = &me.beamTrailSkill->trail;
+            trailSkill = me.beamTrailSkill;
+        }
+        const int maxSegments = std::max(1, std::min(def.beam.segments, kMaxBeamPoints - 1));
         const float half = def.beam.width * 0.5f;
+
+        me.beamPoints[0] = self.pos;
+        me.beamPointCount = 1;
+        me.beamLeft = kBeamFlashSeconds;
+        me.beamWidth = def.beam.width;
+
+        Vec2 start = self.pos;
+        Vec2 segDir = dir;
+        float remaining = def.beam.length;
         int hits = 0;
-        for (int j = 0; j < count_; ++j) {
-            if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
-                continue;
+        int pieces = 0;
+
+        for (int piece = 0; piece < maxSegments && remaining > 0.5f; ++piece) {
+            const RayHit ray = arena_.raycast(start, segDir, remaining);
+            const float segLen = ray.hit ? ray.dist : remaining;
+            const Vec2 end = start + segDir * segLen;
+            const float pieceScale = std::pow(def.beam.falloff, static_cast<float>(piece));
+
+            for (int j = 0; j < count_; ++j) {
+                if (j == index || fighters_[j].team == me.team || !fighters_[j].alive) {
+                    continue;
+                }
+                if (pointSegmentDist(bodies[j]->pos, start, end) > half + bodies[j]->radius) {
+                    continue;
+                }
+                deferDamage(fighters_[j].bodyId, def.beam.damage * pieceScale, true,
+                            DamageSource::Skill, me.bodyId);
+                bodies[j]->vel = bodies[j]->vel + segDir * def.beam.push;
+                ++hits;
             }
-            if (pointSegmentDist(bodies[j]->pos, start, end) > half + bodies[j]->radius) {
-                continue;
+
+            if (trail->enabled) {
+                const float spacing = std::max(8.0f, trail->radius * 1.5f);
+                for (float d = 0.0f; d <= segLen; d += spacing) {
+                    trails_.castPatch(index, start + segDir * d, elapsed_, trailSkill);
+                }
             }
-            deferDamage(fighters_[j].bodyId, def.beam.damage, true, DamageSource::Skill,
-                        me.bodyId);
-            bodies[j]->vel = bodies[j]->vel + dir * def.beam.push;
-            ++hits;
+
+            ++pieces;
+            if (me.beamPointCount < kMaxBeamPoints) {
+                me.beamPoints[me.beamPointCount] = end;
+                ++me.beamPointCount;
+            }
+            remaining -= segLen;
+
+            if (!ray.hit || piece + 1 >= maxSegments) {
+                break;
+            }
+            // 镜面反射：法线一律指向入射一侧，所以不需要分类讨论
+            segDir = segDir - ray.normal * (2.0f * dot(segDir, ray.normal));
+            segDir = normalized(segDir);
+            start = ray.point + ray.normal * 0.5f;
         }
-        if (def.trail.enabled) {
-            const float spacing = std::max(8.0f, def.trail.radius * 1.5f);
-            for (float d = 0.0f; d <= def.beam.length; d += spacing) {
-                trails_.castPatch(index, self.pos + dir * d, elapsed_, &def);
-            }
-        }
+
         Event event;
         event.type = EventType::SkillImpact;
         event.a = me.bodyId;
-        event.pos = start + dir * (def.beam.length * 0.5f);
+        event.pos = self.pos + dir * (def.beam.length * 0.5f);
         event.value = def.beam.width * 0.5f;
         events_.publish(event);
         log::info("beam: fighter " + std::to_string(index) + " hits=" +
-                  std::to_string(hits));
+                  std::to_string(hits) + " pieces=" + std::to_string(pieces));
         return;
     }
 

@@ -185,11 +185,19 @@ struct OmnipullDef {
     bool suppressPassive = true;
 };
 
+// 痕迹的外观风格：只影响渲染，不影响判定。patch = 冰面（半透明圆 + 刻痕），
+// shard = 发光晶体碎片（菱形 + 亮芯），给「光束余晖」这类非冰面痕迹用。
+enum class TrailStyle {
+    Patch = 0,
+    Shard = 1,
+};
+
 // 地面痕迹：施放时（或移动中）在地上留一块圆形区域，有生命期，生命期随对局时间变长。
 // 站在自己铺的痕迹上加速、对手踩上去减速；对手在上面待够时间会被冻住，此时挨的撞击/技能伤害加倍。
 // 判定全是圆，和 hazards 一样不追求形状精确（ADR-031）。
 struct TrailDef {
     bool enabled = false;
+    TrailStyle style = TrailStyle::Patch;
     float radius = 60.0f;            // 单块半径
     float life = 3.0f;               // 生命期（开局）；0 = 永久存在（不随时间消失）
     float lifeMax = 6.0f;            // 长满时的生命期
@@ -362,8 +370,14 @@ struct SlamDef {
     float selfScaleSeconds = 2.0f;
 };
 
-// 贯穿光束（主动）：windup 秒后沿瞄准方向打一条长 length、宽 width 的光束，
-// 命中造成 damage + 沿光束方向 push。路径上的灼烧带复用 trail 块（本技能同时写一个 trail）。
+// 贯穿光束（主动，ADR-046）：windup 秒后沿瞄准方向打一条长 length、宽 width 的光束，
+// 命中造成 damage + 沿光束方向 push。路径上的灼烧带复用 trail 块
+// （trail 可以写在别的（被动）技能里，由 Match 出手时取用）。
+//
+// 折射：光束碰到场地边界或障碍物就按镜面反射继续走，最多切成 segments 段，
+// **总长仍然是 length**（墙在前面就先拐弯，剩下的长度接着走）。第 i 段的伤害是
+// damage × falloff^i，所以拐弯段是补刀，不是主输出。segments = 1 表示不折射，
+// 但光束仍然会在第一次撞面处停住（不再穿墙）。
 struct BeamDef {
     bool enabled = false;
     float windup = 1.2f;
@@ -371,6 +385,8 @@ struct BeamDef {
     float width = 36.0f;
     float damage = 30.0f;
     float push = 180.0f;
+    int segments = 1;          // 最多几段直线（= 最多反射 segments-1 次）
+    float falloff = 0.6f;      // 每拐一次的伤害倍率（0.6 → 100% / 60% / 36%）
 };
 
 // 布雷（主动）：每放一次丢一颗雷，同一时间最多 maxAlive 颗（超了拆最老的）。

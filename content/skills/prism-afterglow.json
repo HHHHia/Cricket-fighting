@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "prism-afterglow",
+  "name": { "en": "Prism Afterglow", "zh": "棱镜余晖" },
+  "desc": {
+    "en": "Every beam segment leaves glowing crystal shards for 1.5 s: foes standing in them take 5 damage per second.",
+    "zh": "光束经过的每一段都留下 1.5 秒的发光晶体碎片：踩上去每秒 5 伤。"
+  },
+  "trigger": { "kind": "passive" },
+  "trail": {
+    "style": "shard",
+    "radius": 20.0, "life": 1.5, "lifeMax": 1.5, "growthSeconds": 90.0,
+    "spacing": 0.0, "maxPatches": 64,
+    "selfScale": 1.0, "foeScale": 1.0, "foeSpeedFloor": 0.0,
+    "chillSeconds": 0.0, "chillDecay": 0.0,
+    "dps": 5.0, "burstDamage": 0.0,
+    "frozenSeconds": 0.0, "frozenScale": 1.0, "frozenDamageScale": 1.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 30
+}

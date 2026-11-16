@@ -22,7 +22,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
@@ -262,6 +262,24 @@
     受害者属于「标记者所在队伍」时，出伤方的 `markDealtScale` 会乘进来。所以撞击 / 冲刺 /
     贯穿 / 引力井**都必须传出伤方 `bodyId`**（以前只有技能伤害带），否则减伤只对一半伤害生效。
     环境伤害（缩圈 / 随机事件 / 压碎 / 自伤）没有归属，天然不吃压制。
+
+77. 贯穿光束折射（`SkillDef::beam.segments / falloff`，ADR-046）：`castActiveBlock()` 把 `length`
+    **一次走完**——每段用 `Arena::raycast()` 找最近的面（四壁或障碍），走到面就按镜面反射、
+    剩余的 `length` 从反射点接着走，最多 `segments` 段。
+    - **总长恒等于 `length`**，`segments` 只是「最多拐几次」；撞不到面就提前结束，不会补足长度；
+    - 第 i 段伤害 = `damage × falloff^i`，`push` 每段不衰减；
+    - 每段都做一遍球判定（同一目标可以被两段各打一次），每段都铺余辉；
+    - `segments = 1` 表示不折射，但**仍然在第一面停住**（旧版是直线穿过一切，连墙都不看）。
+
+78. 余辉规格的归属（ADR-046）：出手时优先用 `Fighter.beamTrailSkill`（同角色**被动**技能里写的
+    `trail` 块），没有才退回光束自己的 `def.trail`。`beamTrailSkill` 在 `setup()` 里扫描
+    `trigger.kind = passive && trail.enabled` 时记下（只记第一个）。
+    被动被压制时（`SkillSystem::suppressesPassive()`，万向天引）**不铺余辉** ——
+    语义上「被动没了，残留也没了」，几何（光束本身）不受影响。
+
+79. `Match::beamView(i, out)` 是纯读接口：出手后 `kBeamFlashSeconds`（0.18 s）内返回折线
+    （球心 + 每个反射点 + 终点，最多 `kMaxBeamPoints` 个）。它只给渲染画闪一下的光柱，
+    伤害在出手那一步已经结算完了 —— 渲染慢一帧也不会漏伤。
 
 ## 禁止
 

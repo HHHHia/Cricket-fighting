@@ -21,7 +21,7 @@
 |---|---|
 | `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, speedScale, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
-| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
+| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`、`raycast()`（射线查询，返回 `RayHit{ hit, point, normal, dist, obstacleId }`）；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()`、`ignorePair(a, b, ignore)` |
 
 ## 不变量
@@ -53,6 +53,16 @@
 15. `Body.speedScale`（默认 1.0）只缩**位移**：`step()` 里 `pos += vel × speedScale × dt`，
     `vel` 本身不动 —— 所以撞人 / 反弹仍按真实速度结算。谁开这个开关由 `match` 每步写入
     （定罪标记的减速，ADR-045）。
+16. `Arena::raycast(from, dir, maxDist)` 是**纯几何查询**：只回答「沿这条射线最近的挡光面在哪」，
+    不改任何状态、不知道谁在打谁。命中面 = 场地内边界四壁 + 每个障碍的轮廓（Rect 与 Circle），
+    取最近的 `t > 1e-4`。
+    - `RayHit.normal` 一律是**单位向量、指向入射的那一侧**，所以反射处处都是 `d' = d - 2(d·n)n`，
+      不需要按墙/矩形/圆分类讨论；
+    - `obstacleId = -1` 表示四壁；
+    - `maxDist` 走完没撞到就返回 `hit = false`；
+    - 起点已经在障碍内部时**不算命中**（几何已经叠在一起了，交给碰撞分离处理）；
+    - 反射系数不参与：这是几何查询，折射一律按镜面算，`Obstacle.restitution` 在这里**不读**。
+    调用方拿 `point + normal × 0.5` 当下一段的起点就行，别用原 `point`（会再打到自己）。
 
 ## 禁止
 

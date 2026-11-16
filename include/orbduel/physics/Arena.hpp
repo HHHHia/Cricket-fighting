@@ -35,6 +35,16 @@ struct Obstacle {
     }
 };
 
+// 一条射线打到东西的结果。normal 一律是**单位向量、指向入射的那一侧**，
+// 所以反射公式处处都是 d' = d - 2(d·n)n，不用分类讨论。
+struct RayHit {
+    bool hit = false;
+    Vec2 point{};
+    Vec2 normal{};
+    float dist = 0.0f;
+    int obstacleId = -1;   // -1 = 场地边界（四壁）
+};
+
 class Arena {
 public:
     Arena();
@@ -63,6 +73,11 @@ public:
 
     // 球是否完整落在当前边界内。
     bool contains(Vec2 point, float radius) const;
+
+    // 从 from 沿 dir 走 maxDist，找最近的一个「会挡光的面」：四壁或障碍物边界。
+    // 只做几何查询，不知道谁在打谁（伤害由 match 按结果自己结算）。
+    // dir 不必是单位向量，内部会归一化；从 inside 出发时一定能在 maxDist 内打到某一面。
+    RayHit raycast(Vec2 from, Vec2 dir, float maxDist) const;
 
     // 把越界的球推回并反射（恢复系数 ×0.9，不加能量）。返回是否触发。
     bool resolveOverlaps(Body& body, float wallRestitution);

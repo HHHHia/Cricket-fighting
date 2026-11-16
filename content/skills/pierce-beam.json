@@ -2,19 +2,16 @@
   "format": 1,
   "id": "pierce-beam",
   "name": { "en": "Pierce Beam", "zh": "贯穿光束" },
-  "desc": {"en": "Winds up 1.1 s, then fires a 900x36 beam: 31 damage and a 180 shove. The path keeps a burning band for 1.5 s at 5 damage/s.", "zh": "前摇 1.1 秒后射出 900×36 的光束：31 伤并推开 180；路径留下 1.5 秒灼烧带，每秒 5 伤。"},
+  "desc": {
+    "en": "Winds up 1.1 s, then fires a 900-long beam. It bends off walls and obstacles: 31 damage, 60% per bounce, 180 shove.",
+    "zh": "前摇 1.1 秒射出一道 900 长光束，碰到墙或障碍就拐弯：31 伤，每折一次只剩 60%，推开 180。"
+  },
+  "sfx": "laser",
   "trigger": { "kind": "cooldown", "cooldown": 8.0 },
   "beam": {
     "windup": 1.1, "length": 900.0, "width": 36.0,
-    "damage": 31.0, "push": 180.0
-  },
-  "trail": {
-    "radius": 20.0, "life": 1.5, "lifeMax": 1.5, "growthSeconds": 90.0,
-    "spacing": 0.0, "maxPatches": 32,
-    "selfScale": 1.0, "foeScale": 1.0, "foeSpeedFloor": 0.0,
-    "chillSeconds": 0.0, "chillDecay": 0.0,
-    "dps": 5.0, "burstDamage": 0.0,
-    "frozenSeconds": 0.0, "frozenScale": 1.0, "frozenDamageScale": 1.0
+    "damage": 31.0, "push": 180.0,
+    "segments": 3, "falloff": 0.6
   },
   "modifiers": [],
   "vfx": [],

@@ -23,6 +23,7 @@
 | `trail_probe.cpp` | 地面痕迹（ADR-031）：铺痕、成长、上限、减速、冰冻、翻倍伤害 |
 | `orbit_probe.cpp` | 火雨 `meteor` + 环绕小球 `orbit`（ADR-034）：落点、结算、槽位补充 |
 | `plate_probe.cpp` | 装甲板齐射 + 接触冷却（ADR-039）：齐射方向、射程、命中、补位、接触冷却 |
+| `beam_refract_probe.cpp` | 光束折射 + 余晖搬进被动（ADR-046）：`Arena::raycast` 对四壁/矩形/圆、总长守恒、逐段衰减、障碍挡光、被动余晖与老写法回退 |
 | `hook_probe.cpp` | 钩锁 `hook` + 眩晕（ADR-038）：飞行、咬住、拉拽、撞中结算、成长、打空减 CD、眩晕禁技能 |
 | `bestiary_probe.cpp` | ADR-040 的九个新块：虹吸 / 血债封顶 / 护膜 / 崩地 / 光束与灼烧带 / 地雷与连锁 / 回旋镖与接回 / 光环毒层与疫爆 / 落雷两种 / 定罪 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
@@ -50,6 +51,8 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 
 `Match` 现在会引用 `Meteor` / `Trail`，所以链 `Match.cpp` 的探针都要带上这两个；
 读 `content/` 的探针（`default_probe`、`editor_probe`）还要 `-Ithird_party` 找 nlohmann。
+`beam_refract_probe` 是例外：它要 `ContentPack::findSkill`（`content/ContentLoader.cpp`）和
+`userMapsRoot`（`content/MapWriter.cpp`），所以前面这两个文件也得编进去，并加 `-Ithird_party`。
 编辑器探针里 `editor_snap_probe` / `save_probe` 额外要 `-Isrc`：它们链 `src/editor/MapEditor.cpp`，
 而那份代码 include 的是私有头 `render/ui/*`（不在 `include/` 里，见 ADR-035）。
 `hazard_probe`（56 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`hook_probe`（22 项）、

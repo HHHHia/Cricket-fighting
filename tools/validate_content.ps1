@@ -246,6 +246,12 @@ if (Test-Path $SkillDir) {
         $gravity = Prop $d 'gravity'
         $omnipull = Prop $d 'omnipull'
         $trail = Prop $d 'trail'
+        if ($null -ne $trail) {
+            $trailStyle = Prop $trail 'style'
+            if ($null -ne $trailStyle -and $trailStyle -notin @('patch', 'shard')) {
+                Fail $src ("trail.style='{0}' 不合法（只有 patch / shard）" -f $trailStyle)
+            }
+        }
         $burst = Prop $d 'burst'
         $meteor = Prop $d 'meteor'
         $orbit = Prop $d 'orbit'
@@ -498,6 +504,8 @@ if (Test-Path $SkillDir) {
             InRange $beam 'width' 1 400 $src
             InRange $beam 'damage' 0 500 $src
             InRange $beam 'push' 0 1000 $src
+            InRange $beam 'segments' 1 6 $src
+            InRange $beam 'falloff' 0.01 1 $src
         }
         if ($null -ne $mine) {
             InRange $mine 'maxAlive' 1 8 $src
