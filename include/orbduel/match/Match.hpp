@@ -58,6 +58,10 @@ enum class TestDummyMode {
 // 环绕小球的槽位上限：内容里的 count / countMax 最多到这里（再多一颗球就挤成一圈糊了）。
 constexpr int kMaxOrbitSlots = 8;
 
+// 定罪标记的「不过期」哨兵（ADR-045）：被动款每步都会重新刷成这个值，
+// 倒计时逻辑照常减，永远减不完；渲染按「无限」处理（金环脉动而不是收圈）。
+constexpr float kMarkForever = 1.0e9f;
+
 // 贯穿（被动技能）：撞上不弹开、直接穿过并刮一次伤害；速度不够时退回普通碰撞。
 struct PierceMod {    float damage = 0.0f;    // 穿过一次掉多少血
     float minSpeed = 0.0f;  // 自身速度 ≥ 它才贯穿
@@ -199,14 +203,24 @@ struct Fighter {
     float poisonLeft = 0.0f; // 离开光环后清零倒计时
     float auraTick = 0.0f;   // 光环自己的叠层节拍
 
-    // 定罪标记（挂在受害者身上）
-    float markLeft = 0.0f;
-    float markScale = 1.0f;
+    // 定罪标记（挂在受害者身上；ADR-045）
+    float markLeft = 0.0f;        // 剩余时间；kMarkForever 表示不过期（被动款）
+    float markScale = 1.0f;       // 受到的伤害倍率
+    float markSlowScale = 1.0f;   // 速度倍率（每步写进 Body.speedScale）
+    float markDealtScale = 1.0f;  // 打「标记者这一方」时的伤害倍率
+    int markBy = -1;              // 谁定的罪（画连线 / 判队友）；-1 = 没被标记
+    // 被动定罪的日志节流：FFA 里目标会随距离来回换，不节流会把每步都刷一行
+    float markLogCd = 0.0f;
 
-    // 落雷（被动）：参数开局读一次
+    // 自己作为**被动**定罪的一方：参数开局读一次，之后每步重挑最近的 targets 个对手
+    MarkDef markDef{};
+    bool markEnabled = false;
+
+    // 落雷（被动 / 主动都走这里）：参数开局读一次
     StrikeDef strike{};
     bool strikeEnabled = false;
-    float strikeTimer = 0.0f;     // 距离下一次亮圈还有多久
+    bool strikeSelfTimed = true;  // true = 自己按 interval 循环（被动款）；false = 等主动施放
+    float strikeTimer = 0.0f;     // 距离下一次亮圈还有多久（只有被动款用）
     float strikeWarnLeft = 0.0f;  // 预警圈剩余时间
     Vec2 strikePos{};
 
@@ -436,6 +450,10 @@ private:
 
     // 落雷：计时 → 预警圈（可选跟人）→ 落地伤害。
     void updateStrike(int index, float dt, Body* bodies[]);
+
+    // 定罪标记（ADR-045）：被动款每步重挑最近的 targets 个对手、死了自动补位；
+    // 限时款倒计时；最后把 markSlowScale 写进 Body.speedScale。
+    void updateMarks(float dt, Body* bodies[]);
 
     // 一步之内的延迟伤害：先记「谁打谁多少」，步末统一走 applyDamage()。
     // 为什么：update() 是「按球序号逐球」结算的，同一步里两个球的效果本该同时发生；

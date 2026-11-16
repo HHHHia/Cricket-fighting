@@ -527,6 +527,27 @@ void drawStrikeWarning(Renderer& renderer, Vec2 pos, float radius, float ratio) 
     renderer.drawRing(pos, radius * ratio, 2.5f, Rgba{190, 220, 255, 210});
 }
 
+// 定罪（ADR-045）：审判 → 被标记者一条金色虚线，被标记者脚下再套一圈金环。
+// 虚线手工分段 —— SDL_Renderer 没有 dash 模式，一段一段画最直接。
+void drawCondemnLink(Renderer& renderer, Vec2 from, Vec2 to, float radius, float pulse) {
+    const Vec2 delta = to - from;
+    const float dist = lengthOf(delta);
+    if (dist < 1.0f) {
+        return;
+    }
+    const Vec2 dir = delta * (1.0f / dist);
+    const unsigned char lineAlpha = static_cast<unsigned char>(110.0f + 70.0f * pulse);
+    const float dash = 12.0f;
+    const float gap = 9.0f;
+    const float endLen = std::max(0.0f, dist - radius - 4.0f);
+    for (float s = 0.0f; s < endLen; s += dash + gap) {
+        const float e = std::min(endLen, s + dash);
+        renderer.drawLine(from + dir * s, from + dir * e, 2.0f, Rgba{255, 208, 100, lineAlpha});
+    }
+    renderer.drawRing(to, radius + 7.0f, 2.5f,
+                      Rgba{255, 208, 100, static_cast<unsigned char>(140.0f + 90.0f * pulse)});
+}
+
 // 血包（血管吸完掉在地上的）：深红底 + 亮红心 + 一圈虚边，和地雷区分开（地雷偏橙）
 void drawBloodPack(Renderer& renderer, const BloodPack& pack) {
     renderer.drawCircle(pack.pos, 18.0f, Rgba{200, 40, 70, 40});
@@ -2314,6 +2335,24 @@ int Game::run(const Options& options) {
                     renderer.drawRing(body->pos, body->radius + 2.0f, 2.5f,
                                       teamColor(fighter.team));
                 }
+            }
+
+            // 定罪（ADR-045）：被标记者脚下金环 + 审判到它一条金色虚线。
+            // 和队伍环一样画在身体循环之后 —— 身体循环三条绘制路径都会 continue。
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const Fighter& fighter = match.fighter(i);
+                const Body* body = world.body(fighter.bodyId);
+                if (body == nullptr || !body->active || !fighter.alive ||
+                    fighter.markLeft <= 0.0f || fighter.markBy < 0 ||
+                    fighter.markBy >= match.fighterCount()) {
+                    continue;
+                }
+                const Body* marker = world.body(match.fighter(fighter.markBy).bodyId);
+                if (marker == nullptr || !marker->active) {
+                    continue;
+                }
+                const float pulse = 0.5f + 0.5f * std::sin(match.elapsed() * 5.0f);
+                drawCondemnLink(renderer, marker->pos, body->pos, body->radius, pulse);
             }
 
             // 陨火天降：天上正在掉的火球（画在球之后 —— 它是从球上方砸下来的）

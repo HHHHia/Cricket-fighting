@@ -502,18 +502,20 @@ void testStrikeFollow() {
     check(std::fabs(d.harness.fighter(1).hp - 400.0f) < 0.01f, "落雷（不跟人）：跑开就躲掉");
 }
 
-// ---------------------------------------------------------------- 定罪
+// ---------------------------------------------------------------- 定罪（主动款）
 
 void testMark() {
     SkillDef skill = makeSkill("probe-mark", TriggerKind::Cooldown, 12.0f);
     skill.mark.enabled = true;
     skill.mark.seconds = 4.0f;
     skill.mark.damageScale = 1.2f;
+    skill.mark.targets = 1;
 
     Case c({skill});
     c.resetCooldowns();
     c.harness.step(1);
     check(c.harness.fighter(1).markLeft > 3.9f, "定罪：标记 4 秒");
+    check(c.harness.fighter(1).markBy == 0, "定罪：记下是谁标的（画连线用）");
 
     c.harness.match.applyDamage(c.harness.fighter(1).bodyId, 100.0f, true,
                                  DamageSource::Skill, c.harness.fighter(0).bodyId);
@@ -523,6 +525,109 @@ void testMark() {
     c.harness.match.applyDamage(c.harness.fighter(1).bodyId, 100.0f, true,
                                  DamageSource::Skill, c.harness.fighter(0).bodyId);
     check(std::fabs(c.harness.fighter(1).hp - (280.0f - 100.0f)) < 0.01f, "定罪：标记过期后恢复正常");
+}
+
+// ---------------------------------------------------------------- 定罪（被动款，ADR-045）
+
+// 5 个球：审判 + 4 个对手。最近 3 个被永久标记，第 4 个不标；被标的人倒下就立刻补位。
+void testCondemnPassive() {
+    SkillDef skill = makeSkill("probe-condemn", TriggerKind::Passive, 0.0f);
+    skill.mark.enabled = true;
+    skill.mark.seconds = 0.0f;  // 0 = 不过期
+    skill.mark.damageScale = 1.1f;
+    skill.mark.targets = 3;
+    skill.mark.slowScale = 0.7f;
+    skill.mark.dealtScale = 0.7f;
+
+    ContentPack pack;
+    CharacterDef judge = makeCharacter("probe-judge", 24.0f, 300.0f, {skill.id});
+    pack.skills.push_back(skill);
+    CharacterDef f1 = makeCharacter("probe-f1", 22.0f, 300.0f, {});
+    CharacterDef f2 = makeCharacter("probe-f2", 22.0f, 300.0f, {});
+    CharacterDef f3 = makeCharacter("probe-f3", 22.0f, 300.0f, {});
+    CharacterDef f4 = makeCharacter("probe-f4", 22.0f, 300.0f, {});
+
+    Harness h;
+    h.match.setup({&judge, &f1, &f2, &f3, &f4}, h.map, pack, h.rng);
+    h.match.start();
+    // 距离：100 / 200 / 300 / 400 / 500，按远近排 f1 < f2 < f3 < f4
+    Body* judgeBody = h.world.body(h.match.fighter(0).bodyId);
+    if (judgeBody != nullptr) {
+        judgeBody->pos = Vec2{100.0f, 360.0f};
+        judgeBody->vel = Vec2{0.0f, 0.0f};
+    }
+    for (int k = 0; k < 4; ++k) {
+        Body* body = h.world.body(h.match.fighter(k + 1).bodyId);
+        if (body != nullptr) {
+            body->pos = Vec2{200.0f + 100.0f * static_cast<float>(k), 360.0f};
+            body->vel = Vec2{0.0f, 0.0f};
+        }
+    }
+
+    h.step(2);
+    check(h.match.fighter(1).markLeft > 1.0f, "被动定罪：最近的对手被标");
+    check(h.match.fighter(2).markLeft > 1.0f, "被动定罪：第 2 近也被标");
+    check(h.match.fighter(3).markLeft > 1.0f, "被动定罪：第 3 近也被标");
+    check(h.match.fighter(4).markLeft <= 0.0f, "被动定罪：第 4 近不标（上限 3 个）");
+    check(h.match.fighter(1).markBy == 0, "被动定罪：记下标记者");
+
+    check(std::fabs(h.world.body(h.match.fighter(1).bodyId)->speedScale - 0.7f) < 0.001f,
+          "被动定罪：被标记者位移倍率 0.7");
+    check(std::fabs(h.world.body(h.match.fighter(4).bodyId)->speedScale - 1.0f) < 0.001f,
+          "被动定罪：没被标的速度不变");
+
+    // 出伤减益：被标记者打审判只吃 70%
+    const float hpBefore = h.match.fighter(0).hp;
+    h.match.applyDamage(h.match.fighter(0).bodyId, 100.0f, true, DamageSource::Skill,
+                        h.match.fighter(1).bodyId);
+    check(std::fabs(hpBefore - h.match.fighter(0).hp - 70.0f) < 0.01f,
+          "被动定罪：被标记者打审判 -30%");
+
+    // 打第三方：既不在审判队里、也不被标 —— 照常满伤害
+    const float thirdHp = h.match.fighter(4).hp;
+    h.match.applyDamage(h.match.fighter(4).bodyId, 100.0f, true, DamageSource::Skill,
+                        h.match.fighter(1).bodyId);
+    check(std::fabs(thirdHp - h.match.fighter(4).hp - 100.0f) < 0.01f,
+          "被动定罪：打第三方不打折");
+
+    // 补位：杀掉 f1，第 4 近的 f4 立刻补上
+    h.match.applyDamage(h.match.fighter(1).bodyId, 9999.0f, true, DamageSource::Skill,
+                        h.match.fighter(0).bodyId);
+    h.step(2);
+    check(h.match.fighter(4).markLeft > 1.0f, "被动定罪：有人倒下，第 4 近自动补位");
+    check(h.match.fighter(4).markBy == 0, "被动定罪：补位后标记者仍是审判");
+}
+
+// ---------------------------------------------------------------- 落雷（主动款，ADR-045）
+
+void testStrikeActive() {
+    SkillDef skill = makeSkill("probe-strike-active", TriggerKind::Cooldown, 6.0f);
+    skill.strike.enabled = true;
+    skill.strike.warnTime = 0.5f;
+    skill.strike.radius = 90.0f;
+    skill.strike.damage = 16.0f;
+    skill.strike.follow = false;
+
+    Case c({skill});
+    Vec2 pos{};
+    float radius = 0.0f;
+    float ratio = 0.0f;
+    c.harness.seconds(1.0f);
+    check(!c.harness.match.strikeWarning(0, pos, radius, ratio),
+          "落雷（主动）：冷却还没好，不亮圈");
+
+    c.resetCooldowns();
+    c.harness.step(1);
+    check(c.harness.match.strikeWarning(0, pos, radius, ratio),
+          "落雷（主动）：冷却好立刻亮圈");
+
+    c.harness.seconds(0.55f);
+    check(std::fabs(c.harness.fighter(1).hp - (400.0f - 16.0f)) < 0.5f,
+          "落雷（主动）：预警结束砸 16");
+
+    c.harness.step(1);
+    check(!c.harness.match.strikeWarning(0, pos, radius, ratio),
+          "落雷（主动）：砸完就收圈，等下一次冷却");
 }
 
 // ---------------------------------------------------------------- 被动地雷（ADR-044）
@@ -701,7 +806,9 @@ int main() {
     testBoomerangBlocked();
     testAuraAndDetonate();
     testStrikeFollow();
+    testStrikeActive();
     testMark();
+    testCondemnPassive();
     testPassiveMine();
     testMissile();
     testMissileRepel();

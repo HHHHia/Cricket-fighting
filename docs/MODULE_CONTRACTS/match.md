@@ -27,7 +27,7 @@
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
-| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark/missile）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
+| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark/missile/strike）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
 | `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`setSettings(HazardSettings)`、`reset(seed)`、`update(dt, elapsed, arena, targets, count)`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`spawnsLeft()`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[kMaxFighters], inward }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 | `match/Trail.hpp` | `TrailField::clear()`、`reset()`、`attachSource(owner, const SkillDef*)`、`update(dt, elapsed, bodies, count)`、`castPatch(owner, pos, elapsed, const SkillDef*)`、`covering(owner, pos, bodyRadius, selfClaim)`、`patches()`；`TrailPatch{ pos, radius, life, left, age, owner, source, permanent, spec }` |
 | `match/Meteor.hpp` | `MeteorField::clear()`、`cast(owner, const MeteorDef&, const Rect& field, Rng&)`、`update(dt)`、`rocks()`、`landed()`；`MeteorRock{ pos, radius, damage, selfHeal, fall, left, owner }` |
@@ -216,13 +216,13 @@
     `siphon` 每个命中目标各回一次 `selfHeal`；`slam` 前摇期间清零速度并进 CD（被撞打断），
     放大只改 `Body.radius`、到点还原；`beam` 用点到线段距离判定，灼烧带复用 `TrailField::castPatch()`；
     `mine` 只被对手点火，`maxAlive` 超了拆最老的；`boomerang` 命中即折返、接回返 CD、撞障碍消失；
-    `detonate` 按 `min(毒层, maxStacks)` 结算后清空；`mark` 只放大非环境伤害。
+    `detonate` 按 `min(毒层, maxStacks)` 结算后清空；`mark` 放大非环境伤害 + 减速 + 压制出伤（ADR-045）。
 65. 毒层（`Fighter.poisonStacks`）挂在受害者身上，`aura` 每 `stackInterval` 秒叠一层；
     离开所有光环 `stackClear` 秒后清零。**不许**把毒层挂在施法者身上（FFA 里分不清谁叠的）。
-66. `applyDamage()` 的第 5 个参数 `sourceBodyId` 只用于**吸血归属**：撞击 / 缩圈 / 随机事件传 -1，
-    所以它们不给吸血供血；吸血回血直接改 `Fighter.hp`，不经过 `applyDamage()`（不递归）。
-    技能伤害一律要传施法者的 `bodyId`（orbit 贴身、burst、meteor、hook、plate 也算），否则
-    「血债」这种常驻吸血只对一部分技能生效。
+66. `applyDamage()` 的第 5 个参数 `sourceBodyId` 用于**吸血归属**与**定罪压制**（ADR-045）：撞击 / 缩圈 /
+    随机事件传 -1 就没有归属，所以它们不给吸血供血、也不吃压制减伤；技能伤害一律要传施法者的
+    `bodyId`，否则「血债」这种常驻吸血只对一部分技能生效。吸血回血直接改 `Fighter.hp`，
+    不经过 `applyDamage()`（不递归）。
 67. `strike` 的预警圈是纯视觉；伤害只看 `warnTime` 到点那一帧的圆（`follow` 时圆心每步跟着对手）。
     地雷 / 回旋镖 / 光束都不进物理。
 68. **同一步的效果不分先后**：`update()` 是按球序号逐球结算的，所以新原语（siphon / slam / beam /
@@ -251,6 +251,17 @@
 73. 混沌碰撞（`SkillDef::chaos`，ADR-044）：`Match::onEvent()` 收到 `WallBounce` / `Hit` 之后，
     把该球的**速度方向**旋转 `rng.range(-jitterDeg, +jitterDeg)`（模长不变），`affectWall` / `affectBall`
     分开开关。它只改施法者自己，不改对手；因为事件在步末派发，观感是「撞完才拐弯」。
+74. 定罪标记（`SkillDef::mark`，ADR-045）：标记是**挂在受害者身上**的
+    `Fighter::markLeft / markScale / markSlowScale / markDealtScale / markBy`。
+    主动款在 `castActiveBlock()` 里一次性标记最近 `targets` 个；被动款由 `Match::updateMarks()`
+    每步重挑「最近的 `targets` 个存活对手」，被换掉 / 阵亡的自动摘标记（无状态、天然补位）。
+    `seconds = 0` 用 `kMarkForever = 1e9` 表示不过期。
+75. `updateMarks()` 必须在 `Body.speedScale` 上落减速（`World::step()` 只缩位移、不改 `vel`），
+    并且**每个带标记的球都要每步重写** `speedScale`；标记结束时必须还原成 1.0，否则减速会残留。
+76. `applyDamage()` 的 `sourceBodyId` 现在有两个用途：吸血归属，以及**定罪压制** ——
+    受害者属于「标记者所在队伍」时，出伤方的 `markDealtScale` 会乘进来。所以撞击 / 冲刺 /
+    贯穿 / 引力井**都必须传出伤方 `bodyId`**（以前只有技能伤害带），否则减伤只对一半伤害生效。
+    环境伤害（缩圈 / 随机事件 / 压碎 / 自伤）没有归属，天然不吃压制。
 
 ## 禁止
 

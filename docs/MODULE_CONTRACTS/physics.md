@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, phasePush, ghost, active }` |
+| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, speedScale, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
 | `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()`、`ignorePair(a, b, ignore)` |
@@ -50,6 +50,9 @@
     这是给 `match` 的血管连接用的（ADR-042）：两球要硬连在一起，不能再被弹性碰撞弹开或互吃撞击伤害。
     物理层不知道「血管」是什么，只是照着开关执行。
 14. 配对透明**不影响** `phasePush` / `ghost` 的判定顺序：忽略检查在碰撞检测之前，两者不会叠加出怪行为。
+15. `Body.speedScale`（默认 1.0）只缩**位移**：`step()` 里 `pos += vel × speedScale × dt`，
+    `vel` 本身不动 —— 所以撞人 / 反弹仍按真实速度结算。谁开这个开关由 `match` 每步写入
+    （定罪标记的减速，ADR-045）。
 
 ## 禁止
 

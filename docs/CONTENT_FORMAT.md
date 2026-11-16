@@ -514,10 +514,10 @@ content/
 | `mine` | 主动 | 脚下埋雷；对手踩进来才点火，爆炸可连锁 |
 | `boomerang` | 主动 | 飞出去再飞回来，去程/回程各结算一次 |
 | `detonate` | 主动 | 引爆对手身上的毒层（毒层来自 `aura`） |
-| `mark` | 主动 | 标记对手，期间它受到的伤害放大 |
+| `mark` | 主动 / 被动 | 标记最近的 N 个对手：易伤 + 减速 + 压制（ADR-045） |
 | `missile` | 主动 | 在对手周围撒一圈导弹：每枚独立预警、落地伤害，**会砸到自己** |
 | `aura` | 被动 | 每秒磨血 + 叠毒层 |
-| `strike` | 被动 | 定时在对手脚下亮预警圈，到时落雷 |
+| `strike` | 被动 / 主动 | 在对手脚下亮预警圈，到时落雷 |
 | `chaos` | 被动 | 每次撞墙 / 撞球之后，自己的速度方向随机偏一点 |
 
 ```json
@@ -533,7 +533,8 @@ content/
               "stackClear": 2.0 },
 "detonate": { "radius": 200.0, "damagePerStack": 8.0, "maxStacks": 4 },
 "strike":   { "interval": 5.0, "warnTime": 0.8, "radius": 90.0, "damage": 28.0, "follow": true },
-"mark":     { "seconds": 4.0, "damageScale": 1.2 },
+"mark":     { "seconds": 4.0, "damageScale": 1.2, "targets": 1, "slowScale": 1.0,
+              "dealtScale": 1.0 },
 "missile":  { "count": 16, "spread": 3.0, "fallTime": 1.0, "radius": 90.0, "damage": 30.0,
               "selfDamageScale": 0.75, "areaRadius": 380.0, "center": "foe",
               "repelSpeed": 700.0, "repelOnce": true },
@@ -555,7 +556,12 @@ content/
 | `aura` | 被动：每秒 `dps` 磨血；每 `stackInterval` 秒叠 1 层毒（上限 `stackMax`）；离开光环 `stackClear` 秒后毒层清零 |
 | `detonate` | 每个对手按 `min(毒层, maxStacks) × damagePerStack` 结算，引爆后清空 |
 | `strike.follow` | `true` = 预警圈跟着对手走（跑不掉）；`false` = 钉在亮圈的位置（能躲） |
-| `mark.damageScale` | 1.2 = +20%；只放大**非环境伤害**（和冰冻同一条口径） |
+| `strike.interval` | **只有被动款用**：自己按它循环；主动款由 `trigger.cooldown` 限频 |
+| `mark.seconds` | 标记持续秒数；**`0` = 不过期**（被动款：每步重挑最近的目标，倒下自动补位） |
+| `mark.targets` | 同时标几个人（1~8，默认 1）：每步取最近的 N 个存活对手，被换掉的自动摘标记 |
+| `mark.damageScale` | 1.1 = 被标记者受到的非环境伤害 +10%；只放大**非环境伤害**（和冰冻同一条口径） |
+| `mark.slowScale` | 被标记者**位移**的倍率（0.7 = 慢 30%）：只缩移动，不改 `vel`，撞人能量照旧 |
+| `mark.dealtScale` | 被标记者打「标记者及其队友」时的伤害倍率（0.7 = 少 30%）；打第三方照常 |
 | `missile.center` | 圈的圆心：`foe`（施放瞬间对手的位置）/ `self` / `midpoint`（两者中点） |
 | `missile.areaRadius` | 落点圈的半径，也是「只对施法者生效的墙」的半径；被场地短边的一半夹住 |
 | `missile.selfDamageScale` | 砸到自己时按 `damage × 本值` 掉血（0 = 不自伤，1 = 和对手同伤） |
@@ -566,10 +572,12 @@ content/
 
 硬规则：
 
-- 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark` / `missile`，
+- 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `missile`，
   以及 §2.15 的 `vessel`）算「主动技能」，占「每个角色最多 1 个主动」的名额；
   `aura` / `strike` / `pack` / `chaos` 是常驻被动，不占名额。
-- **`mine` 是例外**（ADR-044）：它既能配 `cooldown`（主动埋雷），也能配 `passive`（定时自动埋，工兵就是这么做的）。
+- **`mine` 和 `mark` 是例外**：两者都能配 `cooldown`，也能配 `passive`
+  （`mine` = 定时自动埋，ADR-044；`mark` = 常驻标人、每步重挑最近 N 个，ADR-045）。
+  `strike` 反过来也能做成主动（配 `cooldown`）：`judgment` 就是这么用的。
   `chaos` 只能配 `passive`，`missile` 只能配 `cooldown`。
 - **伤害归属**：`applyDamage(..., sourceBodyId)` 多了一个可选的「谁打的」。吸血只认带归属的伤害；
   撞击 / 缩圈 / 随机事件没有归属，不会给吸血供血。

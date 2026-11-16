@@ -538,6 +538,11 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.mark.enabled = true;
             def.mark.seconds = readFloat(block, "seconds", 4.0f);
             def.mark.damageScale = readFloat(block, "damageScale", 1.2f);
+            // ADR-045：targets = 同时标几个人；slowScale = 被标记者速度倍率；
+            // dealtScale = 被标记者打「标记者这一方」时的伤害倍率。
+            def.mark.targets = readInt(block, "targets", 1);
+            def.mark.slowScale = readFloat(block, "slowScale", 1.0f);
+            def.mark.dealtScale = readFloat(block, "dealtScale", 1.0f);
         }
 
         if (root.contains("modifiers") && root["modifiers"].is_array()) {
@@ -588,14 +593,19 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
 
         // 这些是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
         // 地雷是例外：既可主动施放（cooldown），也可做成常驻被动（ADR-044）。
+        // 定罪也是例外：被动款常驻标人（ADR-045，审判的定罪）。
         // 混沌碰撞是纯被动：只认 passive（它是「碰撞之后改速度」，没有施放动作）。
         if ((def.siphon.enabled || def.vessel.enabled || def.slam.enabled || def.beam.enabled ||
-             def.boomerang.enabled || def.detonate.enabled || def.mark.enabled ||
-             def.missile.enabled) &&
+             def.boomerang.enabled || def.detonate.enabled || def.missile.enabled) &&
             def.trigger.kind != TriggerKind::Cooldown) {
             addIssue(issues, IssueSeverity::Error, def.sourceFile,
-                     "siphon / vessel / slam / beam / boomerang / detonate / mark / missile "
+                     "siphon / vessel / slam / beam / boomerang / detonate / missile "
                      "只能配 trigger.kind = cooldown");
+        }
+        if (def.mark.enabled && def.trigger.kind != TriggerKind::Cooldown &&
+            def.trigger.kind != TriggerKind::Passive) {
+            addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                     "mark 只能配 trigger.kind = cooldown 或 passive");
         }
         if (def.mine.enabled && def.trigger.kind != TriggerKind::Cooldown &&
             def.trigger.kind != TriggerKind::Passive) {
@@ -687,9 +697,25 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
                          "strike.interval / warnTime / radius 必须大于 0");
             }
         }
-        if (def.mark.enabled && (def.mark.seconds <= 0.0f || def.mark.damageScale <= 0.0f)) {
-            addIssue(issues, IssueSeverity::Error, def.sourceFile,
-                     "mark.seconds / damageScale 必须大于 0");
+        if (def.mark.enabled) {
+            // ADR-045：seconds = 0 合法（不过期，被动款）；active 款靠 trigger.cooldown 限频。
+            if (def.mark.seconds < 0.0f || def.mark.damageScale <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "mark.seconds 不能为负 / damageScale 必须大于 0");
+            }
+            if (def.mark.targets < 1 || def.mark.targets > 8) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "mark.targets 落在 1~8");
+            }
+            if (def.mark.slowScale < 0.0f || def.mark.slowScale > 1.0f ||
+                def.mark.dealtScale < 0.0f || def.mark.dealtScale > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "mark.slowScale / dealtScale 落在 [0, 1]");
+            }
+            if (def.trigger.kind == TriggerKind::Passive && def.mark.seconds > 0.0f) {
+                addIssue(issues, IssueSeverity::Warning, def.sourceFile,
+                         "被动定罪会每步重挑目标，mark.seconds 不生效（写 0 更清楚）");
+            }
         }
 
         if (def.trail.enabled) {

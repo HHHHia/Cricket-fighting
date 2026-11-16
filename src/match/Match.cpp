@@ -371,12 +371,21 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 fighter.aura = skill->aura;
                 fighter.auraEnabled = true;
             }
-            // 落雷（被动）：开局读一次参数，第一发从 interval 之后开始
+            // 落雷：开局读一次参数。被动款第一发从 interval 之后开始；主动款只等冷却，
+            // 预警由 castActiveBlock() 点着（ADR-045：审判把落雷改成主动）。
             if (skill->strike.enabled && !fighter.strikeEnabled) {
                 fighter.strike = skill->strike;
                 fighter.strikeEnabled = true;
-                fighter.strikeTimer = skill->strike.interval;
+                fighter.strikeSelfTimed = skill->trigger.kind != TriggerKind::Cooldown;
+                fighter.strikeTimer =
+                    fighter.strikeSelfTimed ? skill->strike.interval : 0.0f;
                 fighter.strikeWarnLeft = 0.0f;
+            }
+            // 定罪（被动款）：开局读一次参数，之后每步重挑最近的 targets 个对手
+            if (skill->mark.enabled && skill->trigger.kind == TriggerKind::Passive &&
+                !fighter.markEnabled) {
+                fighter.markDef = skill->mark;
+                fighter.markEnabled = true;
             }
             // 回旋镖：记下定义（接回来要按比例缩冷却）与参数
             if (skill->boomerang.enabled && fighter.boomerangSkill == nullptr) {
@@ -589,10 +598,10 @@ void Match::update(float dt) {
                 fighter.lifestealHealed = 0.0f;
             }
         }
-        if (fighter.markLeft > 0.0f) {
-            fighter.markLeft = std::max(0.0f, fighter.markLeft - dt);
-        }
     }
+
+    // 定罪（ADR-045）：被动款在这里重挑目标、限时款在这里倒计时，最后把减速写进 Body
+    updateMarks(dt, bodies);
 
     // 万向天引：范围内持续吸力 + 场内掉血 + 到点爆炸。爆炸之后才进冷却（冷却在 SkillSystem 里设）。
     for (int i = 0; i < count_; ++i) {
@@ -618,7 +627,8 @@ void Match::update(float dt) {
                 const float ratio = 1.0f - dist / field.radius;
                 const float dps = field.dpsEdge + (field.dpsCenter - field.dpsEdge) * ratio;
                 if (dps > 0.0f) {
-                    applyDamage(fighters_[foeIndex].bodyId, dps * dt, true);
+                    applyDamage(fighters_[foeIndex].bodyId, dps * dt, true,
+                                DamageSource::Skill, fighters_[i].bodyId);
                 }
             }
         }
@@ -1750,7 +1760,8 @@ void Match::onEvent(const Event& event) {
         const int other = i == 0 ? victimIndex : attackerIndex;
         float ramScale = 0.0f;
         if (skills_[actor].consumeRam(ramScale)) {
-            applyDamage(fighters_[other].bodyId, ramScale * event.value, true);
+            applyDamage(fighters_[other].bodyId, ramScale * event.value, true,
+                        DamageSource::Impact, fighters_[actor].bodyId);
         }
     }
 
@@ -1762,7 +1773,8 @@ void Match::onEvent(const Event& event) {
         if (body == nullptr || body->phasePush <= 0.0f || fighters_[actor].pierce.damage <= 0.0f) {
             continue;
         }
-        applyDamage(fighters_[other].bodyId, fighters_[actor].pierce.damage, true);
+        applyDamage(fighters_[other].bodyId, fighters_[actor].pierce.damage, true,
+                    DamageSource::Impact, fighters_[actor].bodyId);
     }
 
     // 撞上就算打断蓄力：不看这一下掉了多少血（碰撞伤害可能被数据关成 0）
@@ -1812,7 +1824,9 @@ void Match::onEvent(const Event& event) {
             rule_->onHit(fighter.bodyId, fighters_[k == 0 ? victimIndex : attackerIndex].bodyId,
                          damage);
         }
-        applyDamage(fighter.bodyId, damage, true);
+        // 归属：挨打的是 i，出手的是另一个 —— 定罪减伤要靠这个 id 找到「谁打的」
+        applyDamage(fighter.bodyId, damage, true, DamageSource::Impact,
+                    fighters_[k == 0 ? victimIndex : attackerIndex].bodyId);
     }
 
     // 混沌碰撞（ADR-044）：撞球那一下之后，两个球各自按自己的被动偏一下方向。
@@ -1887,6 +1901,22 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         // 定罪：被标记的目标受到的非环境伤害放大
         if (source != DamageSource::Environment && fighter.markLeft > 0.0f) {
             amount *= std::max(0.0f, fighter.markScale);
+        }
+        // 定罪（ADR-045）：被标记的一方出手时，打「标记者这一方」（自己 + 队友）伤害打折。
+        // 只看带归属的伤害：撞击 / 技能都传 sourceBodyId，缩圈 / 随机事件本来就没有归属。
+        if (source != DamageSource::Environment && sourceBodyId >= 0) {
+            for (int s = 0; s < count_; ++s) {
+                if (fighters_[s].bodyId != sourceBodyId) {
+                    continue;
+                }
+                const Fighter& attacker = fighters_[s];
+                if (attacker.markLeft > 0.0f && attacker.markBy >= 0 &&
+                    attacker.markBy < count_ &&
+                    fighter.team == fighters_[attacker.markBy].team) {
+                    amount *= clampf(attacker.markDealtScale, 0.0f, 1.0f);
+                }
+                break;
+            }
         }
 
         float remaining = amount;
@@ -2396,6 +2426,21 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
     }
     dir = normalized(dir);
 
+    // ---- 落雷：亮预警圈，warnTime 之后砸（主动款：冷却由 SkillSystem 管，ADR-045）----
+    if (def.strike.enabled) {
+        if (me.strikeWarnLeft > 0.0f) {
+            return;
+        }
+        const int foe = opponentOf(index);
+        if (foe >= 0) {
+            me.strikePos = bodies[foe]->pos;
+            me.strikeWarnLeft = std::max(0.05f, def.strike.warnTime);
+            log::info("judgment warn: fighter " + std::to_string(index) + " at " +
+                      std::to_string(static_cast<int>(elapsed_)) + "s");
+        }
+        return;
+    }
+
     // ---- 导弹弹幕：以对手（/ 自己 / 中点）为圆心撒一圈巡航导弹（ADR-044）----
     if (def.missile.enabled) {
         castMissile(index, def, bodies);
@@ -2599,15 +2644,50 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
         return;
     }
 
-    // ---- 定罪：标记最近的对手 ----
+    // ---- 定罪（主动款）：标记最近的 targets 个对手 ----
     if (def.mark.enabled) {
-        const int foe = opponentOf(index);
-        if (foe >= 0) {
-            fighters_[foe].markLeft = def.mark.seconds;
-            fighters_[foe].markScale = def.mark.damageScale;
-            log::info("condemn: fighter " + std::to_string(index) + " -> " +
-                      std::to_string(foe));
+        int chosen[kMaxFighters] = {};
+        int chosenCount = 0;
+        const int want = std::max(1, std::min(def.mark.targets, kMaxFighters));
+        for (int round = 0; round < want; ++round) {
+            int best = -1;
+            float bestDist = 0.0f;
+            for (int j = 0; j < count_; ++j) {
+                if (j == index || !fighters_[j].alive || fighters_[j].team == me.team) {
+                    continue;
+                }
+                bool taken = false;
+                for (int c = 0; c < chosenCount; ++c) {
+                    if (chosen[c] == j) {
+                        taken = true;
+                    }
+                }
+                if (taken) {
+                    continue;
+                }
+                const float dist = lengthOf(bodies[j]->pos - self.pos);
+                if (best < 0 || dist < bestDist) {
+                    best = j;
+                    bestDist = dist;
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            chosen[chosenCount] = best;
+            ++chosenCount;
         }
+        for (int c = 0; c < chosenCount; ++c) {
+            Fighter& victim = fighters_[chosen[c]];
+            victim.markLeft =
+                def.mark.seconds > 0.0f ? def.mark.seconds : kMarkForever;
+            victim.markScale = def.mark.damageScale;
+            victim.markSlowScale = def.mark.slowScale;
+            victim.markDealtScale = def.mark.dealtScale;
+            victim.markBy = index;
+        }
+        log::info("condemn: fighter " + std::to_string(index) + " targets=" +
+                  std::to_string(chosenCount));
         return;
     }
 }
@@ -2984,6 +3064,114 @@ void Match::updateAura(float dt, Body* bodies[]) {
     }
 }
 
+// 摘掉一个人身上的定罪标记（ADR-045）。标记是「挂在受害者身上」的，
+// 清的时候三份倍率要一起还原，否则减速 / 减伤会残留。
+static void clearCondemnMark(Fighter& fighter) {
+    fighter.markLeft = 0.0f;
+    fighter.markScale = 1.0f;
+    fighter.markSlowScale = 1.0f;
+    fighter.markDealtScale = 1.0f;
+    fighter.markBy = -1;
+}
+
+void Match::updateMarks(float dt, Body* bodies[]) {
+    // 1) 被动定罪：每步让「最近的 targets 个活着的对手」挂着标记。
+    //    被标的人死了 / 被别人挤进前三时，这里会把旧标记摘掉 —— 所以不需要单独的「补位」逻辑。
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive || !me.markEnabled) {
+            continue;
+        }
+        if (me.markLogCd > 0.0f) {
+            me.markLogCd = std::max(0.0f, me.markLogCd - dt);
+        }
+        int chosen[kMaxFighters] = {};
+        int chosenCount = 0;
+        const int want = std::max(1, std::min(me.markDef.targets, kMaxFighters));
+        for (int round = 0; round < want; ++round) {
+            int best = -1;
+            float bestDist = 0.0f;
+            for (int j = 0; j < count_; ++j) {
+                if (j == i || !fighters_[j].alive || fighters_[j].team == me.team) {
+                    continue;
+                }
+                bool taken = false;
+                for (int c = 0; c < chosenCount; ++c) {
+                    if (chosen[c] == j) {
+                        taken = true;
+                    }
+                }
+                if (taken) {
+                    continue;
+                }
+                const float dist = lengthOf(bodies[j]->pos - bodies[i]->pos);
+                if (best < 0 || dist < bestDist) {
+                    best = j;
+                    bestDist = dist;
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            chosen[chosenCount] = best;
+            ++chosenCount;
+        }
+
+        for (int j = 0; j < count_; ++j) {
+            if (j == i || fighters_[j].team == me.team) {
+                continue;
+            }
+            Fighter& victim = fighters_[j];
+            bool keep = false;
+            for (int c = 0; c < chosenCount; ++c) {
+                if (chosen[c] == j) {
+                    keep = true;
+                }
+            }
+            if (keep) {
+                // 只在「这个人原本没被任何人标」时打一行，并给每个标记者 1 秒节流：
+                // FFA 里目标会随距离来回换，不节流会把日志刷爆（8 球实测 20 秒 45 行）。
+                if (victim.markLeft <= 0.0f && me.markLogCd <= 0.0f) {
+                    me.markLogCd = 1.0f;
+                    log::info("condemn: fighter " + std::to_string(i) + " -> " +
+                              std::to_string(j));
+                }
+                victim.markLeft =
+                    me.markDef.seconds > 0.0f ? me.markDef.seconds : kMarkForever;
+                victim.markScale = me.markDef.damageScale;
+                victim.markSlowScale = me.markDef.slowScale;
+                victim.markDealtScale = me.markDef.dealtScale;
+                victim.markBy = i;
+            } else if (victim.markBy == i) {
+                clearCondemnMark(victim);
+            }
+        }
+    }
+
+    // 2) 限时款倒计时（kMarkForever 每步减 1/120 秒，永远减不完）
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.markLeft <= 0.0f) {
+            continue;
+        }
+        fighter.markLeft = std::max(0.0f, fighter.markLeft - dt);
+        if (fighter.markLeft <= 0.0f) {
+            clearCondemnMark(fighter);
+        }
+    }
+
+    // 3) 减速：只缩位移（Body.speedScale），vel 本身不动 —— 撞人时按真实速度结算
+    for (int i = 0; i < count_; ++i) {
+        Body* body = bodies[i];
+        if (body == nullptr) {
+            continue;
+        }
+        const Fighter& fighter = fighters_[i];
+        body->speedScale =
+            fighter.markLeft > 0.0f ? clampf(fighter.markSlowScale, 0.0f, 1.0f) : 1.0f;
+    }
+}
+
 void Match::updateStrike(int index, float dt, Body* bodies[]) {
     Fighter& me = fighters_[index];
     if (!me.alive || !me.strikeEnabled) {
@@ -3017,8 +3205,16 @@ void Match::updateStrike(int index, float dt, Body* bodies[]) {
             event.pos = me.strikePos;
             event.value = me.strike.radius;
             events_.publish(event);
-            me.strikeTimer = me.strike.interval;
+            // 主动款由冷却驱动（SkillSystem 里已经进 CD），这里不再自己排下一发
+            if (me.strikeSelfTimed) {
+                me.strikeTimer = me.strike.interval;
+            }
         }
+        return;
+    }
+
+    // 主动款：预警结束就等下一次 cast，不自己倒数（ADR-045）
+    if (!me.strikeSelfTimed) {
         return;
     }
 

@@ -447,9 +447,14 @@ if (Test-Path $SkillDir) {
         # ---- ADR-040 的九个新块 + ADR-042 的血管 / 血包 + ADR-044 的导弹 / 混沌 ----
         if (($null -ne $siphon -or $null -ne $vessel -or $null -ne $slam -or $null -ne $beam -or
              $null -ne $boomerang -or $null -ne $detonate -or
-             $null -ne $mark -or $null -ne $missile) -and
+             $null -ne $missile) -and
             $SkillTriggerKinds[$id] -ne 'cooldown') {
-            Fail $src "siphon/vessel/slam/beam/boomerang/detonate/mark/missile 只能配 trigger.kind = cooldown"
+            Fail $src "siphon/vessel/slam/beam/boomerang/detonate/missile 只能配 trigger.kind = cooldown"
+        }
+        # 定罪也能做常驻被动（ADR-045：审判的定罪永久标最近的 3 个对手）
+        if ($null -ne $mark -and $SkillTriggerKinds[$id] -ne 'cooldown' -and
+            $SkillTriggerKinds[$id] -ne 'passive') {
+            Fail $src "mark 只能配 trigger.kind = cooldown 或 passive"
         }
         # 地雷既可以主动施放，也可以做常驻被动（ADR-044 把工兵的地雷改成了被动）
         if ($null -ne $mine -and $SkillTriggerKinds[$id] -ne 'cooldown' -and
@@ -547,8 +552,16 @@ if (Test-Path $SkillDir) {
             InRange $strike 'damage' 0 500 $src
         }
         if ($null -ne $mark) {
-            InRange $mark 'seconds' 0.1 60 $src
+            # ADR-045：seconds = 0 表示「不过期」（被动款每步重刷目标），所以下限是 0 不是 0.1
+            $markSeconds = Prop $mark 'seconds'
+            if ($null -ne $markSeconds -and
+                ([double]$markSeconds -lt 0 -or [double]$markSeconds -gt 60)) {
+                Fail $src ("mark.seconds={0} 超出范围 [0, 60]（0 = 不过期）" -f $markSeconds)
+            }
             InRange $mark 'damageScale' 1 5 $src
+            InRange $mark 'targets' 1 8 $src
+            InRange $mark 'slowScale' 0 1 $src
+            InRange $mark 'dealtScale' 0 1 $src
         }
 
         $vfxs = ArrOf $d 'vfx'

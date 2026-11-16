@@ -2,9 +2,9 @@
   "format": 1,
   "id": "condemn",
   "name": { "en": "Condemn", "zh": "定罪" },
-  "desc": {"en": "Marks the foe for 3 s. Every hit it takes while marked deals 10% more damage.", "zh": "标记对手 3 秒；标记期间它受到的任何伤害都 +10%。"},
-  "trigger": { "kind": "cooldown", "cooldown": 16.0 },
-  "mark": { "seconds": 3.0, "damageScale": 1.1 },
+  "desc": {"en": "Permanently condemns the 3 nearest foes (a new one takes over when one dies): their damage to your team -30%, their speed -30%, and damage they take +10%.", "zh": "永久标记最近的 3 个对手（有人倒下就自动换人）：它们对你这一方造成的伤害 -30%、移动速度 -30%、受到的伤害 +10%。"},
+  "trigger": { "kind": "passive" },
+  "mark": { "seconds": 0, "damageScale": 1.1, "targets": 3, "slowScale": 0.7, "dealtScale": 0.7 },
   "modifiers": [],
   "vfx": [],
   "priority": 10

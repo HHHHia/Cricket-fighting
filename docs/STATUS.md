@@ -969,3 +969,39 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 被动地雷**没有施放动作**，所以「第三颗顶掉最老那颗」在画面上完全不可见（和原主动版一样）。
 - `chaos` 会让球更容易在墙角反复擦；兜底是地图的 `physics.escape`。控制组（hunter）在缩圈后期
   也跑到 1000+ px/s，说明高速度不是 chaos 带来的。
+
+## 2026-11-17（十一）审判升级：定罪转被动标 3 个 + 落雷转主动 + 标记可见（ADR-045）
+
+用户要求「升级审判」：定罪加强成被动、能同时标 3 个敌人、减少它们对审判和队友的伤害、再减速，
+并且**显示出来**；落雷改成主动。这一轮只改 `content/` + `match` / `physics` / `render`，
+没跑胜率矩阵（用户明确说不需要）。
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 落雷 `judgment` | 被动：每 6 s 自己循环 | **主动**：`cooldown 6 s`，预警 1 s、跟人、r110 / 16 伤 |
+| 定罪 `condemn` | 主动：16 s CD，标 1 个，+10% 易伤 | **被动**：永久标最近 3 个（倒下自动补位），+10% 易伤 / −30% 速度 / 打审判一方 −30% 伤害 |
+| 画面 | 无任何反馈 | 被标记者脚下金环 + 审判到它一条金色虚线（3 个目标 3 条） |
+
+实现要点：
+
+- `MarkDef` 新增 `targets` / `slowScale` / `dealtScale`；`seconds = 0` 表示不过期（内部 `kMarkForever`）。
+- 被动标记在 `Match::updateMarks()` 里每步重挑「最近的 N 个存活对手」—— 无状态，天然补位。
+- 减速走新的 `Body.speedScale`：只缩位移，不改 `vel`（撞人 / 反弹仍按真实速度结算）。
+- 压制在 `applyDamage()` 里判「受害者是否属于标记者队伍」；为此撞击 / 冲刺 / 贯穿 / 引力井
+  都补传了出伤方 `bodyId`（以前只有技能伤害带）。
+- `strike` 支持两种触发：被动按 `interval` 自己循环，主动由 `castActiveBlock()` 点预警。
+
+| 验证项 | 结果 |
+|---|---|
+| 构建（`-Wall -Wextra`） | ✅ 0 警告 |
+| `tools/validate_content.ps1` | ✅ `15 characters, 32 skills, 3 maps`（`mark` 放开 passive + `seconds = 0`；.ps1 重存 UTF-8 with BOM） |
+| `tools/probes/bestiary_probe.cpp` | ✅ **83/83**（新增：被动标 3 个 / 第 4 个不标 / 倒下补位 / `speedScale 0.7` / 打审判 −30% / 打第三方不打折 / 主动落雷冷却与收圈） |
+| `--headless --ffa 4 --char judge --seed 11` | ✅ `condemn: fighter 0 -> 1/2/3`、`judgment warn at 6s / 12s / 18s`，正常退出 |
+| 截图 | ✅ `build/condemn_shot3.png`：金环 + 虚线都在 |
+
+已知取舍：
+
+- **1v1 强度大概率超标**：从「16 s 一次 +10%」变成「永久 −30% 出伤 / −30% 速度 / +10% 易伤」。
+  下次动数值前必须先跑一轮 1v1 全对阵。
+- 两个审判互标时后标的人覆盖 `markBy`；队伍战里同队不互标。
+- 减速只改位移，被标记者撞人一样疼；压制只对「打审判这一方」生效。

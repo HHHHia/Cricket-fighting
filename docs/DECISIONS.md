@@ -1233,3 +1233,41 @@ FFA 从 85.5% 掉到 27.2%、1v1 从 55.3% 掉到 44.7%，两项都在中游。�
 - `--headless --seconds 90 --seed 7 --char sapper --enemy colossus`：日志出现
   `missile cast: fighter 0 x16 r=354`、`missile repel: fighter 0`、`missile self hit: fighter 0 dmg=22`、
   `mine placed` / `mine blast` / `chaos: fighter 0 deg=…`，`run finished` 正常退出。
+
+## ADR-045 审判升级：定罪转被动（标 3 个）+ 落雷转主动 + 标记可见
+
+**背景。** 审判 `judge` 的 1v1 边际 47.2% 在平衡带里，但两头都难看：定罪只有「3 s 内受伤 +10%」，
+16 s 一次、只标一个目标，而且**屏幕上完全看不见**（`Fighter::markLeft` 没有任何渲染读它）；FFA 里
+它只锁最近的一个对手，3 球边际 24%（`STATUS.md` 第（九）节）。用户要求：定罪加强成被动、能同时
+标 3 个敌人、减少它们对审判和队友的伤害、再减速，并且「显示出来样子」；落雷改成主动。
+
+**决定。** 两个技能的触发方式对调，`mark` 扩成通用「压制型标记」：
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 触发对调 | `condemn` → `passive`；`judgment` → `cooldown 6 s`（预警 / 跟随 / 伤害不变） | 一个角色仍只有 1 个主动（落雷），名额规则没破；主动款落雷由 `castActiveBlock()` 点预警，`updateStrike()` 不再自己倒数 |
+| 标记谁 | `mark.targets = 3`：每步挑**最近的 3 个存活对手**，有人倒下 / 被挤出去就自动换人 | 不写「死亡回调」：每步重算是无状态写法，天然补位；代价是乱战里目标会随距离换 |
+| 永久 | `mark.seconds = 0` = 不过期（内部 `kMarkForever = 1e9`） | 不新增 bool：倒计时照旧走，只是永远减不完；渲染按「无限」处理 |
+| 压制 | `dealtScale = 0.7`：被标记者打**标记者这一方**（自己 + 同 team）伤害 −30% | 只在 `applyDamage()` 里按受害者 `team` 判；撞击 / 冲刺 / 贯穿 / 引力井原来不带出伤方 id，这一轮补上（不补就只有技能伤害吃减益） |
+| 减速 | `slowScale = 0.7`：每步把倍率写进新的 `Body.speedScale`，`World::step()` 只缩位移 | 不改 `vel`：撞人 / 反弹仍按真实速度结算，减速只影响「跑得多快」；`physics` 依然不认识技能，开关由 `match` 每步给 |
+| 可见 | 被标记者脚下金环 + 审判到它一条金色虚线（多目标多根） | 虚线手工分段画（SDL_Renderer 没有 dash）；金环和队伍环同层，画在球之后 |
+
+**已知取舍。**
+
+- **1v1 强度大概率超标**：旧版是「16 s 一次 +10%」，新版是「永久 −30% 出伤 / −30% 速度 / +10% 易伤」。
+  用户明确要求「先不跑矩阵」，这一轮没有重测 1v1 —— 下次动数值前必须先跑一轮全对阵。
+- 两个审判互相标时**后标的人覆盖** `markBy`（同一目标只留一个标记者）；队伍战里同队不互相标。
+- 减速只改位移，所以被标记者**撞人一样疼**；「减伤」也只对它打审判这一方的伤害生效，打第三方照常。
+- `strike.interval` 在主动款里不再生效（内容里留着同值，避免读配置时误判）。
+
+**验证。**（2026-11-17，未跑胜率矩阵 —— 用户明确说不需要）
+
+- `build.ps1 -SkipRun`：0 警告。
+- `tools/validate_content.ps1`：`15 characters, 32 skills, 3 maps`（`mark` 放开 passive + `seconds = 0`；
+  改 `.ps1` 后要重存 **UTF-8 with BOM**）。
+- `tools/probes/bestiary_probe.cpp`：**83 项全过** —— 新增：被动定罪标 3 个 / 第 4 个不标 / 倒下自动补位 /
+  `speedScale = 0.7` / 被标记者打审判只吃 70 / 打第三方不打折；主动落雷冷却没到不亮圈、到了立刻亮、
+  砸完收圈等冷却。
+- `--headless --ffa 4 --char judge --seed 11`：日志 `condemn: fighter 0 -> 1/2/3`、
+  `judgment warn: fighter 0 at 6s / 12s / 18s`，`run finished` 正常。
+- 截图 `build/condemn_shot3.png`：金环 + 虚线都在。

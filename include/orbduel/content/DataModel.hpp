@@ -419,8 +419,9 @@ struct DetonateDef {
     int maxStacks = 4;
 };
 
-// 落雷（被动）：每 interval 秒在对手位置亮 warnTime 秒预警圈（radius），到时砸 damage。
+// 落雷：在对手位置亮 warnTime 秒预警圈（radius），到时砸 damage。
 // follow = true：预警圈跟着对手走（跑不掉，靠冷却限频）；false：钉在亮圈时的位置（能躲）。
+// trigger.kind = passive 时自己按 interval 循环；cooldown 时由冷却驱动（interval 不参与）。
 struct StrikeDef {
     bool enabled = false;
     float interval = 5.0f;
@@ -430,11 +431,18 @@ struct StrikeDef {
     bool follow = true;
 };
 
-// 定罪（主动）：标记最近的一个对手 seconds 秒，期间它受到的非环境伤害 ×damageScale。
+// 定罪（ADR-045）：标记最近的 targets 个对手（主动款一秒一个，被动款常驻）。
+// 被标记者：受到的非环境伤害 ×damageScale（易伤）；
+//            对标记者及其队友造成的伤害 ×dealtScale（压制，只作用于「标记者这一方」）；
+//            速度 ×slowScale（减速）。
+// seconds = 0 表示不过期：被动款每步重挑目标，被标记者死了 / 跑出最近 N 名就自动换人。
 struct MarkDef {
     bool enabled = false;
     float seconds = 4.0f;
     float damageScale = 1.2f;
+    int targets = 1;
+    float slowScale = 1.0f;
+    float dealtScale = 1.0f;
 };
 
 struct SkillDef {

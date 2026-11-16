@@ -97,7 +97,7 @@ void World::step(float dt) {
         if (speed > maxSpeed && speed > 0.0f) {
             b.vel *= maxSpeed / speed;
         }
-        b.pos += b.vel * dt;
+        b.pos += b.vel * b.speedScale * dt;
     }
 
     // 2) 球-球

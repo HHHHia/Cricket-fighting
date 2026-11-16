@@ -456,12 +456,13 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
         trailCastPending_ = state.def;
     }
 
-    // 主动块（虹吸 / 血管 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪 / 导弹）：挂起来，等 Match 结算
+    // 主动块（虹吸 / 血管 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪 / 导弹 / 落雷）：挂起来，等 Match 结算
     const bool activeBlock = state.def->siphon.enabled || state.def->vessel.enabled ||
                              state.def->slam.enabled ||
                              state.def->beam.enabled || state.def->mine.enabled ||
                              state.def->boomerang.enabled || state.def->detonate.enabled ||
-                             state.def->mark.enabled || state.def->missile.enabled;
+                             state.def->mark.enabled || state.def->missile.enabled ||
+                             state.def->strike.enabled;
     if (activeBlock) {
         castPending_ = state.def;
         castDir_ = state.aimDir;
