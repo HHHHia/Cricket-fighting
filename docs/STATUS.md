@@ -1,7 +1,8 @@
 # 实现状态 / Status
 
 > **每次改动后更新这张表。** AI 开工第一件事是读这里，别猜哪些已经能跑。
-> 最后更新：2026-11-17（音效 + 循环 BGM：新 `audio/` 层、SDL2_mixer、SOUND 按钮与 M 键，ADR-041）
+> 最后更新：2026-11-17（血蛭改版：血管 `vessel` + 血包 `pack`，配对透明 `World::ignorePair`，ADR-042）
+> 上一轮 2026-11-17：音效 + 循环 BGM：新 `audio/` 层、SDL2_mixer、SOUND 按钮与 M 键，ADR-041
 > 上一轮 2026-11-16：堡垒 + 钩锁 / 眩晕：第 6 个角色与两个新原语
 > 上一轮 2026-11-16：出生点改为运行时全随机（地图里不再有 spawns；编辑器删掉出生点编辑）
 > 上一轮 2026-11-15：事件视觉 + 默认事件表 + 角色贴图 + 冰冰冰与地面痕迹 + 冰爆与低速脱困 + 随机事件设置页与边刺，ADR-026~029 / 031~033
@@ -17,7 +18,7 @@
 | `core/Log` | ✅ | ✅ | 控制台 + 最近 16 行缓冲 |
 | `physics/Body` | ✅ | ✅ | 结构体（含 `ghost` 穿透开关） |
 | `physics/Arena` | ✅ | ✅ | 缩圈插值（内缩 0–1，可缩到 0）+ 越界推回 + 障碍压碎 |
-| `physics/World` | ✅ | ✅ | 积分 / 球-球 / 障碍 / 墙反弹（带抖动） |
+| `physics/World` | ✅ | ✅ | 积分 / 球-球 / 障碍 / 墙反弹（带抖动）；`ignorePair()` 让一对 body 互相透明（血管用，ADR-042） |
 | `physics/Collision` | ✅ | ✅ | 圆-圆、圆-矩形、圆-静态圆（解析解） |
 | `render/Renderer` | ✅ | ✅ | 窗口 / 画圆 / 线 / 矩形 / 精灵 / TTF 文本 / 截图 |
 | `render/AssetCache` | ✅ | ✅ | PNG 懒加载 + 热重载接口 |
@@ -29,17 +30,17 @@
 | `content/ContentLoader` | ✅ | 🟡 | 解析 + 校验能跑；**热重载未接**（`poll()` 是空实现） |
 | `content/MapWriter` | ✅ | ✅ | 编辑器草稿 → `content/maps/custom-N/map.json`；删除自建图；只写 `custom-` 前缀 |
 | `io/UserSettings` | ✅ | ✅ | 私有头：随机事件设置落盘（`%LOCALAPPDATA%\OrbDuel` → `<cwd>\user`），坏文件退回默认、写不进去只 warn（ADR-035） |
-| `match/Match` | ✅ | ✅ | HP、伤害、连击、死亡、结算、引力/万向天引/传送；天降火球与环绕小球的结算（ADR-034）；ADR-040 的主动块 / 地雷 / 回旋镖 / 光环 / 落雷 / 定罪与吸血 |
+| `match/Match` | ✅ | ✅ | HP、伤害、连击、死亡、结算、引力/万向天引/传送；天降火球与环绕小球的结算（ADR-034）；ADR-040 的主动块 / 地雷 / 回旋镖 / 光环 / 落雷 / 定罪与吸血；ADR-042 的血管（刚性连线 + 逐段吸血）与血包 |
 | `match/MatchRule` | ✅ | ✅ | `IMatchRule` + `HpRule` |
 | `match/StallGuard` | ✅ | ✅ | L2 静默吸引（L1 抖动在 physics） |
 | `match/Zone` | ✅ | ✅ | 缩圈调度（时间触发，带预警）；缩到 0 时由 `Match` 结算 |
-| `match/Skill` | ✅ | ✅ | `charge` / `pierce` / `add_speed` / `gravity` / `omnipull` / `lifesteal` / `shield` 与 `on_hit` / `on_hit_by` 生效；主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark`）交给 `Match` 结算（ADR-040）；`slow_field` / `resize` / `bounce_boost` 待接 |
+| `match/Skill` | ✅ | ✅ | `charge` / `pierce` / `add_speed` / `gravity` / `omnipull` / `lifesteal` / `shield` 与 `on_hit` / `on_hit_by` 生效；主动块（`siphon` / `vessel` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark`）交给 `Match` 结算（ADR-040 / 042）；`slow_field` / `resize` / `bounce_boost` 待接 |
 | `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023 / 027 / 033 / 036）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage`（炮击）/ `zone_slow` / `portal` / `pickup` / `launcher`（弹射板）/ `spike`（边刺）六种 kind 生效。两层开关（`enabled` / `HazardSettings::kindEnabled`）+ **整局名额**（`maxPerMatch`，0 = 不限）+ **间隔**（`intervalSec`，0 = AUTO 跟内容走，5–30 秒）。所有地图默认继承 `content/hazards/default.json` |
 | `match/Trail` | ✅ | ✅ | 地面痕迹（ADR-031）：只回答「谁站在谁的痕迹里」，不改 `Body`；速度修正 / 冰冻 / 磨血由 `Match` 每步施加 |
 | `game/Game` | ✅ | ✅ | 主循环、装配、HUD（血条 + 技能冷却条）、结算、菜单/选角↔对局切换、蓄力虚线、技能名飘字 |
 | `game/Menu` | ✅ | ✅ | 主菜单（开始 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出 + 右上角语言 / 音量 / BGM）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」）/ 多球混战页 / 团队作战页（2~4 队，每队一个框列出全部角色，点一下加入该队）/ 设置页（两个页签：随机事件——六个 kind 开关 + 每局数量、间隔步进器；音效——目录 + 文件列表 + 16 个绑定槽位，点一下即播），读 `content/` 不写死 |
 | `editor/MapEditor` | ✅ | ✅ | 第五页：全屏画布 + 左侧工具栏；放圆 / 横条 / 竖条、拖动、右键删；3 档尺寸 × 4 套配色 × 3 档缩圈；保存 / 取消 / 删除（出生点不归它管，2026-11-16 起运行时随机） |
-| 内容包 | — | ✅ | 14 角色 / 29 技能 / 3 地图（含 `custom-1` / `custom-2`，2026-11-16 起进仓库）/ 1 字体 |
+| 内容包 | — | ✅ | 15 角色 / 30 技能 / 3 地图（含 `custom-1` / `custom-2`，2026-11-16 起进仓库）/ 1 字体 |
 
 图例：✅ 完成 / 🟡 部分 / ❌ 未开始
 
@@ -899,5 +900,44 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 | 构建（`-Wall -Wextra`） | ✅ 0 警告（只重编 `Menu.cpp` / `Game.cpp`，再重打包 + 重链） |
 | 折行估算 | ✅ 13 个角色 28 条说明逐个算过：3 技能的角色最多 3 行、2 技能最多 5 行，全部落在预算内 |
 | 图鉴页冒烟 | ✅ 临时把起始页强制成 Roster 跑 3 秒，退出码 0（本会话里 `--screenshot` 一直是全黑图，画面没法肉眼核对） |
+
+## 2026-11-17（二）血蛭改版：血管 + 血包（ADR-042）
+
+血蛭在 FFA 里 5 局全胜。根因是旧主动 `siphon` 的「范围内**每个**对手各掉 20、自己**每个**回 20」——
+回血量随人数线性翻倍。这一版换成「一根血管把两球硬连 2.5 秒边连边吸」，并把回血改成要捡的血包。
+
+| 项 | 内容 |
+|---|---|
+| 新主动块 `vessel` | 6.5 s CD；300 px 内有敌人才发；血管头 1300 px/s；连住 2.5 s 吸 18 伤 / 回 9；只连 1 个目标；脱靶返一半 CD |
+| 刚性连接 | `World::ignorePair()` 让两球互相透明 + `Match` 每步解一次距离约束（质量加权，900 px/s 收拢到贴住） |
+| 新被动块 `pack` | 实际吸到的血 ×0.5 落在被吸者脚下；最多 4 个 / 30 s 过期 / 同队可捡 / 生成者自锁 2 s |
+| 血债语义 | 删掉 `lifesteal` 32%（不再对所有技能伤害返血），只留「吸血量的一半变血包」 |
+| 护膜 | 不动 |
+
+验证（本机跑过）：
+
+| 项 | 结果 |
+|---|---|
+| `tools/probes/vessel_probe.cpp`（新） | ✅ 19/19：射程门控 / 收拢到「半径和 ±6 px」并保持 / 连接期间 0 次 `Hit` / 吸血量与回血量 / 血包落点与点数 / 自锁 2 s / 队友立刻可捡 / 打空返一半 CD / 上限 4 个 |
+| 构建 + `validate_content.ps1` | ✅ 构建绿；`15 characters, 30 skills, 3 maps` |
+| `--headless --seconds 30 --char leeches --enemy colossus` | ✅ 日志 `vessel cast / vessel link / vessel miss / blood pack / blood pack picked`，正常结算 |
+| 胜率矩阵（`tools/tournament`，34 736 局，与改动前同一个 HEAD 对跑） | ✅ 血蛭 FFA 85.5% → **27.2%**；1v1 55.3% → **44.7%**（FFA 前三名在 26.5~27.2% 之间，噪声内打平） |
+
+## 2026-11-17（三）木人桩测试靶（ADR-043）
+
+| 项 | 内容 |
+|---|---|
+| 入口 | `--dummy` 让 `ContentLoader` 带上 hidden 角色（玩家侧仍是 13 个）；`--dummy` 且没写 `--char` 时默认左侧就是木人桩 |
+| 运动 | `--dummy-mode still`（默认，钉住）/ `circle`（绕中心）/ `chase`（追人） |
+| 行为 | 打不动（位置钉回出生点、外力清零）、不吃环境伤害与传送、跳过低速脱困；打空 HP 回满并记 `saves` |
+| 读数 | 结束打 `dummy stats: taken/hits/absorbed/healed/saves/dps`；屏幕左下角画 `DUMMY dmg … dps …` |
+
+验证（本机跑过）：
+
+| 项 | 结果 |
+|---|---|
+| `--dummy --list` / 不带 flag | ✅ 15 / 13 个角色（hidden 只在 `--dummy` 下装入） |
+| `--dummy --headless --seconds 25 --enemy leeches --seed 5` | ✅ `dummy stats: fighter 0 taken=53 hits=2 dps=2`，木人桩全程没动 |
+| `--dummy --no-menu --enemy magma --shot-at 14` 截图 | ✅ 血条 `977/1000` + 左下 `DUMMY dmg 23 hits 2 …`，与日志一致 |
 
 

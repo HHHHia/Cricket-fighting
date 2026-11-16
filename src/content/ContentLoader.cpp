@@ -407,6 +407,26 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.siphon.selfHeal = readFloat(block, "selfHeal", 16.0f);
         }
 
+        if (root.contains("vessel") && root["vessel"].is_object()) {
+            const json& block = root["vessel"];
+            def.vessel.enabled = true;
+            def.vessel.castRange = readFloat(block, "castRange", 300.0f);
+            def.vessel.speed = readFloat(block, "speed", 1300.0f);
+            def.vessel.radius = readFloat(block, "radius", 16.0f);
+            def.vessel.duration = readFloat(block, "duration", 2.5f);
+            def.vessel.damage = readFloat(block, "damage", 24.0f);
+            def.vessel.selfHeal = readFloat(block, "selfHeal", 12.0f);
+        }
+
+        if (root.contains("pack") && root["pack"].is_object()) {
+            const json& block = root["pack"];
+            def.pack.enabled = true;
+            def.pack.ratio = readFloat(block, "ratio", 0.5f);
+            def.pack.maxAlive = readInt(block, "maxAlive", 4);
+            def.pack.life = readFloat(block, "life", 30.0f);
+            def.pack.selfLock = readFloat(block, "selfLock", 2.0f);
+        }
+
         if (root.contains("slam") && root["slam"].is_object()) {
             const json& block = root["slam"];
             def.slam.enabled = true;
@@ -524,18 +544,48 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         if (def.modifiers.empty() && !def.charge.enabled && !def.gravity.enabled &&
             !def.omnipull.enabled && !def.trail.enabled && !def.burst.enabled &&
             !def.meteor.enabled && !def.orbit.enabled && !def.hook.enabled &&
-            !def.siphon.enabled && !def.slam.enabled && !def.beam.enabled &&
+            !def.siphon.enabled && !def.vessel.enabled && !def.pack.enabled &&
+            !def.slam.enabled && !def.beam.enabled &&
             !def.mine.enabled && !def.boomerang.enabled && !def.aura.enabled &&
             !def.detonate.enabled && !def.strike.enabled && !def.mark.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
         }
 
-        // 这七个是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
-        if ((def.siphon.enabled || def.slam.enabled || def.beam.enabled || def.mine.enabled ||
-             def.boomerang.enabled || def.detonate.enabled || def.mark.enabled) &&
+        // 这八个是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。
+        if ((def.siphon.enabled || def.vessel.enabled || def.slam.enabled || def.beam.enabled ||
+             def.mine.enabled || def.boomerang.enabled || def.detonate.enabled ||
+             def.mark.enabled) &&
             def.trigger.kind != TriggerKind::Cooldown) {
             addIssue(issues, IssueSeverity::Error, def.sourceFile,
-                     "siphon / slam / beam / mine / boomerang / detonate / mark 只能配 trigger.kind = cooldown");
+                     "siphon / vessel / slam / beam / mine / boomerang / detonate / mark "
+                     "只能配 trigger.kind = cooldown");
+        }
+
+        if (def.vessel.enabled) {
+            if (def.vessel.castRange <= 0.0f || def.vessel.speed <= 0.0f ||
+                def.vessel.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "vessel.castRange / speed / radius 必须大于 0");
+            }
+            if (def.vessel.duration <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "vessel.duration 必须大于 0");
+            }
+            if (def.vessel.damage < 0.0f || def.vessel.selfHeal < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "vessel.damage / selfHeal 不能为负");
+            }
+        }
+        if (def.pack.enabled) {
+            if (def.pack.ratio < 0.0f || def.pack.ratio > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "pack.ratio 落在 0~1");
+            }
+            if (def.pack.maxAlive < 1 || def.pack.maxAlive > 8) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "pack.maxAlive 落在 1~8");
+            }
+            if (def.pack.life < 0.0f || def.pack.selfLock < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "pack.life / selfLock 不能为负");
+            }
         }
 
         if (def.siphon.enabled && (def.siphon.radius <= 0.0f || def.siphon.damage < 0.0f)) {
@@ -786,7 +836,8 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
     }
 }
 
-void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues) {
+void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues,
+                    bool includeHidden) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         addIssue(issues, IssueSeverity::Error, "characters", "目录不存在");
@@ -847,6 +898,9 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
             }
         }
 
+        // 测试靶（ADR-043）：只给手工内容用，正常角色不要写
+        def.testTarget = readBool(root, "testTarget", false);
+
         if (def.hitbox.radius < 6.0f) {
             addIssue(issues, IssueSeverity::Error, source, "hitbox.radius 太小");
             continue;
@@ -862,7 +916,8 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
 
         // 隐藏角色：数据照常解析、照常校验（坏内容不会悄悄烂掉），但不进内容包 ——
         // 主菜单、--char、随机补位都看不到它。用来把旧角色退役，不必删目录（可逆）。
-        if (readBool(root, "hidden", false)) {
+        // --dummy 测试模式会让加载器带上它们（setIncludeHidden(true)），玩家侧仍然看不到。
+        if (!includeHidden && readBool(root, "hidden", false)) {
             continue;
         }
 
@@ -1089,6 +1144,8 @@ void validateCharacterSkills(const ContentPack& pack, std::vector<LoadIssue>& is
 
 ContentLoader::ContentLoader(std::string contentRoot) : root_(std::move(contentRoot)) {}
 
+void ContentLoader::setIncludeHidden(bool include) { includeHidden_ = include; }
+
 bool ContentLoader::loadAll() {
     pack_ = ContentPack{};
     issues_.clear();
@@ -1102,7 +1159,7 @@ bool ContentLoader::loadAll() {
         const std::vector<HazardDef> defaultHazards =
             loadDefaultHazards(root / "hazards" / "default.json", issues_);
         loadSkills(root / "skills", pack_, issues_);
-        loadCharacters(root / "characters", pack_, issues_);
+        loadCharacters(root / "characters", pack_, issues_, includeHidden_);
         loadMaps(root / "maps", pack_, issues_, defaultHazards);
         // 编辑器写不进 content 时会落到用户目录，这里一并扫；同 id 以 content 里的为准。
         const std::string userMaps = userMapsRoot();

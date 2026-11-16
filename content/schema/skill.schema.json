@@ -214,6 +214,28 @@
         "selfHeal": { "type": "number", "minimum": 0, "maximum": 500 }
       }
     },
+    "vessel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "castRange": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "speed": { "type": "number", "exclusiveMinimum": 0, "maximum": 3000 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "duration": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "selfHeal": { "type": "number", "minimum": 0, "maximum": 500 }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "maxAlive": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "life": { "type": "number", "minimum": 0, "maximum": 120 },
+        "selfLock": { "type": "number", "minimum": 0, "maximum": 10 }
+      }
+    },
     "slam": {
       "type": "object",
       "additionalProperties": false,

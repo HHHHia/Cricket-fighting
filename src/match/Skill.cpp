@@ -148,6 +148,13 @@ void SkillSystem::update(float dt,
             continue;
         }
 
+        // 血管：只有 castRange 内有活着的对手才发。没人在射程里就空过这一步，
+        // 冷却保持 0，等对手靠近的下一帧再发（观战型不能等玩家按键）。
+        if (state.def->vessel.enabled &&
+            lengthOf(enemy.pos - self.pos) > state.def->vessel.castRange) {
+            continue;
+        }
+
         if (state.def->omnipull.enabled) {
             // 万向天引：按对局时间锁定本次的半径/时长/伤害，冷却等炸完再进
             const OmnipullDef& pull = state.def->omnipull;
@@ -440,8 +447,9 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
         trailCastPending_ = state.def;
     }
 
-    // 主动块（虹吸 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪）：挂起来，等 Match 结算
-    const bool activeBlock = state.def->siphon.enabled || state.def->slam.enabled ||
+    // 主动块（虹吸 / 血管 / 崩地 / 光束 / 布雷 / 回旋镖 / 疫爆 / 定罪）：挂起来，等 Match 结算
+    const bool activeBlock = state.def->siphon.enabled || state.def->vessel.enabled ||
+                             state.def->slam.enabled ||
                              state.def->beam.enabled || state.def->mine.enabled ||
                              state.def->boomerang.enabled || state.def->detonate.enabled ||
                              state.def->mark.enabled;

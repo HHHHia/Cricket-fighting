@@ -39,6 +39,10 @@ public:
     // 否则 Game 拒绝启动（违反「一个角色最多 1 个主动技能」也算 error）。
     bool loadAll();
 
+    // 是否把 hidden 角色也装进内容包（默认 false = 老行为：hidden 直接跳过）。
+    // 只给 --dummy 测试用：玩家侧（主菜单 / 胜率矩阵）始终看不到它们。
+    void setIncludeHidden(bool include);
+
     // 每帧调用；内部节流 0.5 s 一次，检测到变化就只重载受影响的包。
     void poll();
 
@@ -61,6 +65,7 @@ private:
     std::string root_;
     ContentPack pack_;
     std::vector<LoadIssue> issues_;
+    bool includeHidden_ = false;
 
     // 文件相对路径 → 最后写入时间（跨平台统一成 64 位计数）
     std::unordered_map<std::string, std::int64_t> stamps_;

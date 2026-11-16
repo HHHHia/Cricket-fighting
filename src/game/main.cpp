@@ -164,6 +164,19 @@ int main(int argc, char** argv) {
             options.noAudio = true;
         } else if (arg == "--audio-log") {
             options.audioLog = true;
+        } else if (arg == "--dummy") {
+            options.testDummy = true;
+        } else if (arg == "--dummy-mode" && i + 1 < argc) {
+            // 只写模式也等于开了测试靶：否则角色是 hidden 的，装不进内容包
+            options.testDummy = true;
+            const std::string mode = argv[++i];
+            if (mode == "circle") {
+                options.dummyMode = 1;
+            } else if (mode == "chase") {
+                options.dummyMode = 2;
+            } else {
+                options.dummyMode = 0;
+            }
         } else if (arg == "--help" || arg == "-h") {
             std::printf("OrbDuel %s\n", orbduel::versionString());
             std::printf("用法:\n");
@@ -182,12 +195,19 @@ int main(int argc, char** argv) {
             std::printf("  orbduel --no-audio              静音启动（录屏 / 排查用）\n");
             std::printf("  orbduel --audio-log             每放一次音效打一行日志（回归用）\n");
             std::printf("  orbduel --lang zh               角色/技能名显示中文（默认英文）\n");
+            std::printf("  orbduel --dummy                 带上 hidden 角色（测试木人桩），默认自己当左侧\n");
+            std::printf("  orbduel --dummy-mode still|circle|chase   木人桩站着 / 绕圈 / 追人\n");
             return 0;
         }
     }
 
     const fs::path root = resolveContentRoot(options.contentRoot, argc > 0 ? argv[0] : nullptr);
     options.contentRoot = root.string();
+
+    // 测试靶模式：没指定角色时默认自己当木人桩（hidden 角色刚被放进来，按字母序第一个不是它）
+    if (options.testDummy && options.characterId.empty()) {
+        options.characterId = "wooden-dummy";
+    }
 
     if (listOnly || selftest) {
         std::printf("OrbDuel %s\n", orbduel::versionString());
@@ -196,7 +216,9 @@ int main(int argc, char** argv) {
         // 角色列表以「真正加载进来的包」为准：hidden 的角色不出现在这里，
         // 否则 tools/probes 那种按 --list 排阵容的脚本会挑到加载期被跳过的角色。
         std::vector<std::string> characterIds = listDirs(root / "characters");
-        if (orbduel::ContentLoader probe(root.string()); probe.loadAll()) {
+        orbduel::ContentLoader probe(root.string());
+        probe.setIncludeHidden(options.testDummy);
+        if (probe.loadAll()) {
             characterIds = probe.characterIds();
         }
         printIds("characters", characterIds);

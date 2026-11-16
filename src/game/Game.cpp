@@ -510,6 +510,22 @@ void drawStrikeWarning(Renderer& renderer, Vec2 pos, float radius, float ratio) 
     renderer.drawRing(pos, radius * ratio, 2.5f, Rgba{190, 220, 255, 210});
 }
 
+// 血包（血管吸完掉在地上的）：深红底 + 亮红心 + 一圈虚边，和地雷区分开（地雷偏橙）
+void drawBloodPack(Renderer& renderer, const BloodPack& pack) {
+    renderer.drawCircle(pack.pos, 18.0f, Rgba{200, 40, 70, 40});
+    renderer.drawCircle(pack.pos, 10.0f, Rgba{140, 20, 40, 225});
+    renderer.drawCircle(pack.pos, 5.0f, Rgba{255, 110, 120, 240});
+    renderer.drawCircleLines(pack.pos, 10.0f, Rgba{255, 150, 165, 130});
+}
+
+// 血管：两层线（暗底 + 亮红）+ 末端圆头；pulse 由对局时间给，粗细轻微起伏
+void drawVessel(Renderer& renderer, Vec2 from, Vec2 to, float pulse) {
+    const float width = 5.0f + 1.5f * pulse;
+    renderer.drawLine(from, to, width + 3.0f, Rgba{110, 16, 34, 80});
+    renderer.drawLine(from, to, width, Rgba{205, 48, 66, 225});
+    renderer.drawCircle(to, 6.0f, Rgba{255, 130, 140, 240});
+}
+
 // 回旋镖：两片交叉的叶片（旋转靠位置变化读，不存角度）
 void drawBoomerang(Renderer& renderer, Vec2 pos, float radius) {
     renderer.drawCircle(pos, radius * 2.0f, Rgba{255, 210, 120, 40});
@@ -784,6 +800,8 @@ void drawSpikeRow(Renderer& renderer, const HazardInstance& hazard, const Hazard
 
 int Game::run(const Options& options) {
     ContentLoader loader(options.contentRoot);
+    // --dummy：把 hidden 角色也装进来（木人桩）；玩家侧菜单仍然看不到它们
+    loader.setIncludeHidden(options.testDummy);
     if (!loader.loadAll()) {
         log::error("内容加载失败，检查 " + options.contentRoot + " 目录");
         return 3;
@@ -1258,6 +1276,10 @@ int Game::run(const Options& options) {
         }
 
         match.hazards().setSettings(hazardSettings);
+        // 测试靶的运动方式（--dummy-mode）：只对 testTarget 的球生效
+        match.setTestDummyMode(options.dummyMode == 1   ? TestDummyMode::Circle
+                               : options.dummyMode == 2 ? TestDummyMode::Chase
+                                                        : TestDummyMode::Still);
         match.setup(lineup, *map, pack, rng, lineupTeams);
         match.start();
         fx.clear();
@@ -1897,6 +1919,10 @@ int Game::run(const Options& options) {
             for (const Mine& mine : match.mines()) {
                 drawMine(renderer, mine);
             }
+            // 血包：也贴在地上，画在球下面（球盖过去才知道是「路过」）
+            for (const BloodPack& pack : match.packs()) {
+                drawBloodPack(renderer, pack);
+            }
             for (int i = 0; i < match.fighterCount(); ++i) {
                 Vec2 warnPos{};
                 float warnRadius = 0.0f;
@@ -2277,6 +2303,28 @@ int Game::run(const Options& options) {
                 drawPlateShot(renderer, shot.pos, shot.radius);
             }
 
+            // 血管：飞行中的那根 / 连住时两球之间的那根（画在球之后，压在身体上）
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                Vec2 head{};
+                int target = -1;
+                if (!match.vesselView(i, head, target)) {
+                    continue;
+                }
+                const Body* self = world.body(match.fighter(i).bodyId);
+                if (self == nullptr || !self->active) {
+                    continue;
+                }
+                Vec2 end = head;
+                if (target >= 0) {
+                    const Body* other = world.body(match.fighter(target).bodyId);
+                    if (other != nullptr && other->active) {
+                        end = other->pos;
+                    }
+                }
+                const float pulse = 0.5f + 0.5f * std::sin(match.elapsed() * 9.0f);
+                drawVessel(renderer, self->pos, end, pulse);
+            }
+
             // 回旋镖：飞行中的那一发
             for (int i = 0; i < match.fighterCount(); ++i) {
                 Vec2 boomPos{};
@@ -2417,6 +2465,25 @@ int Game::run(const Options& options) {
             renderer.drawText("T " + std::to_string(static_cast<int>(match.elapsed())),
                               Vec2{kHudWidth * 0.5f - 18.0f, margin + (fighterCount > 2 ? 26.0f : 0.0f)},
                               8, kHudDim);
+
+            // 测试靶面板（ADR-043）：只有场上真有 testTarget 时才画，正式对局永远不出现。
+            // 数字和 Match::logTestSummary() 是同一份统计，截图就能读到，不用去翻日志。
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const Fighter& dummy = match.fighter(i);
+                if (!dummy.testTarget) {
+                    continue;
+                }
+                const float secs = std::max(1.0f, match.elapsed());
+                const std::string line =
+                    "DUMMY  dmg " + std::to_string(static_cast<int>(dummy.takenDamage)) + "  hits " +
+                    std::to_string(dummy.takenHits) + "  abs " +
+                    std::to_string(static_cast<int>(dummy.absorbed)) + "  heal " +
+                    std::to_string(static_cast<int>(dummy.healedTotal)) + "  dps " +
+                    std::to_string(static_cast<int>(dummy.takenDamage / secs)) + "  saves " +
+                    std::to_string(dummy.deathSaves);
+                renderer.drawText(line, Vec2{margin, kHudHeight - 26.0f}, 8, kHudDim);
+                break;
+            }
 
             // 倍速按钮：只在对局进行中能点 / 显示，结算遮罩一盖就收起来
             const Rect speedButton = speedButtonRect(kHudWidth, kHudHeight);
@@ -2574,6 +2641,8 @@ int Game::run(const Options& options) {
         lastFrameEndMs = frameEndMs;
     }
 
+    // 测试靶（ADR-043）：提前退出（--seconds / --screenshot）也要把统计打出来
+    match.logTestSummary();
     log::info("run finished: phase=" + std::to_string(static_cast<int>(match.phase())) +
               " elapsed=" + std::to_string(static_cast<int>(match.elapsed())) +
               "s hits=" + std::to_string(match.hitCount()) +

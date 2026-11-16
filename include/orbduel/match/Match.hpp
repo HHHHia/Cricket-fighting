@@ -47,6 +47,14 @@ enum class DamageSource {
     Environment
 };
 
+// 测试靶的运动方式（--dummy-mode，ADR-043）。
+// Still = 钉在出生点不动（默认，测数值最稳）；Circle = 绕场地中心匀速跑；Chase = 追最近的对手。
+enum class TestDummyMode {
+    Still = 0,
+    Circle,
+    Chase
+};
+
 // 环绕小球的槽位上限：内容里的 count / countMax 最多到这里（再多一颗球就挤成一圈糊了）。
 constexpr int kMaxOrbitSlots = 8;
 
@@ -114,6 +122,38 @@ struct Fighter {
 
     // 眩晕（钩锁撞中）：速度清零、不能放技能、打断蓄力；和冰冻（减速 + 双倍伤害）不是一回事
     float stunLeft = 0.0f;
+
+    // 血管（主动，参数在 SkillDef::vessel）：发射 → 咬住 → 硬连 duration 秒边连边吸（ADR-042）
+    VesselDef vessel{};
+    bool vesselEnabled = false;
+    const SkillDef* vesselSkill = nullptr;  // 打空要缩冷却，得按它找到 SkillState
+    bool vesselFlying = false;              // 血管头还在飞
+    Vec2 vesselPos{};                       // 血管头当前位置
+    Vec2 vesselVel{};                       // 血管头速度（直线，不追踪）
+    float vesselFlightLeft = 0.0f;          // 还能飞多久（到点算打空）
+    bool vesselLinked = false;              // 已经连上，正在吸
+    int vesselTarget = -1;                  // 连的是谁
+    float vesselLeft = 0.0f;                // 还能连多久
+    float vesselDamageLeft = 0.0f;          // 这根血管还没吸完的伤害
+    float vesselHealLeft = 0.0f;            // 这根血管还没回完的血
+    float vesselHpStart = 0.0f;             // 连上那一刻对手的 HP（算「实际吸到多少」）
+    float vesselLen = 0.0f;                 // 刚性约束当前的目标长度（会收拢到贴住）
+
+    // 血包（被动，参数在 SkillDef::pack）
+    PackDef pack{};
+    bool packEnabled = false;
+
+    // 测试靶（ADR-043，内容里 testTarget: true）：真打不动、不吃环境伤害、不会死，只记账
+    bool testTarget = false;
+    Vec2 homePos{};             // Still 模式钉住的位置（出生点）
+    float takenDamage = 0.0f;   // 真正从 HP 里扣掉的伤害
+    float absorbed = 0.0f;      // 被护盾吃掉的伤害
+    int takenHits = 0;          // 挨了几次（applyDamage 调用次数，不是连击）
+    float healedTotal = 0.0f;   // 一共回了多少血
+    int deathSaves = 0;         // 被打空几次（真死会结束对局，测试靶改成回满继续）
+    // 每步统计：回血 = 步末 HP − 步初 HP + 这一步吃到的伤害
+    float stepHpStart = 0.0f;
+    float stepDamage = 0.0f;
 
     // 地面痕迹（冰面）留下的状态
     float chill = 0.0f;             // 冰冻累积（秒）：站在对手的痕迹上才涨
@@ -188,6 +228,17 @@ struct Mine {
     MineDef spec{};
 };
 
+// 血包：血管吸完留在被吸者脚下的可拾取物（ADR-042）。不是物理实体，只做「圆 + 圆」判定，
+// 不挡路、不反弹。只有同队的球能捡；生成它的那具身体在 ownerLock 秒内捡不了自己的包。
+struct BloodPack {
+    Vec2 pos{};
+    float heal = 0.0f;       // 捡起来回多少血
+    float left = 0.0f;       // 剩余寿命；< 0 = 永不消失（pack.life = 0）
+    int team = 0;            // 只有同队能捡
+    int owner = -1;          // 生成它的球序号（只用来锁它自己）
+    float ownerLock = 0.0f;  // 生成者还要多久不能捡
+};
+
 // 装甲板齐射：板离开身体之后的飞行状态。不是物理实体，只做「圆 + 圆」判定，
 // 不挡路、不反弹；命中或飞完射程就消失（ADR-039）。
 struct PlateShot {
@@ -220,6 +271,9 @@ public:
 
     void start();
     void reset();
+
+    // 测试靶的运动方式（--dummy-mode）；只对有 testTarget 的球生效，默认 Still。
+    void setTestDummyMode(TestDummyMode mode);
 
     // 每个固定步调用一次。
     void update(float dt);
@@ -266,6 +320,15 @@ public:
 
     // 地雷：场上还埋着的（含已点火的）。只读，给渲染画。
     const std::vector<Mine>& mines() const;
+
+    // 血包：场上还没被捡走的。只读，给渲染画。
+    const std::vector<BloodPack>& packs() const;
+
+    // 血管：正在飞或在连时返回 true，填血管头位置与目标球序号（-1 = 还在飞）。
+    bool vesselView(int index, Vec2& head, int& target) const;
+
+    // 测试靶统计打一行（--dummy 用；对局自然结束时自动打，提前退出时由 Game 直接调）。
+    void logTestSummary() const;
 
     // 落雷预警：还在预警期时填 pos / radius / ratio（0→1 表示收圈进度），否则返回 false。
     bool strikeWarning(int index, Vec2& pos, float& radius, float& ratio) const;
@@ -315,6 +378,19 @@ private:
 
     // 地雷：点火、引信、爆炸、连锁。
     void updateMines(float dt, Body* bodies[]);
+
+    // 血管：甩出血管头 → 咬住 → 刚性连在一起边连边吸 → 吸完掉血包（ADR-042）。
+    void updateVessels(float dt, Body* bodies[]);
+
+    // 结束一条血管（吸完 / 到点 / 一方死亡）：解开「互相透明」，按需掉血包。
+    // joinTick = true 表示是「吸完」而不是被打断（打断也给包，只要真的吸到过血）。
+    void endVessel(int owner, Body* bodies[]);
+
+    // 血包：推进寿命、判拾取（同队 + 生成者自己的 2 秒锁定）。
+    void updatePacks(float dt, Body* bodies[]);
+
+    // 测试靶（ADR-043）：每步末尾定运动方式（钉住 / 绕圈 / 追人），并且不信它死了。
+    void updateTestDummies(float dt, Body* bodies[]);
 
     // 一颗雷爆炸：范围伤害 + 击退 + 给 chainRadius 内还没点火的雷点火。
     void explodeMine(const Mine& mine, Body* bodies[]);
@@ -372,6 +448,7 @@ private:
     MeteorField meteors_;
     std::vector<PlateShot> plateShots_;
     std::vector<Mine> mines_;
+    std::vector<BloodPack> packs_;
     // 本步攒下的伤害（见 PendingHit）。每步清空，容量按球数预留不用管。
     std::vector<PendingHit> pendingHits_;
     // 本步攒下的吸血回血（见 PendingHeal），在伤害全部结算之后再加。
@@ -385,6 +462,7 @@ private:
 
     MatchPhase phase_ = MatchPhase::Idle;
     MatchResult result_{};
+    TestDummyMode dummyMode_ = TestDummyMode::Still;
     float elapsed_ = 0.0f;
     int hitCount_ = 0;
     const MapDef* map_ = nullptr;

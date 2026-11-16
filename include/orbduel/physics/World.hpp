@@ -34,6 +34,11 @@ public:
     // 清空所有 body（重开一局用）。
     void clear();
 
+    // 让一对 body 互相「透明」：不做碰撞分离、也不发 Hit 事件（第三者的碰撞照旧）。
+    // 血管连接期间用：两球要硬连在一起，不能再被弹性碰撞弹开（ADR-042）。
+    // 传 ignore=false 恢复。id 就是 body id；a == b 或负数忽略。
+    void ignorePair(int a, int b, bool ignore);
+
     Body* body(int id);
     const Body* body(int id) const;
 
@@ -53,6 +58,8 @@ private:
     float jitterDeg_ = 1.5f;
     // 上一步仍在重叠的贯穿配对：一次穿过只算一次（分开一步就清掉）
     std::set<std::uint64_t> phaseContacts_;
+    // 互相透明的配对（见 ignorePair）：键 = 小 id 放高位 | 大 id 放低位
+    std::set<std::uint64_t> ignoredPairs_;
 };
 
 } // namespace orbduel

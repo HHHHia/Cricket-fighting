@@ -251,6 +251,8 @@ if (Test-Path $SkillDir) {
         $orbit = Prop $d 'orbit'
         $hook = Prop $d 'hook'
         $siphon = Prop $d 'siphon'
+        $vessel = Prop $d 'vessel'
+        $pack = Prop $d 'pack'
         $slam = Prop $d 'slam'
         $beam = Prop $d 'beam'
         $mine = Prop $d 'mine'
@@ -261,11 +263,12 @@ if (Test-Path $SkillDir) {
         $mark = Prop $d 'mark'
         $hasBlock = $null -ne $charge -or $null -ne $gravity -or $null -ne $omnipull -or
             $null -ne $trail -or $null -ne $burst -or $null -ne $meteor -or $null -ne $orbit -or
-            $null -ne $hook -or $null -ne $siphon -or $null -ne $slam -or $null -ne $beam -or
+            $null -ne $hook -or $null -ne $siphon -or $null -ne $vessel -or $null -ne $pack -or
+            $null -ne $slam -or $null -ne $beam -or
             $null -ne $mine -or $null -ne $boomerang -or $null -ne $aura -or
             $null -ne $detonate -or $null -ne $strike -or $null -ne $mark
         if ($mods.Count -eq 0 -and -not $hasBlock) {
-            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/slam/beam/mine/boomerang/aura/detonate/strike/mark）"
+            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/vessel/pack/slam/beam/mine/boomerang/aura/detonate/strike/mark）"
         }
         foreach ($m in $mods) {
             if ($null -eq $m) { continue }
@@ -438,16 +441,31 @@ if (Test-Path $SkillDir) {
             }
         }
 
-        # ---- ADR-040 的九个新块 ----
-        if (($null -ne $siphon -or $null -ne $slam -or $null -ne $beam -or $null -ne $mine -or
-             $null -ne $boomerang -or $null -ne $detonate -or $null -ne $mark) -and
+        # ---- ADR-040 的九个新块 + ADR-042 的血管 / 血包 ----
+        if (($null -ne $siphon -or $null -ne $vessel -or $null -ne $slam -or $null -ne $beam -or
+             $null -ne $mine -or $null -ne $boomerang -or $null -ne $detonate -or
+             $null -ne $mark) -and
             $SkillTriggerKinds[$id] -ne 'cooldown') {
-            Fail $src "siphon/slam/beam/mine/boomerang/detonate/mark 只能配 trigger.kind = cooldown"
+            Fail $src "siphon/vessel/slam/beam/mine/boomerang/detonate/mark 只能配 trigger.kind = cooldown"
         }
         if ($null -ne $siphon) {
             InRange $siphon 'radius' 1 2000 $src
             InRange $siphon 'damage' 0 500 $src
             InRange $siphon 'selfHeal' 0 500 $src
+        }
+        if ($null -ne $vessel) {
+            InRange $vessel 'castRange' 1 2000 $src
+            InRange $vessel 'speed' 1 3000 $src
+            InRange $vessel 'radius' 1 60 $src
+            InRange $vessel 'duration' 0.1 10 $src
+            InRange $vessel 'damage' 0 500 $src
+            InRange $vessel 'selfHeal' 0 500 $src
+        }
+        if ($null -ne $pack) {
+            InRange $pack 'ratio' 0 1 $src
+            InRange $pack 'maxAlive' 1 8 $src
+            InRange $pack 'life' 0 120 $src
+            InRange $pack 'selfLock' 0 10 $src
         }
         if ($null -ne $slam) {
             InRange $slam 'windup' 0 10 $src

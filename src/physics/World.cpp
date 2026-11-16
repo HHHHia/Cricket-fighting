@@ -20,6 +20,13 @@ Vec2 applyJitter(Vec2 velocity, float degrees, Rng* rng) {
     return rotated(velocity, radians);
 }
 
+// 配对键：小 id 放高位、大 id 放低位，和 phaseContacts_ 同一套约定。
+std::uint64_t pairKey(int a, int b) {
+    const int low = std::min(a, b);
+    const int high = std::max(a, b);
+    return (static_cast<std::uint64_t>(low) << 32) | static_cast<std::uint32_t>(high);
+}
+
 } // namespace
 
 World::World(EventBus& events, Arena& arena)
@@ -43,6 +50,19 @@ int World::addBody(const Body& body) {
 void World::clear() {
     bodies_.clear();
     phaseContacts_.clear();
+    ignoredPairs_.clear();
+}
+
+void World::ignorePair(int a, int b, bool ignore) {
+    if (a < 0 || b < 0 || a == b) {
+        return;
+    }
+    const std::uint64_t key = pairKey(a, b);
+    if (ignore) {
+        ignoredPairs_.insert(key);
+    } else {
+        ignoredPairs_.erase(key);
+    }
 }
 
 Body* World::body(int id) {
@@ -87,6 +107,10 @@ void World::step(float dt) {
             Body& a = bodies_[i];
             Body& b = bodies_[j];
             if (!a.active || !b.active) {
+                continue;
+            }
+            // 配对互相透明（血管连接）：不分离、不发 Hit，等于两球之间没有碰撞
+            if (!ignoredPairs_.empty() && ignoredPairs_.count(pairKey(a.id, b.id)) != 0) {
                 continue;
             }
             const Contact contact = collideCircles(a, b);

@@ -33,6 +33,10 @@ struct Options {
     int fighters = 2;           // 一局几个球（--ffa N；2 = 传统 1v1）
     bool noAudio = false;       // 不初始化音频（--no-audio；headless / 截图模式本来就不开）
     bool audioLog = false;      // 每放一次音效打一行日志（--audio-log，回归用）
+    // --dummy：把 hidden 角色也装进内容包（测试木人桩用；玩家侧仍然看不到）。
+    // --dummy-mode：木人桩的运动方式 0 = 静止 / 1 = 绕圈 / 2 = 追人（ADR-043）。
+    bool testDummy = false;
+    int dummyMode = 0;
 };
 
 class Game {

@@ -26,6 +26,12 @@ float growthOf(float elapsed, float seconds) {
 // 泥沼的减速地板：低于这个速度就不再减，避免球被粘死在泥潭中央出不来。
 constexpr float kSlowFloor = 80.0f;
 
+// 血管（ADR-042）：连接后把两球收拢到贴住的收拢速度（px/s）。
+constexpr float kVesselReelSpeed = 900.0f;
+
+// 血包的拾取半径（再叠加球的半径）。
+constexpr float kPackPickRadius = 14.0f;
+
 // 日志用：拾取物吃到的 op 名字（内容调试时一眼能看出哪条事件在起作用）
 const char* opName(ModifierOp op) {
     switch (op) {
@@ -285,6 +291,10 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         body.mass = def.stats.mass;
         body.restitution = def.stats.restitution;
         body.ghost = def.hitbox.ghost;
+        // 测试靶开局就站住（ADR-043）：Still 模式整局钉在这里
+        if (def.testTarget) {
+            body.vel = Vec2{0.0f, 0.0f};
+        }
 
         const int bodyId = world_.addBody(body);
 
@@ -297,6 +307,9 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         fighter.maxHp = def.stats.maxHp;
         fighter.alive = true;
         fighter.baseRadius = def.hitbox.radius;
+        fighter.testTarget = def.testTarget;
+        fighter.homePos = pos;
+        fighter.stepHpStart = fighter.hp;
 
         std::vector<const SkillDef*> skillDefs;
         for (const std::string& skillId : def.skills) {
@@ -341,6 +354,17 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 fighter.hook = skill->hook;
                 fighter.hookEnabled = true;
                 fighter.hookSkill = skill;
+            }
+            // 血管：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
+            if (skill->vessel.enabled && !fighter.vesselEnabled) {
+                fighter.vessel = skill->vessel;
+                fighter.vesselEnabled = true;
+                fighter.vesselSkill = skill;
+            }
+            // 血包（血债）：开局读一次参数，血管吸完时按它掉包
+            if (skill->pack.enabled && !fighter.packEnabled) {
+                fighter.pack = skill->pack;
+                fighter.packEnabled = true;
             }
             // 腐蚀光环（被动）：开局读一次参数
             if (skill->aura.enabled && !fighter.auraEnabled) {
@@ -431,6 +455,7 @@ void Match::reset() {
     meteors_.clear();
     plateShots_.clear();
     mines_.clear();
+    packs_.clear();
     pendingHits_.clear();
     pendingHeals_.clear();
     if (map_ != nullptr) {
@@ -461,6 +486,9 @@ void Match::update(float dt) {
         if (bodies[i] == nullptr) {
             return;
         }
+        // 测试靶 / 回血统计的每步基线（ADR-043）
+        fighters_[i].stepHpStart = fighters_[i].hp;
+        fighters_[i].stepDamage = 0.0f;
     }
 
     stall_.update(dt);
@@ -733,6 +761,10 @@ void Match::update(float dt) {
         if (effect.target < 0 || effect.target >= count_) {
             continue;
         }
+        // 测试靶（ADR-043）：随机事件对它完全无效（不挨打、不传送、不弹射、不拾取、不减速）
+        if (fighters_[effect.target].testTarget) {
+            continue;
+        }
         if (effect.kind == HazardKind::ZoneDamage) {
             // 炮击区：一次性伤害 + 击退。速度增量不在这里限幅，
             // 下一步物理会统一按 physics.maxSpeed 收住。
@@ -999,6 +1031,11 @@ void Match::update(float dt) {
 
     // ---- 钩锁（堡垒）：甩出钩头 → 咬住 → 把对手拽向自己 → 撞上那一帧眩晕 + 伤害（ADR-038）----
     updateHooks(dt, bodies);
+
+    // ---- 血管（血蛭）：甩出血管头 → 咬住 → 两球硬连在一起边连边吸 → 吸完掉血包（ADR-042）----
+    updateVessels(dt, bodies);
+    // ---- 血包：推进寿命 + 判拾取（同队可捡，生成者自己锁 2 秒）----
+    updatePacks(dt, bodies);
     // ---- 超速自爆（冰爆）：速度越过阈值就炸一次，回到 resetSpeed 并自扣血（ADR-032）----
     for (int i = 0; i < count_; ++i) {
         Fighter& fighter = fighters_[i];
@@ -1078,7 +1115,7 @@ void Match::update(float dt) {
         for (int i = 0; i < count_; ++i) {
             Fighter& fighter = fighters_[i];
             Body& body = *bodies[i];
-            if (!fighter.alive) {
+            if (!fighter.alive || fighter.testTarget) {
                 continue;
             }
             if (fighter.escapeCd > 0.0f) {
@@ -1124,6 +1161,17 @@ void Match::update(float dt) {
     // 吸血回血放在伤害全部落地之后：先挨打的人才有血可回。
     flushHeals();
 
+    // 测试靶（ADR-043）：所有力都加完之后再定它的运动，物理那一步就不会把它推走
+    updateTestDummies(dt, bodies);
+    // 回血统计：步末 HP − 步初 HP + 这一步吃到的伤害 = 这步净回的血
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        const float healed = fighter.hp - fighter.stepHpStart + fighter.stepDamage;
+        if (healed > 0.0f) {
+            fighter.healedTotal += healed;
+        }
+    }
+
     std::vector<FightStatus> status(static_cast<std::size_t>(count_));
     for (int i = 0; i < count_; ++i) {
         FightStatus& entry = status[static_cast<std::size_t>(i)];
@@ -1139,6 +1187,7 @@ void Match::update(float dt) {
         if (result.finished) {
             result_ = result;
             phase_ = MatchPhase::Finished;
+            logTestSummary();
 
             Event event;
             event.type = EventType::RoundEnd;
@@ -1310,6 +1359,236 @@ void Match::updateStun(float dt, Body* bodies[]) {
         }
         body.vel = away * 320.0f;
         log::info("stun end: fighter " + std::to_string(i));
+    }
+}
+
+// ---- 血管（ADR-042）：飞行 → 咬住 → 刚性连接 + 逐段吸血 → 吸完掉血包 ----
+void Match::updateVessels(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive) {
+            if (me.vesselFlying || me.vesselLinked) {
+                endVessel(i, bodies);
+            }
+            me.vesselFlying = false;
+            continue;
+        }
+
+        // 1) 飞行：每步挪一段；碰到活着的对手就咬住。飞完射程还没碰到 = 打空，冷却减半。
+        if (me.vesselFlying) {
+            me.vesselPos += me.vesselVel * dt;
+            me.vesselFlightLeft -= dt;
+
+            int hit = -1;
+            for (int j = 0; j < count_; ++j) {
+                if (j == i || fighters_[j].team == me.team || !fighters_[j].alive) {
+                    continue;
+                }
+                if (lengthOf(bodies[j]->pos - me.vesselPos) <=
+                    me.vessel.radius + bodies[j]->radius) {
+                    hit = j;
+                    break;
+                }
+            }
+
+            if (hit >= 0) {
+                me.vesselFlying = false;
+                me.vesselLinked = true;
+                me.vesselTarget = hit;
+                me.vesselLeft = me.vessel.duration;
+                me.vesselDamageLeft = me.vessel.damage;
+                me.vesselHealLeft = me.vessel.selfHeal;
+                me.vesselHpStart = fighters_[hit].hp;
+                me.vesselLen = lengthOf(bodies[hit]->pos - bodies[i]->pos);
+                // 连接期间两球互相透明：否则弹性碰撞每步把它们弹开，刚性约束每步拉回来，
+                // 两边互相抵消就成了抖动，而且互撞还会持续吃撞击伤害。
+                world_.ignorePair(bodies[i]->id, bodies[hit]->id, true);
+
+                Event event;
+                event.type = EventType::SkillImpact;
+                event.a = me.bodyId;
+                event.pos = me.vesselPos;
+                event.value = me.vessel.radius;
+                events_.publish(event);
+                log::info("vessel link: fighter " + std::to_string(i) + " -> " +
+                          std::to_string(hit));
+            } else if (me.vesselFlightLeft <= 0.0f) {
+                me.vesselFlying = false;
+                // 和钩锁同一套：打空只付一半代价
+                skills_[i].scaleCooldown(me.vesselSkill, 0.5f);
+                log::info("vessel miss: fighter " + std::to_string(i));
+            }
+        }
+
+        // 2) 连住：按步吸血（伤害延迟到步末结算，回血当场加）+ 每步解一次刚性约束
+        if (me.vesselLinked) {
+            const int target = me.vesselTarget;
+            if (target < 0 || target >= count_ || !fighters_[target].alive) {
+                endVessel(i, bodies);
+                continue;
+            }
+
+            Fighter& foe = fighters_[target];
+            Body& self = *bodies[i];
+            Body& other = *bodies[target];
+
+            me.vesselLeft -= dt;
+            const float span = std::max(0.05f, me.vessel.duration);
+            const float dmg = std::min(me.vesselDamageLeft, me.vessel.damage / span * dt);
+            if (dmg > 0.0f) {
+                me.vesselDamageLeft -= dmg;
+                deferDamage(foe.bodyId, dmg, true, DamageSource::Skill, me.bodyId);
+            }
+            const float heal = std::min(me.vesselHealLeft, me.vessel.selfHeal / span * dt);
+            if (heal > 0.0f) {
+                me.vesselHealLeft -= heal;
+                me.hp = std::min(me.maxHp, me.hp + heal);
+            }
+
+            // 刚性约束：目标长度从「连上那一刻的距离」按固定速度收拢到「两球贴住」，之后一直保持。
+            // 修正量按质量倒数分配（轻的被拉得多，重的基本不动），相对速度的分离分量归零，
+            // 于是两球共用同一个法向速度 —— 看起来就是被硬连在一起的一坨。
+            const float targetLen = self.radius + other.radius;
+            me.vesselLen = std::max(targetLen, me.vesselLen - kVesselReelSpeed * dt);
+
+            Vec2 delta = other.pos - self.pos;
+            float dist = lengthOf(delta);
+            if (dist < 1e-3f) {
+                delta = Vec2{1.0f, 0.0f};
+                dist = 1e-3f;
+            }
+            const Vec2 axis = delta / dist;
+            const float err = dist - me.vesselLen;
+            const float wa = self.invMass;
+            const float wb = other.invMass;
+            const float wsum = wa + wb;
+            if (wsum > 1e-6f) {
+                self.pos += axis * (err * (wa / wsum));
+                other.pos -= axis * (err * (wb / wsum));
+                const float vn = dot(other.vel - self.vel, axis);
+                self.vel += axis * (vn * (wa / wsum));
+                other.vel -= axis * (vn * (wb / wsum));
+            }
+
+            // 位置修正贴墙时会把球推进墙里：这里按场地边界再拉回来一次。
+            // 不用 arena_.resolveOverlaps() 是因为它会顺手反射速度，那是物理层下一步的活。
+            const Rect bounds = arena_.bounds();
+            Body* pair[2] = {&self, &other};
+            for (Body* body : pair) {
+                const float minX = bounds.x + body->radius;
+                const float maxX = bounds.right() - body->radius;
+                const float minY = bounds.y + body->radius;
+                const float maxY = bounds.bottom() - body->radius;
+                body->pos.x = minX <= maxX ? clampf(body->pos.x, minX, maxX)
+                                           : bounds.x + bounds.w * 0.5f;
+                body->pos.y = minY <= maxY ? clampf(body->pos.y, minY, maxY)
+                                           : bounds.y + bounds.h * 0.5f;
+            }
+
+            // 连满 duration：吸完，掉包
+            if (me.vesselLeft <= 0.0f) {
+                endVessel(i, bodies);
+            }
+        }
+    }
+}
+
+void Match::endVessel(int owner, Body* bodies[]) {
+    if (owner < 0 || owner >= count_) {
+        return;
+    }
+    Fighter& me = fighters_[owner];
+    const int target = me.vesselTarget;
+    const bool validTarget = target >= 0 && target < count_;
+
+    // 「吸到多少」按对手真正掉的 HP 算（被护盾吃掉、被无敌吞掉的部分都不算），
+    // 再钳到这一根血管的伤害上限，避免同期被第三方打掉的血也算进吸血。
+    float drained = 0.0f;
+    if (validTarget) {
+        drained = clampf(me.vesselHpStart - fighters_[target].hp, 0.0f, me.vessel.damage);
+    }
+
+    if (validTarget && bodies[owner] != nullptr && bodies[target] != nullptr) {
+        world_.ignorePair(bodies[owner]->id, bodies[target]->id, false);
+    }
+
+    if (me.packEnabled && validTarget && drained > 0.0f && bodies[target] != nullptr) {
+        const float heal = drained * me.pack.ratio;
+        if (heal > 0.0f) {
+            BloodPack pack;
+            pack.pos = bodies[target]->pos;
+            pack.heal = heal;
+            pack.left = me.pack.life > 0.0f ? me.pack.life : -1.0f;  // < 0 = 不消失
+            pack.team = me.team;
+            pack.owner = owner;
+            pack.ownerLock = std::max(0.0f, me.pack.selfLock);
+            packs_.push_back(pack);
+            // 上限：超了拆最老的（和地雷同一套）
+            const int cap = std::max(1, me.pack.maxAlive);
+            while (static_cast<int>(packs_.size()) > cap) {
+                packs_.erase(packs_.begin());
+            }
+            log::info("blood pack: fighter " + std::to_string(owner) + " dropped " +
+                      std::to_string(static_cast<int>(heal)) + " hp");
+        }
+    }
+
+    me.vesselLinked = false;
+    me.vesselTarget = -1;
+    me.vesselLeft = 0.0f;
+    me.vesselDamageLeft = 0.0f;
+    me.vesselHealLeft = 0.0f;
+    me.vesselHpStart = 0.0f;
+    me.vesselLen = 0.0f;
+}
+
+void Match::updatePacks(float dt, Body* bodies[]) {
+    for (std::size_t p = 0; p < packs_.size();) {
+        BloodPack& pack = packs_[p];
+        if (pack.left >= 0.0f) {
+            pack.left = std::max(0.0f, pack.left - dt);
+        }
+        if (pack.ownerLock > 0.0f) {
+            pack.ownerLock = std::max(0.0f, pack.ownerLock - dt);
+        }
+
+        // 拾取：同队即可（队友能立刻捡）；生成它的那具身体要等 ownerLock 走完
+        int picked = -1;
+        for (int i = 0; i < count_; ++i) {
+            const Fighter& fighter = fighters_[i];
+            if (!fighter.alive || fighter.team != pack.team) {
+                continue;
+            }
+            if (i == pack.owner && pack.ownerLock > 0.0f) {
+                continue;
+            }
+            if (lengthOf(bodies[i]->pos - pack.pos) > kPackPickRadius + bodies[i]->radius) {
+                continue;
+            }
+            picked = i;
+            break;
+        }
+
+        if (picked >= 0) {
+            Fighter& fox = fighters_[picked];
+            fox.hp = std::min(fox.maxHp, fox.hp + pack.heal);
+            Event event;
+            event.type = EventType::SkillImpact;
+            event.a = fox.bodyId;
+            event.pos = pack.pos;
+            event.value = kPackPickRadius;
+            events_.publish(event);
+            log::info("blood pack picked: fighter " + std::to_string(picked) + " +" +
+                      std::to_string(static_cast<int>(pack.heal)) + " hp");
+            packs_.erase(packs_.begin() + static_cast<std::ptrdiff_t>(p));
+            continue;
+        }
+
+        if (pack.left == 0.0f) {
+            packs_.erase(packs_.begin() + static_cast<std::ptrdiff_t>(p));
+            continue;
+        }
+        ++p;
     }
 }
 
@@ -1570,6 +1849,10 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         if (skills_[i].invulnerable()) {
             return;
         }
+        // 测试靶（ADR-043）：不吃环境伤害（缩圈 / 随机事件 / 压碎），技能和撞击照打
+        if (fighter.testTarget && source == DamageSource::Environment) {
+            return;
+        }
 
         // 冻住的目标：撞击和技能伤害翻倍；环境伤害（缩圈/事件/压碎）不翻，否则冰面 + 炮击无解
         if (source != DamageSource::Environment && fighter.frozenLeft > 0.0f) {
@@ -1585,6 +1868,7 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
             const float absorbed = std::min(fighter.shield, remaining);
             fighter.shield -= absorbed;
             remaining -= absorbed;
+            fighter.absorbed += absorbed;
         }
         if (remaining <= 0.0f) {
             return;
@@ -1592,6 +1876,17 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
 
         const float hpBefore = fighter.hp;
         fighter.hp = std::max(0.0f, fighter.hp - remaining);
+        // 测试靶统计（ADR-043）：只记真正从 HP 里扣掉的那部分。
+        // 「命中」按 ≥1 点算：光环 / 冰面这类按步结算的持续伤害每步都调一次 applyDamage，
+        // 全算成命中会把数字刷成 900 次，没有参考价值。
+        if (fighter.testTarget) {
+            const float dealtNow = hpBefore - fighter.hp;
+            fighter.takenDamage += dealtNow;
+            fighter.stepDamage += dealtNow;
+            if (dealtNow >= 1.0f) {
+                fighter.takenHits += 1;
+            }
+        }
 
         // 唯一扣血点的出口事件：护盾吃掉的部分不算，只报真正从 HP 里减掉的值
         Event damageEvent;
@@ -1638,6 +1933,12 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         }
 
         if (fighter.hp <= 0.0f) {
+            // 测试靶（ADR-043）：死不了。回满血继续挨打，只记「本该死了几次」
+            if (fighter.testTarget) {
+                fighter.hp = fighter.maxHp;
+                fighter.deathSaves += 1;
+                return;
+            }
             fighter.alive = false;
             if (Body* body = world_.body(fighter.bodyId)) {
                 body->active = false;
@@ -1661,6 +1962,10 @@ void Match::teleportRandom(int victimIndex, Vec2 awayFrom, float minDist) {
         return;
     }
     Fighter& victim = fighters_[victimIndex];
+    // 测试靶（ADR-043）：钉在原地，不接受任何传送（黑洞核心 / 传送门都会走这里）
+    if (victim.testTarget) {
+        return;
+    }
     Body* body = world_.body(victim.bodyId);
     if (body == nullptr || !body->active) {
         return;
@@ -1738,12 +2043,80 @@ void Match::finishByHp() {
 
     result_ = result;
     phase_ = MatchPhase::Finished;
+    logTestSummary();
 
     Event event;
     event.type = EventType::RoundEnd;
     event.a = result.winnerId;
     event.value = elapsed_;
     events_.publish(event);
+}
+
+void Match::setTestDummyMode(TestDummyMode mode) { dummyMode_ = mode; }
+
+void Match::updateTestDummies(float dt, Body* bodies[]) {
+    (void)dt;
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (!fighter.testTarget || !fighter.alive) {
+            continue;
+        }
+        Body& body = *bodies[i];
+        // 不管哪种模式都先清掉这一步别人加的外力：测试靶不接受任何推力
+        body.force = Vec2{0.0f, 0.0f};
+
+        if (dummyMode_ == TestDummyMode::Still) {
+            body.pos = fighter.homePos;
+            body.vel = Vec2{0.0f, 0.0f};
+            continue;
+        }
+
+        const float speed = std::max(60.0f, fighter.def != nullptr
+                                                  ? fighter.def->stats.startSpeed
+                                                  : 260.0f);
+        if (dummyMode_ == TestDummyMode::Circle) {
+            // 绕场地中心跑：速度沿切向，半径不变
+            const Rect field = arena_.bounds();
+            const Vec2 center{field.x + field.w * 0.5f, field.y + field.h * 0.5f};
+            Vec2 offset = body.pos - center;
+            float dist = lengthOf(offset);
+            if (dist < 1.0f) {
+                offset = Vec2{1.0f, 0.0f};
+                dist = 1.0f;
+            }
+            const Vec2 tangent{-offset.y / dist, offset.x / dist};
+            body.vel = tangent * speed;
+            continue;
+        }
+
+        // Chase：朝最近的对手直线走（用于测跟踪类技能与命中率）
+        const int foe = opponentOf(i);
+        if (foe >= 0) {
+            Vec2 dir = normalized(bodies[foe]->pos - body.pos);
+            if (lengthSq(dir) < 0.5f) {
+                dir = Vec2{1.0f, 0.0f};
+            }
+            body.vel = dir * speed;
+        }
+    }
+}
+
+void Match::logTestSummary() const {
+    for (int i = 0; i < count_; ++i) {
+        const Fighter& fighter = fighters_[i];
+        if (!fighter.testTarget) {
+            continue;
+        }
+        const float seconds = std::max(1.0f, elapsed_);
+        log::info("dummy stats: fighter " + std::to_string(i) +
+                  " taken=" + std::to_string(static_cast<int>(fighter.takenDamage)) +
+                  " hits=" + std::to_string(fighter.takenHits) +
+                  " absorbed=" + std::to_string(static_cast<int>(fighter.absorbed)) +
+                  " healed=" + std::to_string(static_cast<int>(fighter.healedTotal)) +
+                  " saves=" + std::to_string(fighter.deathSaves) +
+                  " dps=" + std::to_string(static_cast<int>(fighter.takenDamage / seconds)) +
+                  " over=" + std::to_string(static_cast<int>(elapsed_)) + "s");
+    }
 }
 
 MatchPhase Match::phase() const { return phase_; }
@@ -1930,6 +2303,27 @@ void Match::applyPickup(const HazardEffect& effect) {
 
 const std::vector<Mine>& Match::mines() const { return mines_; }
 
+const std::vector<BloodPack>& Match::packs() const { return packs_; }
+
+bool Match::vesselView(int index, Vec2& head, int& target) const {
+    if (index < 0 || index >= count_) {
+        return false;
+    }
+    const Fighter& me = fighters_[index];
+    if (me.vesselFlying) {
+        head = me.vesselPos;
+        target = -1;
+        return true;
+    }
+    if (me.vesselLinked && me.vesselTarget >= 0 && me.vesselTarget < count_) {
+        // 连住时血管的另一头是对方身体：渲染按 target 的位置画，head 只是血管头的最后位置
+        head = me.vesselPos;
+        target = me.vesselTarget;
+        return true;
+    }
+    return false;
+}
+
 bool Match::strikeWarning(int index, Vec2& pos, float& radius, float& ratio) const {
     if (index < 0 || index >= count_) {
         return false;
@@ -1974,6 +2368,32 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
         dir = Vec2{1.0f, 0.0f};
     }
     dir = normalized(dir);
+
+    // ---- 血管：朝最近的对手甩出一根血管头，咬住后两球硬连一段时间（ADR-042）----
+    if (def.vessel.enabled) {
+        // 已经连着一根时不再甩第二根：否则每来一发都会把剩余时间重置，永远吸不完
+        if (me.vesselLinked || me.vesselFlying) {
+            return;
+        }
+        const int foe = opponentOf(index);
+        if (foe >= 0) {
+            Body& self = *bodies[index];
+            const Body& enemy = *bodies[foe];
+            // 和钩锁同一套提前量：对手速度 × 0.12；之后直线飞，不追踪
+            Vec2 aim = enemy.pos + enemy.vel * 0.12f - self.pos;
+            if (lengthSq(aim) < 1.0f) {
+                aim = enemy.pos - self.pos;
+            }
+            me.vesselPos = self.pos;
+            me.vesselVel = normalized(aim) * def.vessel.speed;
+            me.vesselFlightLeft = def.vessel.castRange / std::max(1.0f, def.vessel.speed);
+            me.vesselFlying = true;
+            me.vesselLinked = false;
+            me.vesselTarget = -1;
+            log::info("vessel cast: fighter " + std::to_string(index));
+        }
+        return;
+    }
 
     // ---- 虹吸：范围内每个对手掉血，自己按目标数回血 ----
     if (def.siphon.enabled) {

@@ -22,7 +22,7 @@
 | `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
 | `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
-| `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()` |
+| `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()`、`ignorePair(a, b, ignore)` |
 
 ## 不变量
 
@@ -45,6 +45,11 @@
 12. `Arena::update(dt)` 返回本步被缩圈压出边界的障碍**副本**（已经从场地移除），
     副本带 `id` 与实际位置 —— 调用方要用它发 `ObstacleCrushed`，压碎爆伤靠这个位置当圆心。
     返回 id 是不够的：障碍那一刻已经被 erase 了。
+13. `World::ignorePair(a, b, true)` 让这一对 body **互相透明**：不做球-球分离、**不发 `Hit`**，
+    对第三者的碰撞、对墙 / 障碍的碰撞都不受影响。`ignore` 传 `false` 恢复，`World::clear()` 一并清空。
+    这是给 `match` 的血管连接用的（ADR-042）：两球要硬连在一起，不能再被弹性碰撞弹开或互吃撞击伤害。
+    物理层不知道「血管」是什么，只是照着开关执行。
+14. 配对透明**不影响** `phasePush` / `ghost` 的判定顺序：忽略检查在碰撞检测之前，两者不会叠加出怪行为。
 
 ## 禁止
 

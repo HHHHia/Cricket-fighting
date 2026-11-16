@@ -52,6 +52,9 @@ struct CharacterDef {
     StatsDef stats;
     // 技能 id。主动技能最多 1 个（触发方式是 cooldown 或 manual），被动不限个数。
     std::vector<std::string> skills;
+    // 测试靶：真打不动、不吃环境伤害、不会死，只记「挨了多少、回了多少」（ADR-043）。
+    // 只给开发期用手工内容（wooden-dummy）开，正常角色不要写。
+    bool testTarget = false;
     std::string sourceDir;             // 例如 "characters/lancer"
 };
 
@@ -290,6 +293,29 @@ struct SiphonDef {
     float selfHeal = 16.0f;
 };
 
+// 血管（主动）：朝最近的对手射出一根血管，命中后两球被硬性连在一起 duration 秒；
+// 连接期间按步吸 damage 总量的血，自己被回 selfHeal 总量。连接期间两球互不碰撞（ADR-042）。
+// 「刚性」= Match 每步解一次距离约束（质量加权），不是物理层的新约束类型。
+struct VesselDef {
+    bool enabled = false;
+    float castRange = 300.0f;   // 施放门槛：这个范围内有活着的对手才发（否则不进冷却）
+    float speed = 1300.0f;      // 血管头飞行速度
+    float radius = 16.0f;       // 血管头判定半径（再叠加对手身体半径）
+    float duration = 2.5f;      // 连住多久（也是吸完一根血管的时间）
+    float damage = 24.0f;       // 整根吸完，对手一共掉多少血
+    float selfHeal = 12.0f;     // 整根吸完，自己一共回多少血（和伤害逐段同比例结算）
+};
+
+// 血包（被动，挂在血债这类技能上）：血管每吸完一根，把「吸到伤害 × ratio」留在被吸者脚下。
+// 自己和队友都能捡；生成它的那具身体在 selfLock 秒内捡不了自己的包（ADR-042）。
+struct PackDef {
+    bool enabled = false;
+    float ratio = 0.5f;     // 吸血量 → 血包点数的比例（0~1）
+    int maxAlive = 4;       // 场上同时最多几个（1~8，超了拆最老的）
+    float life = 30.0f;     // 落地多少秒后消失（0 = 永不消失）
+    float selfLock = 2.0f;  // 生成者自己多少秒内不能捡（0 = 不锁）
+};
+
 // 崩地（主动）：原地 windup 秒（速度清零），然后以自己为圆心 AoE 一次；
 // 同一帧把自己放大 selfScale 倍、持续 selfScaleSeconds 秒（改的是 Body 半径，质量不动）。
 struct SlamDef {
@@ -393,6 +419,8 @@ struct SkillDef {
     OrbitDef orbit;
     HookDef hook;
     SiphonDef siphon;
+    VesselDef vessel;
+    PackDef pack;
     SlamDef slam;
     BeamDef beam;
     MineDef mine;

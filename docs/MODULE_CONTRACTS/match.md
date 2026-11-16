@@ -22,7 +22,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, stunLeft }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
@@ -77,6 +77,20 @@
     其余 5 个只解析并 warning 一次（和技能那边同一个缺口）。
     `bounce_boost` 写进 `Fighter.wallBounceBoost / wallBounceLeft`，`Match` 每步把剩余加成写进
     `Body.wallBounceBoost`，到点清零（物理只读 `Body` 那个字段）。
+29. 血管（`vessel`，ADR-042）在 `setup()` 读一次参数；`SkillSystem` 只在 `castRange` 内有活球时
+    才把它当主动技能放出去（否则不进冷却）。施放那一帧决定血管头的位置、方向和飞行时长。
+30. 血管命中后两球**硬连** `duration` 秒：立刻 `World::ignorePair(a, b, true)`（彼此不碰撞、不发 `Hit`），
+    每步解一次距离约束 —— 目标长度按 900 px/s 从「连上时的距离」收拢到「两球半径和」，此后保持；
+    修正量按 `invMass` 倒数分配，相对速度的分离分量归零。连满 / 一方阵亡时解除 ignore。
+    位置修正之后**必须**再按 `Arena::bounds()` 夹一次（否则贴墙时会被推进墙里）；
+    这里不用 `Arena::resolveOverlaps()`，因为它会顺手反射速度（那是物理层下一步的活）。
+31. 血管伤害按步 `deferDamage(..., sourceBodyId = 自己)`，回血当场加（`hp` 钳在 `maxHp`）。
+    目标开无敌时伤害被吞、回血照给 —— 和 ADR-040 的虹吸同一套口径。
+32. 血包（`pack`）只在「血管结束」时生成，点数 = `实际吸到 × ratio`；「实际吸到」= 连上那一刻的 HP
+    减结束时的 HP，再钳到 `vessel.damage`（被护盾 / 无敌吃掉的不算吸血）。生成位置 = 被吸者当时的位置。
+    场上超过 `maxAlive` 时拆最老的（和地雷同一套）；`life > 0` 才计时消失，`0` = 永久。
+33. 血包只有**同队**（`fighter.team == pack.team`）能捡；生成它的球在自己的 `selfLock` 内不能捡自己的包，
+    队友不受限。拾取直接加 `hp`（不走 `applyDamage`，因为那是扣血入口），钳在 `maxHp`。
 29. 压碎爆伤（`MapDef::crush`）：`Match::onEvent()` 接 `ObstacleCrushed`，以事件位置为圆心、
     `radius` 内按 `1 − 距离/radius` 线性衰减，走 `applyDamage(..., countsForCombo = false)`。
     `crush.enabled == false` 时整段跳过；障碍位置必须由 `Arena::update()` 的副本带出来
