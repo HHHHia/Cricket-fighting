@@ -744,8 +744,47 @@ void drawHazardHighlight(Renderer& renderer, Vec2 center, float radius) {
 
 // 圆里的图标：程序化画，不用外部素材（也就没有版权与风格统一问题）。
 // 预警期也画，观众才知道「待会儿会冒出什么东西」。
-void drawHazardGlyph(Renderer& renderer, const HazardDef& def, Vec2 center, float radius,
-                     Rgba color) {
+// 事件图标（16x16 像素图，content/hazards/icons/）。像素模式下用它替掉几何线条拼的
+// 标志：640x360 画布里那些 2~3px 的线会糊成一坨，贴图每格都是硬的。
+SDL_Texture* hazardIconTexture(AssetCache& assets, const std::string& root, const HazardDef& def) {
+    const char* name = nullptr;
+    if (def.kind == HazardKind::ZoneDamage) {
+        name = "damage";
+    } else if (def.kind == HazardKind::Portal) {
+        name = "portal";
+    } else if (def.kind == HazardKind::Launcher) {
+        name = "launcher";
+    } else if (def.kind == HazardKind::Pickup) {
+        if (def.op == ModifierOp::Heal) {
+            name = "heal";
+        } else if (def.op == ModifierOp::Shield) {
+            name = "shield";
+        } else if (def.op == ModifierOp::CooldownReset) {
+            name = "cooldown";
+        } else if (def.op == ModifierOp::BounceBoost) {
+            name = "bounce";
+        }
+    }
+    if (name == nullptr) {
+        return nullptr;
+    }
+    return assets.get(root + "/hazards/icons/" + std::string(name) + ".png");
+}
+
+void drawHazardGlyph(Renderer& renderer, AssetCache& assets, const std::string& root,
+                     const HazardDef& def, Vec2 center, float radius, Rgba color) {
+    if (renderer.pixelDivisor() > 1) {
+        SDL_Texture* icon = hazardIconTexture(assets, root, def);
+        if (icon != nullptr) {
+            int iconWidth = 1;
+            SDL_QueryTexture(icon, nullptr, nullptr, &iconWidth, nullptr);
+            const float side = radius * 1.25f;
+            renderer.drawSprite(icon, center, 0.0f,
+                                side / static_cast<float>(std::max(1, iconWidth)),
+                                Rgba{255, 255, 255, 255});
+            return;
+        }
+    }
     const Rgba ink{color.r, color.g, color.b, 245};
     const float r = radius * 0.42f;
 
@@ -2295,7 +2334,7 @@ int Game::run(const Options& options) {
                         hazard.pos, radius * ratio,
                         Rgba{color.r, color.g, color.b,
                              static_cast<unsigned char>(210.0f * blink)});
-                    drawHazardGlyph(renderer, def, hazard.pos, radius, color);
+                    drawHazardGlyph(renderer, assets, loader.root(), def, hazard.pos, radius, color);
                     if (def.kind == HazardKind::Launcher) {
                         drawLauncherBoard(renderer, hazard.pos, radius, hazard.angle, color,
                                           static_cast<unsigned char>(150.0f * blink));
@@ -2313,7 +2352,7 @@ int Game::run(const Options& options) {
 
                 drawHazardHalo(renderer, hazard.pos, radius, color, haloStrength);
                 drawHazardBody(renderer, def, hazard.pos, radius, hazard.age, color, true);
-                drawHazardGlyph(renderer, def, hazard.pos, radius, color);
+                drawHazardGlyph(renderer, assets, loader.root(), def, hazard.pos, radius, color);
                 if (def.kind == HazardKind::Launcher) {
                     drawLauncherBoard(renderer, hazard.pos, radius, hazard.angle, color, 220);
                 }
@@ -2331,7 +2370,7 @@ int Game::run(const Options& options) {
                                       Rgba{color.r, color.g, color.b, 110});
                     drawHazardHalo(renderer, hazard.partner, radius, color, haloStrength * 0.7f);
                     drawHazardBody(renderer, def, hazard.partner, radius, hazard.age, color, true);
-                    drawHazardGlyph(renderer, def, hazard.partner, radius, color);
+                    drawHazardGlyph(renderer, assets, loader.root(), def, hazard.partner, radius, color);
                 }
             }
 

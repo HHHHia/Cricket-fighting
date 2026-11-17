@@ -53,3 +53,18 @@
 1. 许可证允许**再分发**（CC0、CC-BY 可以；CC-BY-NC 不行，公开仓库也算分发）；
 2. 署名要求（CC-BY 必须在 README 或本文件里署名）；
 3. 图片尺寸与透明通道符合 `docs/CONTENT_FORMAT.md`。
+
+### 随机事件图标（像素风，2026-11-18）
+
+生成脚本：`tools/make_hazard_icons.py`（16×16，硬边 + 1px 描边，调色板 ≤6 色）。像素模式下
+`drawHazardGlyph` 用它们替掉几何线条拼的标志；`--smooth` 仍走原来的程序化画法。
+
+| 文件 | 类型 | 来源 | 许可证 | 备注 |
+|---|---|---|---|---|
+| `hazards/icons/heal.png` | 事件图标 | 本项目生成（`tools/make_hazard_icons.py`） | CC0（自制） | 回血：绿十字 |
+| `hazards/icons/shield.png` | 事件图标 | 同上 | CC0（自制） | 护盾：蓝六边 |
+| `hazards/icons/cooldown.png` | 事件图标 | 同上 | CC0（自制） | 减 CD：金环 + 箭头 |
+| `hazards/icons/bounce.png` | 事件图标 | 同上 | CC0（自制） | 反弹糖：橙双箭头 |
+| `hazards/icons/damage.png` | 事件图标 | 同上 | CC0（自制） | 炮击：红星芒 |
+| `hazards/icons/portal.png` | 事件图标 | 同上 | CC0（自制） | 传送门：紫同心环 |
+| `hazards/icons/launcher.png` | 事件图标 | 同上 | CC0（自制） | 弹射板：黄向上箭头 |
