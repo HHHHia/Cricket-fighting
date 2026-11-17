@@ -54,7 +54,7 @@
 .\build\bin\orbduel.exe --seed 42       # 固定随机种子，可复现
 .\build\bin\orbduel.exe --char lancer --enemy singularity --map duel-basic   # 参数只做菜单预选
 .\build\bin\orbduel.exe --smooth        # 关掉像素画风（世界层按原分辨率画，对照用）
-.\build\bin\orbduel.exe --pixel-scale 4 # 像素更粗：2 = 640×360（默认）/ 4 = 320×180
+.\build\bin\orbduel.exe --pixel-scale 4 # 像素更粗：2 = 640×360（默认）/ 4 = 320×180 / 8 = 160×90
 .\build\bin\orbduel.exe --seconds 10    # 游戏时间跑满 10 秒自动退出
 .\build\bin\orbduel.exe --speed 4       # 4 倍速开局（对局中还能点底部按钮切档）
 .\build\bin\orbduel.exe --fullscreen    # 启动即全屏（游戏内 F11 也能切）

@@ -162,10 +162,12 @@ int main(int argc, char** argv) {
             // 关掉像素模式：世界层按逻辑分辨率直接画（改画风前的旧观感，用来对照）
             options.pixelDivisor = 1;
         } else if (arg == "--pixel-scale" && i + 1 < argc) {
-            // 像素粗细：2 = 640×360（默认）/ 3 = 426×240 / 4 = 320×180
+            // 像素粗细：2 = 640×360（默认）/ 4 = 320×180 / 8 = 160×90；1 = 关掉
             options.pixelDivisor = std::atoi(argv[++i]);
             if (options.pixelDivisor < 1) {
                 options.pixelDivisor = 1;
+            } else if (options.pixelDivisor > 16) {
+                options.pixelDivisor = 16;
             }
         } else if (arg == "--ffa" && i + 1 < argc) {
             options.fighters = std::atoi(argv[++i]);
@@ -203,7 +205,7 @@ int main(int argc, char** argv) {
             std::printf("  orbduel --speed 4               4 倍速开局（对局中可点底部按钮切档）\n");
             std::printf("  orbduel --fullscreen            启动即全屏（游戏内 F11 也能切）\n");
             std::printf("  orbduel --smooth                关掉像素画风（世界层按原分辨率画，对照用）\n");
-            std::printf("  orbduel --pixel-scale 3         像素更粗：2 = 640×360（默认）/ 3 = 426×240 / 4 = 320×180\n");
+            std::printf("  orbduel --pixel-scale 3         像素更粗：2 = 640×360（默认）/ 4 = 320×180 / 8 = 160×90\n");
             std::printf("  orbduel --ffa 4                 4 个球自由混战（2~8，默认 2）\n");
             std::printf("  orbduel --relay \"a,b|c,d\"       接力（车轮战）：竖线分队、逗号是入场顺序\n");
             std::printf("  orbduel --seconds 5             游戏时间跑满 5 秒后自动退出\n");
