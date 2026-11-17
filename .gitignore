@@ -27,6 +27,9 @@ legacy-mindreader/
 tools/probes/*.png
 tools/probes/out/
 
+# 画风对照截图（改像素化时 `--screenshot` 的临时留档）
+.shots/
+
 # Kenney 音效原包（13 MB / 711 个 OGG）：可在 kenney.nl 免费重新下载（CC0），
 # 引擎只播 content/audio/orbduel/ 里的精选副本，原包不进仓库。
 content/audio/kenney/

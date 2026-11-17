@@ -5,9 +5,15 @@
 #include <algorithm>
 #include <cmath>
 
+#include "orbduel/core/Log.hpp"
+
 namespace orbduel {
 
 namespace {
+
+// 像素画布的参考宽度：divisor=2 时画布 640×360，正好是 1280×720 窗口的 1/2。
+// 画布尺寸只跟这个常量有关，不跟地图逻辑尺寸走（见 beginFrame）。
+constexpr int kReferenceWidth = 1280;
 
 // SDL_BUTTON_LEFT/MIDDLE/RIGHT → 0/1/2；其他键（滚轮、侧键）返回 -1，不参与状态记录。
 int buttonIndex(Uint8 button) {
@@ -81,6 +87,9 @@ bool Renderer::init(int width, int height, const char* title, bool hidden, bool 
         return false;
     }
 
+    // 像素模式靠「低分辨率画布 → 放大到窗口」：采样必须是最近邻，线性和各向异性都会
+    // 把放大后的方块糊掉。默认就是这个值，写死防止以后哪个机器上的提示把画风改糊。
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     renderer_ = SDL_CreateRenderer(window_, -1,
                                    SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (renderer_ == nullptr) {
@@ -137,6 +146,11 @@ void Renderer::updateViewport() {
 }
 
 Vec2 Renderer::device(Vec2 point) const {
+    if (canvasActive_) {
+        // 世界层画进低分辨率画布：坐标先缩到画布像素再取整。取整是像素风的根——
+        // 位置只落在整像素上，放大 2 倍后不会半格闪、边缘也不会一段深一段浅。
+        return Vec2{std::round(point.x * canvasScale_), std::round(point.y * canvasScale_)};
+    }
     return Vec2{point.x + logicalOffset_.x, point.y + logicalOffset_.y};
 }
 
@@ -165,6 +179,16 @@ void Renderer::shutdown() {
     fontPath_.clear();
     closeFonts(fallbackFonts_);
     fallbackFontPath_.clear();
+
+    if (canvas_ != nullptr) {
+        SDL_DestroyTexture(canvas_);
+        canvas_ = nullptr;
+        canvasW_ = 0;
+        canvasH_ = 0;
+    }
+    canvasActive_ = false;
+    canvasScale_ = 1.0f;
+    pixelWorld_ = false;
 
     if (renderer_ != nullptr) {
         SDL_DestroyRenderer(renderer_);
@@ -290,8 +314,117 @@ void Renderer::beginFrame(Rgba clearColor) {
     updateViewport();
 
     const SDL_Color color = toSdl(clearColor);
+    lastClear_ = clearColor;
+
+    // 像素模式：世界层先画进固定的低分辨率画布（宽 = 1280/divisor，16:9），HUD 之前
+    // 再整块放大贴回窗口。画布尺寸**不跟地图尺寸走**：这样同一颗球在三张图上占的
+    // 屏幕像素一样多，而且放大倍率 = 窗口宽/画布宽，1280 / 1920 / 2560 窗口都是整数倍。
+    if (pixelWorld_ && pixelDivisor_ > 1) {
+        const int canvasWidth = std::max(1, kReferenceWidth / pixelDivisor_);
+        ensureCanvas(canvasWidth, std::max(1, canvasWidth * 9 / 16));
+    }
+    if (pixelWorld_ && canvas_ != nullptr) {
+        SDL_SetRenderTarget(renderer_, canvas_);
+        // 画布里的坐标就是像素：缩放交给 flushPixelWorld() 那一贴，这里必须是 1。
+        SDL_RenderSetScale(renderer_, 1.0f, 1.0f);
+        canvasActive_ = true;
+        canvasScale_ = static_cast<float>(canvasW_) / static_cast<float>(width_);
+    } else {
+        // 直画窗口的老路径：缩放交给 SDL_RenderSetScale，居中偏移由 device() 补。
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_RenderSetScale(renderer_, viewportScale_, viewportScale_);
+        canvasActive_ = false;
+        canvasScale_ = 1.0f;
+    }
+
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
     SDL_RenderClear(renderer_);
+}
+
+void Renderer::setPixelDivisor(int divisor) {
+    pixelDivisor_ = divisor < 1 ? 1 : divisor;
+    if (pixelDivisor_ <= 1) {
+        // 关掉之后不能留下「还在画布上」的状态，否则这一帧的坐标换算全错。
+        pixelWorld_ = false;
+        canvasActive_ = false;
+        canvasScale_ = 1.0f;
+    }
+}
+
+int Renderer::pixelDivisor() const { return pixelDivisor_; }
+
+void Renderer::setPixelWorld(bool on) {
+    pixelWorld_ = on && pixelDivisor_ > 1;
+    if (!pixelWorld_) {
+        canvasActive_ = false;
+        canvasScale_ = 1.0f;
+    }
+}
+
+void Renderer::flushPixelWorld() {
+    if (!canvasActive_ || canvas_ == nullptr || renderer_ == nullptr) {
+        canvasActive_ = false;
+        canvasScale_ = 1.0f;
+        return;
+    }
+    canvasActive_ = false;
+    canvasScale_ = 1.0f;
+
+    // 回窗口：先清一遍补上 letterbox 的黑边（离屏期间窗口里还是上一帧），
+    // 再把画布最近邻放大贴进 16:9 那块区域（和 HUD 用同一块 viewport_）。
+    SDL_SetRenderTarget(renderer_, nullptr);
+    const SDL_Color color = toSdl(lastClear_);
+    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+    SDL_RenderClear(renderer_);
+    SDL_RenderSetScale(renderer_, 1.0f, 1.0f);
+    if (viewport_.w > 0 && viewport_.h > 0) {
+        SDL_RenderCopy(renderer_, canvas_, nullptr, &viewport_);
+    }
+    SDL_RenderSetScale(renderer_, viewportScale_, viewportScale_);
+}
+
+void Renderer::ensureCanvas(int w, int h) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    if (canvas_ != nullptr && canvasW_ == w && canvasH_ == h) {
+        return;
+    }
+    if (canvas_ != nullptr) {
+        SDL_DestroyTexture(canvas_);
+        canvas_ = nullptr;
+        canvasW_ = 0;
+        canvasH_ = 0;
+    }
+    canvas_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888,
+                                SDL_TEXTUREACCESS_TARGET, w, h);
+    if (canvas_ == nullptr) {
+        log::warn("像素画布创建失败，退回直画");
+        return;
+    }
+    // 贴上去时是整块覆盖（窗口已经清过），别让半透明参与混合。
+    SDL_SetTextureBlendMode(canvas_, SDL_BLENDMODE_NONE);
+    canvasW_ = w;
+    canvasH_ = h;
+}
+
+float Renderer::minHalfPx() const {
+    if (canvasActive_) {
+        // 画布里的「1 个像素」：再细就盖不满一格，细线 / 圆环会变成虚线。
+        return 0.5f;
+    }
+    return 0.75f / (viewportScale_ > 0.01f ? viewportScale_ : 1.0f);
+}
+
+int Renderer::effectiveFontSize(int fontSize, bool fallback) const {
+    if (!canvasActive_) {
+        return fontSize;
+    }
+    // 画布里拉丁字 8px、中文 12px 是可读下限：低于这个的按原尺寸缩小会糊成一团。
+    const int floorSize = fallback ? 12 : 8;
+    const int scaled =
+        static_cast<int>(std::lround(static_cast<float>(fontSize) * canvasScale_));
+    return scaled < floorSize ? floorSize : scaled;
 }
 
 void Renderer::endFrame() {
@@ -335,12 +468,18 @@ float Renderer::fps() const {
 }
 
 void Renderer::drawCircle(Vec2 center, float radius, Rgba color) {
-    if (drawingSuppressed_ || radius <= 0.5f) {
+    if (drawingSuppressed_) {
+        return;
+    }
+    // 画进画布时半径也要缩到画布像素；直画窗口时 scale = 1，行为和以前一致。
+    const float scale = canvasActive_ ? canvasScale_ : 1.0f;
+    float r = radius * scale;
+    if (r <= 0.5f) {
         return;
     }
     // 防御：半径来自数据（障碍物 / 特效），异常的大值会让顶点数爆炸
-    if (radius > 4096.0f) {
-        radius = 4096.0f;
+    if (r > 4096.0f) {
+        r = 4096.0f;
     }
     // 三角扇填充。不能用扫描线：SDL 在 SDL_RenderSetScale 生效时会把「线」裁到
     // 窗口大小的矩形（填充矩形不裁），大地图上半径大的圆会被削掉一大块。
@@ -353,7 +492,7 @@ void Renderer::drawCircle(Vec2 center, float radius, Rgba color) {
     verts[0].tex_coord = SDL_FPoint{0.0f, 0.0f};
     for (int i = 0; i <= kSegments; ++i) {
         const float angle = (2.0f * kPi) * static_cast<float>(i) / static_cast<float>(kSegments);
-        verts[i + 1].position = toSdl(at + Vec2{std::cos(angle), std::sin(angle)} * radius);
+        verts[i + 1].position = toSdl(at + Vec2{std::cos(angle), std::sin(angle)} * r);
         verts[i + 1].color = c;
         verts[i + 1].tex_coord = SDL_FPoint{0.0f, 0.0f};
     }
@@ -370,18 +509,23 @@ void Renderer::drawRingBand(Vec2 center, float radius, float halfThickness, Rgba
     if (drawingSuppressed_ || radius <= 0.0f || halfThickness <= 0.0f) {
         return;
     }
-    if (radius > 4096.0f) {
-        radius = 4096.0f;
+    const float scale = canvasActive_ ? canvasScale_ : 1.0f;
+    float baseR = radius * scale;
+    if (baseR > 4096.0f) {
+        baseR = 4096.0f;
     }
     const Vec2 at = device(center);
     const SDL_Color c = toSdl(color);
     constexpr int kSegments = 48;
-    // 最细也要占满 1 个输出像素：地图缩放 0.667 时，1 个逻辑像素只有 0.67 像素宽，
+    // 最细也要占满 1 个绘制像素：地图缩放 0.667 时，1 个逻辑像素只有 0.67 像素宽，
     // 三角形覆盖不到整格，圆环会变成虚线。
-    const float minHalf = 0.75f / (viewportScale_ > 0.01f ? viewportScale_ : 1.0f);
-    const float half = halfThickness > minHalf ? halfThickness : minHalf;
-    float outerR = radius + half;
-    float innerR = radius - half;
+    float half = halfThickness * scale;
+    const float minHalf = minHalfPx();
+    if (half < minHalf) {
+        half = minHalf;
+    }
+    const float outerR = baseR + half;
+    float innerR = baseR - half;
     if (innerR < 0.0f) {
         innerR = 0.0f;
     }
@@ -428,6 +572,7 @@ void Renderer::drawLine(Vec2 from, Vec2 to, float thickness, Rgba color) {
     if (drawingSuppressed_) {
         return;
     }
+    const float scale = canvasActive_ ? canvasScale_ : 1.0f;
     const Vec2 a = device(from);
     const Vec2 b = device(to);
     const Vec2 delta = b - a;
@@ -439,17 +584,13 @@ void Renderer::drawLine(Vec2 from, Vec2 to, float thickness, Rgba color) {
     // 后者在 SDL_RenderSetScale 生效时会被裁到「窗口大小」的矩形里，
     // 1920 的地图缩到 1280 窗口后，x>1280 / y>720 的线会整段消失。
     // 厚度同样封顶，避免数据里的异常值把顶点数放大。
-    float half = thickness * 0.5f;
-    if (half < 0.5f) {
-        half = 0.5f;
-    }
-    // 同上：最细 1 个输出像素，否则缩放后会断成虚线
-    const float minHalf = 0.75f / (viewportScale_ > 0.01f ? viewportScale_ : 1.0f);
+    float half = thickness * 0.5f * scale;
+    const float minHalf = minHalfPx();
     if (half < minHalf) {
         half = minHalf;
     }
-    if (half > 32.0f) {
-        half = 32.0f;
+    if (half > 32.0f * scale) {
+        half = 32.0f * scale;
     }
     const Vec2 normal{-delta.y / len * half, delta.x / len * half};
     const SDL_Color c = toSdl(color);
@@ -468,10 +609,11 @@ void Renderer::drawRect(Rect rect, Rgba color) {
     if (drawingSuppressed_) {
         return;
     }
+    const float scale = canvasActive_ ? canvasScale_ : 1.0f;
     const SDL_Color c = toSdl(color);
     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
     const Vec2 at = device(Vec2{rect.x, rect.y});
-    SDL_FRect r{at.x, at.y, rect.w, rect.h};
+    SDL_FRect r{at.x, at.y, rect.w * scale, rect.h * scale};
     SDL_RenderFillRectF(renderer_, &r);
 }
 
@@ -522,8 +664,8 @@ void Renderer::drawConvexPoly(const Vec2* points, int count, Rgba color) {
                        nullptr, 0);
 }
 
-void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, float scale, Rgba tint) {
-    if (drawingSuppressed_ || texture == nullptr || scale <= 0.0f) {
+void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, float spriteScale, Rgba tint) {
+    if (drawingSuppressed_ || texture == nullptr || spriteScale <= 0.0f) {
         return;
     }
 
@@ -534,10 +676,18 @@ void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, 
         return;
     }
 
-    const float w = static_cast<float>(texWidth) * scale;
-    const float h = static_cast<float>(texHeight) * scale;
+    const float scale = canvasActive_ ? canvasScale_ : 1.0f;
+    const float w = static_cast<float>(texWidth) * spriteScale * scale;
+    const float h = static_cast<float>(texHeight) * spriteScale * scale;
     const Vec2 at = device(center);
     SDL_FRect dst{at.x - w * 0.5f, at.y - h * 0.5f, w, h};
+    if (canvasActive_) {
+        // 画布里贴图也落在整格上：宽高取整，不然边缘会一半实一半虚。
+        dst.w = std::max(1.0f, std::round(dst.w));
+        dst.h = std::max(1.0f, std::round(dst.h));
+        dst.x = std::round(dst.x);
+        dst.y = std::round(dst.y);
+    }
 
     SDL_SetTextureColorMod(texture, tint.r, tint.g, tint.b);
     SDL_SetTextureAlphaMod(texture, tint.a);
@@ -608,14 +758,15 @@ void Renderer::drawText(const std::string& text, Vec2 position, int fontSize, Rg
         return;
     }
     const bool fallback = hasFallbackFont() && needsFallbackFont(text);
-    TTF_Font* font = fontFor(fontSize, fallback);
+    // 画布模式下字要按画布像素重算：低于可读下限的字号会抬到下限（见 effectiveFontSize）。
+    const int size = effectiveFontSize(fontSize, fallback);
+    TTF_Font* font = fontFor(size, fallback);
     if (font == nullptr && fallback) {
-        font = fontFor(fontSize, false);
+        font = fontFor(size, false);
     }
     if (font == nullptr) {
         return;
     }
-
     const SDL_Color c = toSdl(color);
     // 像素字体本来就没有灰阶：走 Solid 关掉抗锯齿，8/16/24 才是真硬边。
     // 中文字体走 Blended，笔画细，AA 反而更好读。
@@ -646,7 +797,8 @@ int Renderer::measureText(const std::string& text, int fontSize) const {
         return 0;
     }
     const bool fallback = hasFallbackFont() && needsFallbackFont(text);
-    TTF_Font* font = fontFor(fontSize, fallback);
+    const int size = effectiveFontSize(fontSize, fallback);
+    TTF_Font* font = fontFor(size, fallback);
     if (font == nullptr && fallback) {
         font = fontFor(fontSize, false);
     }
@@ -656,6 +808,10 @@ int Renderer::measureText(const std::string& text, int fontSize) const {
     int w = 0;
     int h = 0;
     TTF_SizeUTF8(font, text.c_str(), &w, &h);
+    if (canvasActive_ && canvasScale_ > 0.01f) {
+        // 对外仍然回答逻辑尺寸：调用方拿它算居中，和它真正画出来的宽度必须是一回事。
+        return static_cast<int>(std::lround(static_cast<float>(w) / canvasScale_));
+    }
     return w;
 }
 

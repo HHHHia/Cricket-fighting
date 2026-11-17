@@ -44,6 +44,18 @@ public:
     // 选角页换地图时用：大图会被缩放到窗口里显示，不重建窗口。
     void setLogicalSize(int width, int height);
 
+    // ---- 像素模式（ADR-056）----
+    // divisor > 1：世界层画进 1/divisor 尺寸的离屏画布，收尾时整块最近邻放大到窗口，
+    // 拿低分辨率像素的观感；divisor <= 1 关闭，回到「逻辑坐标直接画窗口」。
+    void setPixelDivisor(int divisor);
+    int pixelDivisor() const;
+    // 本帧的世界层是否画进离屏画布。只影响世界层：菜单 / HUD 永远直画（文字不缩）。
+    // 必须在 beginFrame 之前设置，在切到 HUD 之前调 flushPixelWorld()。
+    void setPixelWorld(bool on);
+    // 世界层收尾：把画布放大贴到窗口的 16:9 区域，之后恢复成窗口直画。
+    // 没开画布时是空操作，可以无条件调用。
+    void flushPixelWorld();
+
     // 每帧调用一次，清空 SDL 事件队列并记录本帧按下的键。返回 false 表示窗口被关闭。
     bool pumpEvents();
     bool wasKeyPressed(SDL_Scancode code) const;
@@ -113,6 +125,12 @@ private:
     Vec2 device(Vec2 point) const;
     // 画一圈带宽度的圆环（一次 geometry 提交）。分成很多小段单独画会在弦接缝处露白点。
     void drawRingBand(Vec2 center, float radius, float halfThickness, Rgba color);
+    // 按当前绘制目标（窗口 / 离屏画布）建好像素画布，尺寸不变时复用。
+    void ensureCanvas(int w, int h);
+    // 最细一笔在「当前绘制目标」里能画多细：直画窗口时按输出像素算，画进画布时就是半个像素。
+    float minHalfPx() const;
+    // 逻辑字号 → 当前目标实际用的字号；画布模式下低于可读下限就抬到下限。
+    int effectiveFontSize(int fontSize, bool fallback) const;
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -148,6 +166,18 @@ private:
     // 内容原点相对窗口原点的逻辑位移；SDL 的 viewport 平移在 D3D 后端不生效，
     // 所以居中靠绘制时自己加（见 device()）。
     Vec2 logicalOffset_{};
+    // 像素模式：离屏画布（1/divisor 分辨率）与「本帧世界层是否画进去」。
+    SDL_Texture* canvas_ = nullptr;
+    int canvasW_ = 0;
+    int canvasH_ = 0;
+    int pixelDivisor_ = 1;
+    bool pixelWorld_ = false;
+    // 本帧是否真的在画布上画（canvas_ 建成了才算）；绘制函数靠它决定坐标怎么换算。
+    bool canvasActive_ = false;
+    // 逻辑坐标 → 画布像素的比例（= canvasW_ / width_）；不在画布上时是 1。
+    float canvasScale_ = 1.0f;
+    // 本帧的清屏色：画布收尾要把窗口也清一遍，补 letterbox 的黑边。
+    Rgba lastClear_{};
     std::uint32_t lastTickMs_ = 0;
 };
 

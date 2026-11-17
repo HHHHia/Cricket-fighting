@@ -1055,6 +1055,13 @@ int Game::run(const Options& options) {
         return 2;
     }
 
+    // 像素画风（ADR-056）：世界层按低分辨率画布画再放大。--smooth 退回原来的高清画法。
+    renderer.setPixelDivisor(options.pixelDivisor);
+    if (options.pixelDivisor > 1) {
+        log::info("像素模式: 世界层画布宽 " +
+                  std::to_string(1280 / options.pixelDivisor) + "px");
+    }
+
     const std::string fontPath = loader.root() + "/fonts/PressStart2P-Regular.ttf";
     if (!renderer.loadFont(fontPath, 10)) {
         log::warn("字体加载失败，HUD 文字不会显示: " + fontPath);
@@ -1844,6 +1851,7 @@ int Game::run(const Options& options) {
                 continue;   // 本帧不画编辑器，跳过去画下一页
             }
 
+            renderer.setPixelWorld(false);   // 编辑器是 UI 层，不缩像素
             renderer.beginFrame(editor.background());
             editor.draw(renderer, chinese);
             captureIfDue();
@@ -2037,6 +2045,7 @@ int Game::run(const Options& options) {
             }
             menu.clearSelectionSounds();
 
+            renderer.setPixelWorld(false);   // 菜单 / 选角 / 图鉴都是 UI 层：文字保持 1:1
             renderer.beginFrame(menu.background());
             // 先画背景球，菜单面板压在它上面：球只在面板缝隙和空白处露出来
             background.draw(renderer);
@@ -2171,7 +2180,10 @@ int Game::run(const Options& options) {
                              hazardPops.end());
 
             // ---- 绘制 ----
-            // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放
+            // 世界层按地图尺寸画：球 / 障碍 / 特效跟着地图缩放。
+            // 像素模式（ADR-056）下这一层先画进 1/2 分辨率的离屏画布，到 HUD 之前再整块放大，
+            // 所以球和特效的像素是「大像素」，HUD 的文字仍然是 1:1 的清晰小字。
+            renderer.setPixelWorld(true);
             renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
             renderer.beginFrame(map->theme.bgColor);
 
@@ -2719,6 +2731,8 @@ int Game::run(const Options& options) {
             }
 
             // ---- HUD ----
+            // 世界层收尾：画布放大贴回窗口，之后画的都是 1:1 的界面层。
+            renderer.flushPixelWorld();
             // HUD 固定按 1280×720 屏幕像素画，不跟地图缩放：1920 的图上 8px 字只剩 5px。
             renderer.setLogicalSize(static_cast<int>(kHudWidth), static_cast<int>(kHudHeight));
 

@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `render/Renderer.hpp` | `init/shutdown/beginFrame/endFrame`、`pumpEvents`、`wasKeyPressed`、`mousePosition`、`wasMouseClicked`、`isMouseDown/wasMousePressed/wasMouseReleased(SDL_BUTTON_*)`、`shouldClose`、`setFullscreen/isFullscreen`、`drawSprite`、`drawCircle`、`drawRing`、`drawLine`、`drawConvexPoly`、`loadFont/loadFallbackFont/hasFallbackFont`、`drawText`、`measureText`、`saveScreenshot`、`width/height` |
+| `render/Renderer.hpp` | `init/shutdown/beginFrame/endFrame`、`pumpEvents`、`wasKeyPressed`、`mousePosition`、`wasMouseClicked`、`isMouseDown/wasMousePressed/wasMouseReleased(SDL_BUTTON_*)`、`shouldClose`、`setFullscreen/isFullscreen`、`setPixelDivisor/pixelDivisor`、`setPixelWorld/flushPixelWorld`（像素画布，ADR-056）、`drawSprite`、`drawCircle`、`drawRing`、`drawLine`、`drawConvexPoly`、`loadFont/loadFallbackFont/hasFallbackFont`、`drawText`、`measureText`、`saveScreenshot`、`width/height` |
 | `render/AssetCache.hpp` | `get(path)`、`reload(path)`、`reloadAll()`、`clear()`、`errors()` |
 | `render/Fx.hpp` | `bind(EventBus&)`、`update(dt)`、`draw(Renderer&)`、`spawnBurst/spawnRing/spawnTrail`、`addShake/addHitStop`、`hitStopActive()`、`consumeHitStop()`（返回剩余秒数） |
 | `render/DebugDraw.hpp` | **未实现**：只有头文件，没有 `.cpp` 也没有调用点（见 `STATUS.md`） |
@@ -57,6 +57,18 @@
     再往外整段消失——技能范围圈、缩圈框、墙角都会缺。`drawLine` / `drawCircle` / `drawCircleLines` /
     `drawRing` / `drawRectLines` 现在全部用 geometry 提交；`drawRect` 的填充仍用 `SDL_RenderFillRectF`（不裁）。
     细线的最小宽度按 `0.75 / viewportScale_` 取，保证缩放后仍有 1.5 个输出像素，否则圆环会变虚线。
+17. **像素画布（ADR-056）**：`setPixelDivisor(n)`（n>1）之后，`setPixelWorld(true)` 的那一帧会把世界层画进
+    宽 `1280/n`、16:9 的离屏 texture，`flushPixelWorld()` 再最近邻放大贴回 `viewport_`；之后照常直画窗口。
+    - 画布尺寸**只跟 `1280/n` 有关，不跟地图逻辑尺寸走**：同一颗球在三张图上占的屏幕像素一样多；
+    - 画布在时 `device()` = `round(逻辑坐标 × canvasScale)`，半径 / 线宽 / 贴图尺寸也乘 `canvasScale`；
+      所以世界层的坐标天然落在整像素上，放大后不会半格闪；
+    - `minHalfPx()` 在画布模式下是 0.5（画布里 1 像素），细线/圆环不会变虚线；
+    - 画布模式下 `drawText` / `measureText` 用 `effectiveFontSize()`：拉丁字保底 8px、中文保底 12px，
+      `measureText` 仍返回**逻辑**宽度（除以 `canvasScale`），居中不会歪；
+    - `setPixelWorld(false)` / `flushPixelWorld()` 必须成对出现，且 `flushPixelWorld()` 要在切到 HUD 之前调用；
+      菜单 / 编辑器 / HUD 一律 `setPixelWorld(false)`，文字保持 1:1；
+    - 缩放倍率 = 窗口宽 / 画布宽：1280 / 1920 / 2560 宽的窗口分别是 2× / 3× / 4×（整数），
+      1440、1366 这类窗口是小数倍，像素块会有一格宽窄差（和 HUD 的小数字号同一类问题，暂时接受）。
 
 ## 禁止
 

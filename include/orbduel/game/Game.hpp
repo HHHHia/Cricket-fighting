@@ -30,6 +30,9 @@ struct Options {
     std::string language = "en"; // 界面语言：en = 英文名（默认）/ zh = 中文名（需要系统中文字体）
     float speed = 1.0f;         // 起始倍速（1/2/4/8 档；对局中还可点按钮切）
     bool fullscreen = false;    // 启动即全屏（--fullscreen；对局中 F11 也能切）
+    // 像素画风（ADR-056）：世界层画进「1280/divisor 宽」的离屏画布再放大。
+    // 2 = 640×360（默认），3 = 426×240，4 = 320×180，1 = 关掉（--smooth）。
+    int pixelDivisor = 2;
     int fighters = 2;           // 一局几个球（--ffa N；2 = 传统 1v1）
     // --relay "a,b|c,d"：接力（车轮战）名单。竖线分队、逗号是入场顺序，元素是角色 id。
     // 非空 = 启动直接开接力，跳过主菜单。空 = 普通流程。
