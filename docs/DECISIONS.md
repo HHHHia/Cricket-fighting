@@ -1675,3 +1675,34 @@ ADR-048 的「撞墙增值」），而 `wall_gain` 的值域被卡在 0~0.5，�
   `--pixel-scale 4`（320×180）明显更粗。
 - 放大 4 倍检查单像素块：2×2 屏幕像素一整块，无插值糊边（最近邻）。
 - HUD / 中文 HUD（`--lang zh`）与改前逐像素一致：`setPixelWorld(false)` 只影响世界层。
+
+## ADR-057 菜单背景：两个随机角色真打（Match demo 模式）
+
+**背景。** 用户要求「菜单后的球改成随机角色在后面对撞，有技能，但血量是无限的，不会死」。
+原来的背景（ADR-020）是两个纯物理圆：随机半径 / 颜色 / 初速度，弹性碰撞，不读 content，
+没有技能也没有伤害。
+
+**决定。** 背景不再自己搭物理，改成**跑一局真的 `Match`**，只是关掉会结束对局的那几条。
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 角色 | `BackgroundBalls::reset(seed, pack)` 用种子从 `pack.characters` 抽两个**不同**角色 | 同一个 seed 给同一对角色，菜单重开不变脸 |
+| 技能 | 挂真实 `CharacterDef` + `SkillDef`，`Match::update()` 照常施法（主动 / 被动都跑） | 不需要另写一套 AI：本来就没人操作，施法逻辑在 Match / SkillSystem 里 |
+| 不死 | 新增 `Match::setDemoMode(true)`：`applyDamage()` 最前面直接 return；`update()` 跳过 `ZoneController` | 缩圈跳到 0 会触发 `finishByHp()` 把演示冻住，所以必须一起关 |
+| 地图 | 合成一张 `menu-demo` MapDef：1280×720、无障碍、无 hazards、`damageScale=0`、`crush` 关 | 和 `duel-basic` 同尺寸，抽到什么角色都不会被地形卡住 |
+| 绘制 | 只画能一眼看懂的部分：场地框 / 地面痕迹（带淡入淡出）/ 区域 / 地雷 / 角色贴图 + 单层光晕 / 光束折线 / 回旋镖 / 齐射板；最后压一层 `#0A0B10` 120 alpha | 全量 29 个 draw helper 不搬过来：背景被面板挡掉大半，投入产出不划算 |
+| 依赖 | `game/BackgroundBalls` 从「只用 physics」变成「用 match + content」 | 依赖方向仍然向下（game → match → physics），符合 AGENTS §4 |
+
+**已知取舍。**
+
+- 背景里的技能表现是**子集**：钩锁绳子、装甲板环、天降火球落地、传送门这些没画（逻辑照跑）。
+- 每帧多跑一局 `Match`（最多 4 个固定步）：菜单里 CPU 占用比原来的纯物理球高一档，手感上没测出掉帧。
+- 演示局不会结束，但也不会重置：停留几分钟后两边可能都停在某个角落，切页面不会重开（只有进程重启才换角色）。
+- 背景用的 `Match` 会往 `orbduel.log` 写技能日志，和真实对局混在一起；排查时看 `background demo: seed=` 之后的那段。
+
+**验证。**（2026-11-18）
+
+- `build.ps1 -SkipRun`：0 警告；`--headless --seconds 5 --seed 42` 仍然 `381/328`（对局路径没被 demo 模式影响）。
+- 主菜单截图（T+2 / T+6 / T+20）：两次抽到 cryo + urchin，能看到冰面痕迹一路铺开、角色贴图和光晕。
+- `--shot-at 20`：痕迹按剩余寿命淡出，不再是一串不透明圆。
+- 对局头文件契约、`STATUS.md`、`docs/MODULE_CONTRACTS/game.md` 同步。

@@ -710,6 +710,10 @@ void Match::start() {
     }
 }
 
+void Match::setDemoMode(bool on) { demoMode_ = on; }
+
+bool Match::demoMode() const { return demoMode_; }
+
 void Match::reset() {
     world_.clear();
     // 石柱是运行时障碍：重置时要逐条拆掉，不能 clearObstacles()（那会把地图障碍一起清了）
@@ -1054,7 +1058,8 @@ void Match::update(float dt) {
 
     // 接力（车轮战）：不缩圈。这个模式的节奏靠「打死才算」+ 90s 后的环境伤害兜底，
     // 场地尺寸开局定死（ADR：缩圈会让每场一开始就处在压缩场地里，还会误触发 finishByHp）。
-    if (!relay_.enabled) {
+    // 菜单背景演示也不缩圈：缩到 0 就结算了，背景会突然停住。
+    if (!relay_.enabled && !demoMode_) {
         zone_.update(dt, stall_.lullSeconds());
         // 场地缩到装不下最大的两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
         // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
@@ -2238,6 +2243,10 @@ void Match::flushHeals() {
 void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, DamageSource source,
                         int sourceBodyId) {
     if (phase_ != MatchPhase::Fighting || amount <= 0.0f) {
+        return;
+    }
+    // 菜单背景演示：技能照放、物理照跑，但一滴血都不掉（本来也没有 HUD 显示血量）
+    if (demoMode_) {
         return;
     }
 

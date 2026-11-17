@@ -1859,8 +1859,8 @@ int Game::run(const Options& options) {
         } else if (screen != Screen::Match) {
             // 背景球只在菜单类页面活（主菜单 / 选角 / 图鉴 / 地图）；编辑器那支分支在上面，见不到它
             if (!background.ready()) {
-                background.reset(kBackgroundSeed);
-                log::info("background balls: seed=" + std::to_string(background.seed()));
+                background.reset(kBackgroundSeed, pack);
+                log::info("background demo: seed=" + std::to_string(background.seed()));
             }
             background.update(static_cast<double>(frameSeconds));
 
@@ -2047,8 +2047,8 @@ int Game::run(const Options& options) {
 
             renderer.setPixelWorld(false);   // 菜单 / 选角 / 图鉴都是 UI 层：文字保持 1:1
             renderer.beginFrame(menu.background());
-            // 先画背景球，菜单面板压在它上面：球只在面板缝隙和空白处露出来
-            background.draw(renderer);
+            // 先画背景（两个随机角色真打，技能照放），菜单面板压在它上面
+            background.draw(renderer, assets, loader.root());
             menu.draw(renderer, assets, loader.root(), chinese, page);
             captureIfDue();
             renderer.endFrame();

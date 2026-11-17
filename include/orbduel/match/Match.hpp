@@ -416,6 +416,11 @@ public:
     void start();
     void reset();
 
+    // 菜单背景演示（ADR-057）：真跑技能与物理，但不吃伤害、不缩圈、不结算，
+    // 所以永远打不死、也不会结束。必须在 setup() 之前设。
+    void setDemoMode(bool on);
+    bool demoMode() const;
+
     // 测试靶的运动方式（--dummy-mode）；只对有 testTarget 的球生效，默认 Still。
     void setTestDummyMode(TestDummyMode mode);
 
@@ -702,6 +707,8 @@ private:
     TestDummyMode dummyMode_ = TestDummyMode::Still;
     float elapsed_ = 0.0f;
     int hitCount_ = 0;
+    // 菜单背景演示：不吃伤害、不缩圈（ADR-057）
+    bool demoMode_ = false;
     const MapDef* map_ = nullptr;
 };
 

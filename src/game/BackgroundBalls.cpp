@@ -1,127 +1,77 @@
 #include "orbduel/game/BackgroundBalls.hpp"
 
 #include <cmath>
+#include <vector>
 
 namespace orbduel {
 
 namespace {
 
-// 半透明压暗：球只是氛围，不能盖过菜单文字和按钮
-constexpr int kFillAlpha = 48;   // 约 19%
-constexpr int kEdgeAlpha = 96;   // 约 38%
+// 压暗层：背景只是氛围，菜单文字和按钮必须比它亮
+constexpr int kDimAlpha = 120;
 
-constexpr float kMinRadius = 16.0f;
-constexpr float kMaxRadius = 44.0f;
-constexpr float kMinSpeed = 120.0f;
-constexpr float kMaxSpeed = 260.0f;
+// 背景里的球比正式对局小一号也糊一点：它们不该抢视线
+constexpr float kGlowScale = 1.28f;
 
-unsigned char toByte(float channel) {
-    return static_cast<unsigned char>(clampf(channel, 0.0f, 1.0f) * 255.0f + 0.5f);
-}
-
-Rgba hueColor(float hue01, int alpha) {
-    const float hue = hue01 - std::floor(hue01);
-    const float sector = hue * 6.0f;
-    const int index = static_cast<int>(sector) % 6;
-    const float f = sector - std::floor(sector);
-
-    constexpr float kValue = 0.98f;
-    constexpr float kSaturation = 0.55f;
-    const float p = kValue * (1.0f - kSaturation);
-    const float q = kValue * (1.0f - kSaturation * f);
-    const float t = kValue * (1.0f - kSaturation * (1.0f - f));
-
-    float r = kValue;
-    float g = kValue;
-    float b = kValue;
-    switch (index) {
-    case 0:
-        r = kValue; g = t; b = p;
-        break;
-    case 1:
-        r = q; g = kValue; b = p;
-        break;
-    case 2:
-        r = p; g = kValue; b = t;
-        break;
-    case 3:
-        r = p; g = q; b = kValue;
-        break;
-    case 4:
-        r = t; g = p; b = kValue;
-        break;
-    default:
-        r = kValue; g = p; b = q;
-        break;
-    }
-
-    return Rgba{toByte(r), toByte(g), toByte(b), static_cast<unsigned char>(alpha)};
+float screenAngleDeg(Vec2 vel) {
+    return radToDeg(std::atan2(vel.y, vel.x));
 }
 
 } // namespace
 
-BackgroundBalls::BackgroundBalls() : world_(events_, arena_) {}
+BackgroundBalls::BackgroundBalls()
+    : world_(events_, arena_), match_(events_, world_, arena_) {}
 
-void BackgroundBalls::reset(std::uint64_t seed) {
+void BackgroundBalls::reset(std::uint64_t seed, const ContentPack& pack) {
     seed_ = seed;
     rng_.reseed(seed);
+
+    // 演示用地图：和 duel-basic 同尺寸，但没障碍、没事件、不缩圈、撞击不掉血
+    map_ = MapDef{};
+    map_.id = "menu-demo";
+    map_.size = Vec2{kWidth, kHeight};
+    map_.theme.bgColor = Rgba{16, 17, 24, 255};
+    map_.theme.wallColor = Rgba{72, 88, 140, 255};
+    map_.theme.wallThickness = 4.0f;
+    map_.obstacles.clear();
+    map_.hazards.clear();
+    map_.physics.damageScale = 0.0f;
+    map_.physics.wallRestitution = 0.98f;
+    map_.physics.maxSpeed = 1800.0f;
+    map_.crush.enabled = false;
+    // demo 模式下 Match 不推进 ZoneController，这里只是别让配置看起来像会缩圈
+    map_.shrink.firstAt = 1.0e9f;
+    map_.shrink.minInset = 0.0f;
 
     arena_.configure(Rect{0.0f, 0.0f, kWidth, kHeight}, 900.0f);
     arena_.clearObstacles();
     world_.clear();
     world_.setRng(rng_);
-    // 完全弹性、撞墙不抖：背景不需要随机抖动，也免得每一步都吃随机数
-    world_.setWallParams(1.0f, 0.0f);
+    world_.setWallParams(0.98f, 0.0f);
     clock_.reset();
 
-    Body first;
-    first.radius = rng_.range(kMinRadius, kMaxRadius);
-    first.mass = first.radius * first.radius;   // 质量按面积，小球撞上大球会被弹开
-    first.restitution = 1.0f;
-    first.pos = Vec2{rng_.range(first.radius, kWidth - first.radius),
-                     rng_.range(first.radius, kHeight - first.radius)};
-    first.vel = fromAngle(rng_.range(0.0f, 2.0f * kPi)) * rng_.range(kMinSpeed, kMaxSpeed);
-    const float firstHue = rng_.nextFloat();
-
-    Body second;
-    second.radius = rng_.range(kMinRadius, kMaxRadius);
-    second.mass = second.radius * second.radius;
-    second.restitution = 1.0f;
-
-    // 两球不能一出生就叠在一起：留出一个身位以上的空隙
-    const float minGap = first.radius + second.radius + 60.0f;
-    bool placed = false;
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        second.pos = Vec2{rng_.range(second.radius, kWidth - second.radius),
-                          rng_.range(second.radius, kHeight - second.radius)};
-        if (lengthOf(second.pos - first.pos) >= minGap) {
-            placed = true;
-            break;
+    // 随机挑两个不同的角色。content 里角色不足两个就没法演，直接不画。
+    std::vector<const CharacterDef*> defs;
+    const auto& chars = pack.characters;
+    if (chars.size() >= 2) {
+        const int first = rng_.rangeInt(0, static_cast<int>(chars.size()));
+        int second = first;
+        for (int attempt = 0; attempt < 8 && second == first; ++attempt) {
+            second = rng_.rangeInt(0, static_cast<int>(chars.size()));
+        }
+        if (second != first) {
+            defs.push_back(&chars[static_cast<std::size_t>(first)]);
+            defs.push_back(&chars[static_cast<std::size_t>(second)]);
         }
     }
-    if (!placed) {
-        // 场地 1280×720 装两个球绰绰有余，正常走不到这里：退化成对角放
-        second.pos = Vec2{kWidth - first.pos.x, kHeight - first.pos.y};
+    if (defs.size() < 2) {
+        ready_ = false;
+        return;
     }
 
-    // 初速度大致朝第一球（±50°），保证开场几秒内一定有一次对撞，
-    // 不会出现「同向同速永不碰撞」那种死寂（AGENTS §6 的坑）
-    const Vec2 toward = normalized(first.pos - second.pos);
-    second.vel = fromAngle(angleOf(toward) + rng_.range(-0.87f, 0.87f)) *
-                 rng_.range(kMinSpeed, kMaxSpeed);
-
-    ids_[0] = world_.addBody(first);
-    ids_[1] = world_.addBody(second);
-
-    balls_[0].radius = first.radius;
-    balls_[0].fill = hueColor(firstHue, kFillAlpha);
-    balls_[0].edge = hueColor(firstHue, kEdgeAlpha);
-
-    const float secondHue = rng_.nextFloat();
-    balls_[1].radius = second.radius;
-    balls_[1].fill = hueColor(secondHue, kFillAlpha);
-    balls_[1].edge = hueColor(secondHue, kEdgeAlpha);
-
+    match_.setDemoMode(true);
+    match_.setup(defs, map_, pack, rng_);
+    match_.start();
     ready_ = true;
 }
 
@@ -133,25 +83,98 @@ void BackgroundBalls::update(double frameSeconds) {
     }
     clock_.tick(frameSeconds);
     const int steps = clock_.consumeSteps();
+    const float stepDt = clock_.fixedDt();
     for (int i = 0; i < steps; ++i) {
-        world_.step(clock_.fixedDt());
-        // 背景不关心事件；dispatch 一次只为把队列清空，别让它一路涨到上限
+        // 顺序和对局一致（Game::run）：先结算技能，再推物理，最后派发事件
+        match_.update(stepDt);
+        world_.step(stepDt);
         events_.dispatch();
     }
 }
 
-void BackgroundBalls::draw(Renderer& renderer) const {
+void BackgroundBalls::draw(Renderer& renderer, AssetCache& assets,
+                           const std::string& contentRoot) const {
     if (!ready_) {
         return;
     }
-    for (int i = 0; i < 2; ++i) {
-        const Body* body = world_.body(ids_[i]);
+
+    // 1) 地面：场地框 + 痕迹 / 区域 / 地雷，都画在球下面
+    renderer.drawRectLines(Rect{0.0f, 0.0f, kWidth, kHeight}, 4.0f,
+                           Rgba{72, 88, 140, 120});
+    for (const TrailPatch& patch : match_.trails().patches()) {
+        // 和对局里一样按「淡入 + 剩余寿命」调透明度：不然一串不透明的圆叠在菜单后面很抢眼
+        float fade = std::min(clampf(patch.age / 0.6f, 0.0f, 1.0f), 1.0f);
+        if (patch.life > 0.0f) {
+            fade = std::min(fade, clampf(patch.left / patch.life, 0.0f, 1.0f));
+        }
+        const int fillAlpha = static_cast<int>(30.0f * fade);
+        const int edgeAlpha = static_cast<int>(64.0f * fade);
+        if (fillAlpha <= 0) {
+            continue;
+        }
+        renderer.drawCircle(patch.pos, patch.radius,
+                            Rgba{120, 190, 220, static_cast<unsigned char>(fillAlpha)});
+        renderer.drawCircleLines(patch.pos, patch.radius,
+                                 Rgba{170, 220, 255, static_cast<unsigned char>(edgeAlpha)});
+    }
+    for (const FieldZone& zone : match_.fields()) {
+        renderer.drawCircle(zone.pos, zone.radius, Rgba{150, 190, 255, 22});
+        renderer.drawCircleLines(zone.pos, zone.radius, Rgba{150, 200, 255, 70});
+    }
+    for (const Mine& mine : match_.mines()) {
+        renderer.drawCircle(mine.pos, 12.0f, Rgba{255, 120, 90, 90});
+        renderer.drawCircle(mine.pos, 6.0f, Rgba{255, 190, 150, 220});
+    }
+
+    // 2) 球：贴图 + 一层假光晕，角度按速度方向（背景没有「尖头朝向」的调参需求）
+    for (int i = 0; i < match_.fighterCount(); ++i) {
+        const Fighter& fighter = match_.fighter(i);
+        if (fighter.def == nullptr || !fighter.alive) {
+            continue;
+        }
+        const Body* body = world_.body(fighter.bodyId);
         if (body == nullptr) {
             continue;
         }
-        renderer.drawCircle(body->pos, body->radius, balls_[i].fill);
-        renderer.drawCircleLines(body->pos, body->radius, balls_[i].edge);
+        const SkinDef& skin = fighter.def->skin;
+        const std::string path = contentRoot + "/" + fighter.def->sourceDir + "/" + skin.texture;
+        SDL_Texture* texture = assets.get(path);
+        if (texture == nullptr) {
+            renderer.drawCircle(body->pos, body->radius, skin.tint);
+            continue;
+        }
+        int texWidth = 1;
+        SDL_QueryTexture(texture, nullptr, nullptr, &texWidth, nullptr);
+        const float scale = (body->radius * 2.0f * skin.scale) /
+                            static_cast<float>(std::max(1, texWidth));
+        const float angle = screenAngleDeg(body->vel);
+        renderer.drawSprite(texture, body->pos, angle, scale * kGlowScale,
+                            Rgba{skin.tint.r, skin.tint.g, skin.tint.b, 60});
+        renderer.drawSprite(texture, body->pos, angle, scale, skin.tint);
     }
+
+    // 3) 技能留下的飞行物：光束 / 回旋镖 / 齐射板
+    for (int i = 0; i < match_.fighterCount(); ++i) {
+        BeamTrailView beam;
+        if (match_.beamView(i, beam) && beam.pointCount >= 2) {
+            for (int p = 0; p + 1 < beam.pointCount; ++p) {
+                renderer.drawLine(beam.points[p], beam.points[p + 1],
+                                  std::max(2.0f, beam.width * 0.5f),
+                                  Rgba{210, 240, 255, 160});
+            }
+        }
+        Vec2 boomPos{};
+        float boomRadius = 0.0f;
+        if (match_.boomerangView(i, boomPos, boomRadius)) {
+            renderer.drawCircle(boomPos, boomRadius, Rgba{255, 220, 140, 180});
+        }
+    }
+    for (const PlateShot& plate : match_.plateShots()) {
+        renderer.drawCircle(plate.pos, std::max(4.0f, plate.radius), Rgba{226, 232, 244, 210});
+    }
+
+    // 4) 压暗：菜单面板压在上面，背景只当氛围
+    renderer.drawRect(Rect{0.0f, 0.0f, kWidth, kHeight}, Rgba{10, 11, 16, kDimAlpha});
 }
 
 std::uint64_t BackgroundBalls::seed() const { return seed_; }
