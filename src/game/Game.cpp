@@ -2581,11 +2581,17 @@ int Game::run(const Options& options) {
 
                 // 通用假光晕：同一张图放大两层叠在身后，任何贴图角色都自动生效。
                 // 和 ADR-026 同一个思路 —— SDL_Renderer 没有 shader / 模糊，只能靠半透明叠加。
+                // 像素模式下只留一层：两层放大在 640×360 画布里会糊成一团雾，像素画要的是硬边。
                 const float angleDeg = radToDeg(bodyAngle[slot]);
-                renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.38f,
-                                    Rgba{tint.r, tint.g, tint.b, 50});
-                renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.18f,
-                                    Rgba{tint.r, tint.g, tint.b, 86});
+                if (renderer.pixelDivisor() > 1) {
+                    renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.22f,
+                                        Rgba{tint.r, tint.g, tint.b, 60});
+                } else {
+                    renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.38f,
+                                        Rgba{tint.r, tint.g, tint.b, 50});
+                    renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.18f,
+                                        Rgba{tint.r, tint.g, tint.b, 86});
+                }
                 renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
             }
 
