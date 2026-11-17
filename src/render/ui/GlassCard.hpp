@@ -70,9 +70,26 @@ inline int roundedRectPoints(Rect box, float radius, Vec2* out) {
     return count;
 }
 
+// 像素模式的卡片轮廓：45° 切角矩形（8 个点）。像素 UI 的圆角就是一条斜线，
+// 不用弦逼近——弦在 1:1 屏幕上看着是圆的，和像素画放在一起就露馅。
+inline int pixelRectPoints(Rect box, float cut, Vec2* out) {
+    if (out == nullptr) {
+        return 0;
+    }
+    const float c = clampf(cut, 0.0f, std::min(box.w, box.h) * 0.5f);
+    out[0] = Vec2{box.left() + c, box.top()};
+    out[1] = Vec2{box.right() - c, box.top()};
+    out[2] = Vec2{box.right(), box.top() + c};
+    out[3] = Vec2{box.right(), box.bottom() - c};
+    out[4] = Vec2{box.right() - c, box.bottom()};
+    out[5] = Vec2{box.left() + c, box.bottom()};
+    out[6] = Vec2{box.left(), box.bottom() - c};
+    out[7] = Vec2{box.left(), box.top() + c};
+    return 8;
+}
+
 // 色调降透明度：让卡片透出背景，玻璃感主要靠亮边和高光立起来。
-inline Rgba tint(Rgba base, int alpha) {
-    const int clamped = std::max(0, std::min(255, alpha));
+inline Rgba tint(Rgba base, int alpha) {    const int clamped = std::max(0, std::min(255, alpha));
     return Rgba{base.r, base.g, base.b, static_cast<unsigned char>(clamped)};
 }
 
@@ -90,6 +107,30 @@ inline void drawCard(Renderer& renderer, Rect box, Rgba fill, const Style& style
         return;
     }
     Vec2 points[kMaxPoints];
+
+    // 像素模式（ADR-056 的 C 档）：切角 + 硬投影 + 1px 亮暗边，没有渐变高光。
+    if (renderer.pixelDivisor() > 1) {
+        Vec2 pixelPoints[8];
+        const float cut = 5.0f;
+        if (style.shadowOn) {
+            const Rect shadowBox{box.x + 2.0f, box.y + 3.0f, box.w, box.h};
+            const int shadowCount = pixelRectPoints(shadowBox, cut, pixelPoints);
+            renderer.drawConvexPoly(pixelPoints, shadowCount, Rgba{0, 0, 0, 120});
+        }
+        const int count = pixelRectPoints(box, cut, pixelPoints);
+        renderer.drawConvexPoly(pixelPoints, count, fill);
+        // 内侧顶沿一条亮线 = 像素 UI 的高光，比整条渐变省事也不糊
+        renderer.drawLine(Vec2{box.left() + cut + 1.0f, box.top() + 1.0f},
+                          Vec2{box.right() - cut - 1.0f, box.top() + 1.0f}, 1.0f,
+                          Rgba{255, 255, 255, 54});
+        // 外沿暗边：和纯色背景分开（浅色卡上靠这条，深色卡上靠它压住轮廓）
+        const Rgba edge = lift(fill, 0.55f);
+        for (int i = 0; i < count; ++i) {
+            renderer.drawLine(pixelPoints[i], pixelPoints[(i + 1) % count], 1.0f,
+                              Rgba{edge.r, edge.g, edge.b, 200});
+        }
+        return;
+    }
 
     // 1) 外阴影：同形状下移一点，给卡片「浮起来」的感觉
     if (style.shadowOn) {
