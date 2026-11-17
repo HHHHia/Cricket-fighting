@@ -647,6 +647,44 @@ void drawBloodPack(Renderer& renderer, const BloodPack& pack) {
     renderer.drawCircleLines(pack.pos, 10.0f, Rgba{255, 150, 165, 130});
 }
 
+// 危险物（ADR-048）：碎石带 / 毒雾这类只判伤害的区域。半透明圆 + 一圈边 + 中心几块碎石。
+void drawFieldZone(Renderer& renderer, const FieldZone& zone) {
+    renderer.drawCircle(zone.pos, zone.radius, Rgba{120, 96, 70, 26});
+    renderer.drawCircle(zone.pos, zone.radius * 0.72f, Rgba{140, 112, 80, 22});
+    renderer.drawCircleLines(zone.pos, zone.radius, Rgba{190, 160, 112, 70});
+    for (int i = 0; i < 5; ++i) {
+        const float angle = degToRad(72.0f * static_cast<float>(i) + 18.0f);
+        const Vec2 spot = zone.pos + fromAngle(angle) * zone.radius * 0.45f;
+        renderer.drawCircle(spot, zone.radius * 0.08f + 2.0f, Rgba{170, 148, 116, 90});
+    }
+}
+
+// 铺场（ADR-049）：地面刺。底座圆 + 三根朝向不同的小尖刺。
+void drawGroundPatch(Renderer& renderer, const GroundPatch& patch) {
+    renderer.drawCircle(patch.pos, patch.radius, Rgba{90, 120, 80, 30});
+    renderer.drawCircleLines(patch.pos, patch.radius, Rgba{150, 200, 120, 90});
+    for (int i = 0; i < 3; ++i) {
+        const float angle = degToRad(120.0f * static_cast<float>(i) + 30.0f);
+        const Vec2 dir = fromAngle(angle);
+        const Vec2 tip = patch.pos + dir * patch.radius * 0.9f;
+        const Vec2 base = patch.pos + dir * patch.radius * 0.2f;
+        const Vec2 side{-dir.y * patch.radius * 0.28f, dir.x * patch.radius * 0.28f};
+        renderer.drawLine(base + side, tip, 2.0f, Rgba{196, 230, 168, 210});
+        renderer.drawLine(base - side, tip, 2.0f, Rgba{196, 230, 168, 210});
+    }
+}
+
+// 形态（ADR-050）：双刀形态时在球外侧画两道交叉短刃，一眼看出「现在不是投掷手」。
+void drawStanceBlades(Renderer& renderer, Vec2 pos, float radius, float angleRad) {
+    for (int i = 0; i < 2; ++i) {
+        const float sign = i == 0 ? 1.0f : -1.0f;
+        const Vec2 dir = fromAngle(angleRad + sign * 0.55f);
+        const Vec2 from = pos + dir * (radius + 3.0f);
+        const Vec2 to = pos + dir * (radius + 20.0f);
+        renderer.drawLine(from, to, 3.0f, Rgba{255, 236, 178, 235});
+    }
+}
+
 // 血管：两层线（暗底 + 亮红）+ 末端圆头；pulse 由对局时间给，粗细轻微起伏
 void drawVessel(Renderer& renderer, Vec2 from, Vec2 to, float pulse) {
     const float width = 5.0f + 1.5f * pulse;
@@ -1943,6 +1981,10 @@ int Game::run(const Options& options) {
                     // 压碎事件带障碍的真实位置：压碎爆伤要用它当爆炸中心
                     const std::vector<Obstacle> crushed = arena.update(stepDt);
                     for (const Obstacle& obstacle : crushed) {
+                        // 运行时障碍（ADR-048 的石柱）被缩圈吞掉时只是消失，不触发压碎爆伤
+                        if (obstacle.dynamic) {
+                            continue;
+                        }
                         Event event;
                         event.type = EventType::ObstacleCrushed;
                         event.a = obstacle.id;
@@ -2057,6 +2099,14 @@ int Game::run(const Options& options) {
             // 血包：也贴在地上，画在球下面（球盖过去才知道是「路过」）
             for (const BloodPack& pack : match.packs()) {
                 drawBloodPack(renderer, pack);
+            }
+            // 危险物的区域形态（碎石带 / 毒雾）：贴地，画在球下面
+            for (const FieldZone& zone : match.fields()) {
+                drawFieldZone(renderer, zone);
+            }
+            // 铺场（地面刺）：同样贴地
+            for (const GroundPatch& patch : match.groundPatches()) {
+                drawGroundPatch(renderer, patch);
             }
             for (int i = 0; i < match.fighterCount(); ++i) {
                 Vec2 warnPos{};
@@ -2427,6 +2477,20 @@ int Game::run(const Options& options) {
                 if (match.beamView(i, beam)) {
                     drawBeamFlash(renderer, beam);
                 }
+            }
+
+            // 形态（ADR-050）：双刀形态的交叉短刃。画在身体之后，刀刃压在球外侧
+            for (int i = 0; i < match.fighterCount(); ++i) {
+                const Fighter& fighter = match.fighter(i);
+                if (!fighter.stanceActive) {
+                    continue;
+                }
+                const Body* body = world.body(fighter.bodyId);
+                if (body == nullptr || !body->active || !fighter.alive) {
+                    continue;
+                }
+                drawStanceBlades(renderer, body->pos, body->radius,
+                                 bodyAngle[static_cast<std::size_t>(i)]);
             }
 
             // 团队战：每个球外面套一圈队伍色。画在身体循环之后 —— 那条循环里

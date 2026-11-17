@@ -5,5 +5,5 @@
   "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
   "hitbox": { "shape": "circle", "radius": 22.0, "offset": [0, 0] },
   "stats": { "mass": 1.0, "restitution": 0.96, "maxHp": 172.0, "startSpeed": 460.0 },
-  "skills": ["boomerang"]
+  "skills": ["boomerang", "hunter-blades"]
 }

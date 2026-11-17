@@ -26,6 +26,10 @@
 | `beam_refract_probe.cpp` | 光束折射 + 余晖搬进被动（ADR-046）：`Arena::raycast` 对四壁/矩形/圆、总长守恒、逐段衰减、障碍挡光、被动余晖与老写法回退 |
 | `hook_probe.cpp` | 钩锁 `hook` + 眩晕（ADR-038）：飞行、咬住、拉拽、撞中结算、成长、打空减 CD、眩晕禁技能 |
 | `bestiary_probe.cpp` | ADR-040 的九个新块：虹吸 / 血债封顶 / 护膜 / 崩地 / 光束与灼烧带 / 地雷与连锁 / 回旋镖与接回 / 光环毒层与疫爆 / 落雷两种 / 定罪 |
+| `status_probe.cpp` | 状态层（ADR-047）：叠层封顶 / 每层 DoT / 自我增殖 / 溢出毒雾（半径随层数）/ 毒雾只伤害对手 / 满层引爆减速 / 没毒层时疫爆不放 |
+| `hazard_zone_probe.cpp` | 危险物（ADR-048）：崩地生成石柱 + 碎石带 / 石柱进物理并挡球 / 撞 3 次碎 / 名额拆最老 / 缩圈清场且不发压碎事件 / 区域伤害与减速 / 区域对主人无害 / 撞边界剥落 |
+| `patch_probe.cpp` | 铺场（ADR-049）：按间隔钉在脚下 / 不设总量 / 踩到 4 伤 + 减速 + 碾掉 / 主人踩不消也不掉血 |
+| `stance_probe.cpp` | 形态（ADR-050）：250 px 进出形态 / 贴住按 tick 结算 / 范围里没贴住不掉血 / 拉开立即退出 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
 | `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除、出生点候选池（第 3 个之后的点保存时保留） |
 | `editor_snap_probe.cpp` | 编辑器网格均分 + 格线交点吸附 + resize 后居中 |

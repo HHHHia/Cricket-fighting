@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "spike-field",
+  "name": { "en": "Spike Field", "zh": "刺阵" },
+  "desc": {"en": "Drops a ground spike every 4 s. Foes that touch one take 4 damage, get slowed, and crush it. No cap, no expiry.", "zh": "每 4 秒在脚下钉一根地面刺。对手碰到吃 4 伤、减速，并把那根碾掉。不限量、不消失。"},
+  "trigger": { "kind": "passive" },
+  "patch": {
+    "interval": 4.0, "radius": 26.0,
+    "damage": 4.0, "slowScale": 0.7, "slowSeconds": 1.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 52
+}

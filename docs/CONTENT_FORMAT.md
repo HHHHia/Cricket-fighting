@@ -620,6 +620,70 @@ content/
 - 「实际吸到的血」按被吸者真正掉的 HP 算：护盾吃掉、无敌吞掉的部分**不算**，所以打无敌目标只回血、不掉包。
 - 血包只有**同队**能捡；健康时捡会把超出上限的部分丢掉（`hp` 钳在 `maxHp`）。
 
+### 2.16 四个新原语：状态层 / 危险物 / 铺场 / 形态（ADR-047~050）
+
+```json
+"status": {
+  "stackMax": 6, "stackDot": 1.2, "regrowSeconds": 3.0,
+  "slowSeconds": 1.2, "slowScale": 0.6,
+  "overflow": { "baseRadius": 40.0, "radiusPerStack": 20.0,
+                "life": 6.0, "dps": 2.5, "slowScale": 0.85 }
+},
+"hazardOnCast": [
+  { "solid": true,  "radius": 22.0, "life": 8.0, "maxAlive": 3,
+    "contactDamage": 6.0, "hitsToBreak": 3, "group": 1 },
+  { "solid": false, "radius": 215.0, "life": 6.0, "maxAlive": 4,
+    "dps": 5.0, "slowScale": 0.85, "group": 2 }
+],
+"hazardOnWall": [
+  { "solid": true, "radius": 22.0, "life": 8.0, "maxAlive": 3,
+    "contactDamage": 6.0, "hitsToBreak": 3, "group": 1 }
+],
+"patch": { "interval": 4.0, "radius": 26.0, "damage": 4.0, "slowScale": 0.7, "slowSeconds": 1.0 },
+"stance": { "range": 250.0, "tickSeconds": 0.5, "damage": 9.0, "touchSlack": 12.0 }
+```
+
+**`status`（状态层）** 挂在「叠毒的那个技能」上（通常是带 `aura` 的被动）。有它之后毒层
+不再只是引爆的弹药：每层自己烧、中毒期间自己增殖、余毒散掉时按层数留一片毒雾、
+引爆时满层再补一次减速。
+
+| 字段 | 说明 |
+|---|---|
+| `stackMax` | 有效层数上限，同时是「满层」判定线；光环叠层与自我增殖都按它封顶 |
+| `stackDot` | 每层每秒伤害（叠加在 `aura.dps` 之上，不计连击） |
+| `regrowSeconds` | 中毒期间每多少秒自己再长 1 层（0 = 不增殖） |
+| `slowSeconds` / `slowScale` | 引爆时**层数到达上限**才触发：减速时长 / 速度倍率 |
+| `overflow.*` | 层数清零那一刻在受害者位置留一片区域：`baseRadius + radiusPerStack × 层数`、寿命、每秒伤害、减速倍率 |
+
+**`hazardOnCast` / `hazardOnWall`（危险物）** 是同一个 `HazardSpec` 的数组：前者在主动技能
+施放那一步生成，后者在**撞到竞技场边界**时生成（撞障碍物 / 撞石柱不算）。
+
+| 字段 | 说明 |
+|---|---|
+| `solid` | `true` = 石柱：进物理、真的挡球；`false` = 碎石带 / 毒雾：只判伤害与减速 |
+| `count` / `ringRadius` | 一次生成几个；以生成点为圆心、`ringRadius` 为半径均分 |
+| `radius` / `life` | 半径 / 寿命（0 = 不消失） |
+| `maxAlive` | 同一 `group` 同时最多几个，超了拆最老的 |
+| `group` | 名额分组：留空 = 按数组序号分组；两个数组写同一个值就共用名额（巨像的石柱） |
+| `dps` / `slowScale` | 仅 `solid: false`：区域内每秒伤害 / 速度倍率（只缩位移） |
+| `contactDamage` / `hitsToBreak` | 仅 `solid: true`：对手撞上掉多少血 / 撞几次碎（0 = 撞不碎） |
+
+**`patch`（铺场）** 每隔 `interval` 秒在自己脚下钉一个地面物：对手碰到掉 `damage` + 减速，
+**并且这一根随即被碾掉**；自己踩不消、也不掉血。不设总量上限、不设寿命（限制在伤害低）。
+
+**`stance`（形态）** 与最近对手距离 ≤ `range` 时自动进入：每 `tickSeconds` 对贴住的目标
+（距离 ≤ 双方半径和 + `touchSlack`）结算一次 `damage`；拉开距离立刻退出，无冷却、无代价。
+
+硬规则：
+
+- 四个块都**不占主动技能名额**（只有 `hazardOnCast` 必须挂在主动技能上，因为它由施放触发）。
+- 所有新区域 / 铺场对**同队无害**；石柱是物理，挡人不分敌我，但接触伤害只打对手。
+- 石柱进了 `Arena` 的运行时障碍表：缩圈把它围到场外时**直接删掉**，不触发压碎爆伤
+  （`Obstacle.dynamic = true` 就是给这条用的）。
+- 减速走统一通道（`Fighter.statusSlowLeft/scale`）：与定罪标记取更狠的那个，只缩位移、
+  不改 `vel`，撞人时仍按真实速度结算。
+- `hazardOnWall` 只认**场地四壁**：事件里的位置是球心，判定时按「球心离边界 ≤ 半径 + 8」算。
+
 ---
 
 ## 3. maps/<id>/map.json

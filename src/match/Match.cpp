@@ -400,6 +400,42 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
                 fighter.boomerangSkill = skill;
                 fighter.boomerangSpec = skill->boomerang;
             }
+            // 状态层（ADR-047）：光环主人身上读一次参数，有效层数上限也在这里定。
+            // 没写 status 时退回老行为：上限就是 aura.stackMax，没有 DoT / 增殖 / 溢出。
+            if (skill->status.enabled && !fighter.statusEnabled) {
+                fighter.status = skill->status;
+                fighter.statusEnabled = true;
+            }
+            // 疫爆：门槛判定在 Match 做，先记下半径与每层伤害
+            if (skill->detonate.enabled && !fighter.detonateEnabled) {
+                fighter.detonateSpec = skill->detonate;
+                fighter.detonateEnabled = true;
+            }
+            // 铺场（ADR-049）：定时钉刺
+            if (skill->patch.enabled && !fighter.patchEnabled) {
+                fighter.patch = skill->patch;
+                fighter.patchEnabled = true;
+                fighter.patchTimer = std::max(0.0f, skill->patch.interval);
+            }
+            // 形态（ADR-050）：距离驱动的贴身形态
+            if (skill->stance.enabled && !fighter.stanceEnabled) {
+                fighter.stance = skill->stance;
+                fighter.stanceEnabled = true;
+                fighter.stanceTick = 0.0f;
+            }
+            // 撞墙剥落（ADR-048）：记下带 hazardOnWall 的那个被动，撞墙事件里要用
+            if (!skill->hazardOnWall.empty() && fighter.wallHazardSkill == nullptr) {
+                fighter.wallHazardSkill = skill;
+            }
+        }
+
+        // 毒层的有效上限：有 status 用它，没有就退回光环自己的 stackMax（老内容照旧）
+        if (fighter.statusEnabled) {
+            fighter.statusCap = std::max(1, fighter.status.stackMax);
+        } else if (fighter.auraEnabled) {
+            fighter.statusCap = std::max(1, fighter.aura.stackMax);
+        } else {
+            fighter.statusCap = 0;
         }
 
         // 被动技能在开局读一次：贯穿、引力井都靠这几个数，之后每步只看状态
@@ -456,6 +492,9 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
     hitCount_ = 0;
     phase_ = MatchPhase::Idle;
     result_ = MatchResult{};
+    fields_.clear();
+    pillars_.clear();
+    patches_.clear();
     if (rule_) {
         rule_->reset();
     }
@@ -470,6 +509,13 @@ void Match::start() {
 
 void Match::reset() {
     world_.clear();
+    // 石柱是运行时障碍：重置时要逐条拆掉，不能 clearObstacles()（那会把地图障碍一起清了）
+    for (const Pillar& pillar : pillars_) {
+        arena_.removeObstacle(pillar.obstacleId);
+    }
+    fields_.clear();
+    pillars_.clear();
+    patches_.clear();
     for (SkillSystem& skills : skills_) {
         skills.reset();
     }
@@ -560,6 +606,25 @@ void Match::update(float dt) {
             // 技能只认「最近的对手」：把一个目标当敌人用，N 个球时也是这套逻辑
             // 眩晕期间不推进技能：既不能放，也不推进蓄力/冷却（被砸晕的人不该越被砸越准）
             const int foe = opponentOf(i);
+            // 疫爆门槛（ADR-047）：范围内没有任何毒层就不放，冷却留在 0 等下一帧
+            if (fighter.detonateEnabled) {
+                bool ready = false;
+                for (int j = 0; j < count_; ++j) {
+                    if (j == i || fighters_[j].team == fighter.team || !fighters_[j].alive) {
+                        continue;
+                    }
+                    if (fighters_[j].poisonStacks <= 0) {
+                        continue;
+                    }
+                    if (lengthOf(bodies[j]->pos - bodies[i]->pos) >
+                        fighter.detonateSpec.radius + bodies[j]->radius) {
+                        continue;
+                    }
+                    ready = true;
+                    break;
+                }
+                skills_[i].setDetonateReady(ready);
+            }
             if (foe >= 0 && fighter.stunLeft <= 0.0f) {
                 skills_[i].update(dt, ratio, *bodies[i], *bodies[foe], rngRef(), events_);
             }
@@ -1144,6 +1209,12 @@ void Match::update(float dt) {
         updateStrike(i, dt, bodies);
     }
     updateAura(dt, bodies);
+    // 四个新原语（ADR-047~050）：状态层的 DoT/增殖在 updateAura 里；
+    // 危险物、铺场、形态各自一步。
+    updateFields(dt, bodies);
+    updatePillars(dt, bodies);
+    updatePatches(dt, bodies);
+    updateStance(dt, bodies);
 
     // ---- 低速脱困：所有球通用，速度连续低于阈值满 N 秒就爆一段速度（ADR-032）----
     {
@@ -1382,8 +1453,10 @@ void Match::updateStun(float dt, Body* bodies[]) {
         Body& body = *bodies[i];
         body.vel = Vec2{0.0f, 0.0f};
         body.force = Vec2{0.0f, 0.0f};
-        // 眩晕打断蓄力（和撞击同一条规则：放够次数就免打断）
+        // 眩晕打断蓄力（和撞击同一条规则：放够次数就免打断）；
+        // 前摇只被眩晕打断，球-球碰撞不再取消它（ADR-047：崩地修复）
         skills_[i].interruptCharge();
+        skills_[i].interruptWinding();
 
         if (fighter.stunLeft > 0.0f) {
             continue;
@@ -1729,6 +1802,40 @@ void Match::onEvent(const Event& event) {
     // 混沌碰撞（ADR-044）：撞墙反弹之后，把自己那一侧的速度再偏一点
     if (event.type == EventType::WallBounce) {
         applyChaos(event.a, true);
+        // 撞墙剥落（ADR-048）：只认竞技场四面边界。撞障碍物 / 撞自己造的石柱不算
+        // （否则一颗石柱会连锁生出更多石柱），所以按接触点是否贴着边界来判。
+        // 注意事件里的 pos 是**球心**（World 对边界反弹就填球心），所以容差要算上半径。
+        Body* bounced = world_.body(event.a);
+        if (bounced == nullptr) {
+            applyPillarHits(event.a, event.pos);
+            return;
+        }
+        const Rect wallBounds = arena_.bounds();
+        const float edgeEps = bounced->radius + 8.0f;
+        const bool atBoundary = event.pos.x <= wallBounds.left() + edgeEps ||
+                                event.pos.x >= wallBounds.right() - edgeEps ||
+                                event.pos.y <= wallBounds.top() + edgeEps ||
+                                event.pos.y >= wallBounds.bottom() - edgeEps;
+        bool fromPillar = false;
+        for (const Pillar& pillar : pillars_) {
+            if (lengthOf(event.pos - pillar.pos) <= pillar.radius + bounced->radius + 6.0f) {
+                fromPillar = true;
+                break;
+            }
+        }
+        if (atBoundary && !fromPillar) {
+            for (int i = 0; i < count_; ++i) {
+                if (fighters_[i].bodyId != event.a) {
+                    continue;
+                }
+                const SkillDef* wallSkill = fighters_[i].wallHazardSkill;
+                if (wallSkill != nullptr && fighters_[i].alive) {
+                    spawnHazards(i, wallSkill->hazardOnWall, event.pos);
+                }
+                break;
+            }
+        }
+        applyPillarHits(event.a, event.pos);
         return;
     }
     if (event.type != EventType::Hit) {
@@ -2377,6 +2484,12 @@ const std::vector<MissileZone>& Match::missileZones() const { return missileZone
 
 const std::vector<BloodPack>& Match::packs() const { return packs_; }
 
+const std::vector<FieldZone>& Match::fields() const { return fields_; }
+
+const std::vector<Pillar>& Match::pillars() const { return pillars_; }
+
+const std::vector<GroundPatch>& Match::groundPatches() const { return patches_; }
+
 bool Match::vesselView(int index, Vec2& head, int& target) const {
     if (index < 0 || index >= count_) {
         return false;
@@ -2458,6 +2571,12 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
         dir = Vec2{1.0f, 0.0f};
     }
     dir = normalized(dir);
+
+    // 危险物（ADR-048）：这次施放要留下的产物先摆好（崩地的石柱 + 碎石带）。
+    // 放在所有分支之前：不管这个主动块自己走哪条路，产物都照样生成。
+    if (!def.hazardOnCast.empty()) {
+        spawnHazards(index, def.hazardOnCast, self.pos);
+    }
 
     // ---- 落雷：亮预警圈，warnTime 之后砸（主动款：冷却由 SkillSystem 管，ADR-045）----
     if (def.strike.enabled) {
@@ -2703,9 +2822,21 @@ void Match::castActiveBlock(int index, const SkillDef& def, Vec2 dir, Body* bodi
                 continue;
             }
             fighters_[j].poisonStacks = 0;
+            fighters_[j].poisonBy = -1;
+            fighters_[j].poisonRegrow = 0.0f;
             fighters_[j].poisonLeft = 0.0f;
             deferDamage(fighters_[j].bodyId, static_cast<float>(stacks) * def.detonate.damagePerStack,
                         true, DamageSource::Skill, me.bodyId);
+            // 满层收割（ADR-047）：层数顶到上限才给减速
+            if (me.statusEnabled && me.status.slowSeconds > 0.0f) {
+                const int cap = std::max(1, me.statusCap > 0 ? me.statusCap : me.status.stackMax);
+                if (stacks >= cap) {
+                    fighters_[j].statusSlowLeft =
+                        std::max(fighters_[j].statusSlowLeft, me.status.slowSeconds);
+                    fighters_[j].statusSlowScale =
+                        std::min(fighters_[j].statusSlowScale, me.status.slowScale);
+                }
+            }
             ++detonated;
         }
         Event event;
@@ -3093,7 +3224,6 @@ void Match::updateBoomerang(int index, float dt, Body* bodies[]) {
 }
 
 void Match::updateAura(float dt, Body* bodies[]) {
-    bool inAura[kMaxFighters] = {};
     for (int i = 0; i < count_; ++i) {
         Fighter& me = fighters_[i];
         if (!me.alive || !me.auraEnabled) {
@@ -3107,6 +3237,76 @@ void Match::updateAura(float dt, Body* bodies[]) {
                 tick = true;
             }
         }
+        const int cap = std::max(1, me.statusCap > 0 ? me.statusCap : me.aura.stackMax);
+        for (int j = 0; j < count_; ++j) {
+            if (j == i || !fighters_[j].alive || fighters_[j].team == me.team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - bodies[i]->pos) > me.aura.radius + bodies[j]->radius) {
+                continue;
+            }
+            if (me.aura.dps > 0.0f) {
+                deferDamage(fighters_[j].bodyId, me.aura.dps * dt, false, DamageSource::Skill,
+                            me.bodyId);
+            }
+            if (tick && fighters_[j].poisonStacks < cap) {
+                ++fighters_[j].poisonStacks;
+            }
+            fighters_[j].poisonLeft = me.aura.stackClear;
+            fighters_[j].poisonBy = i;
+        }
+    }
+
+    updateStatus(dt, bodies);
+}
+
+// 状态层（ADR-047）：毒层不只是引爆的弹药。
+// 1) 每层持续掉血；2) 中毒期间自己会再长层；3) 余毒结束时按层数溢出成一片毒雾；
+// 4) 层数清零的那一刻把受害者身上的「毒主」关系也清掉。
+void Match::updateStatus(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.poisonStacks <= 0 || !fighter.alive) {
+            fighter.poisonRegrow = 0.0f;
+            fighter.poisonBy = -1;
+            continue;
+        }
+        // 毒主：谁上的毒，就按谁的状态层参数结算
+        const int owner = fighter.poisonBy;
+        const bool hasOwner = owner >= 0 && owner < count_ && fighters_[owner].statusEnabled;
+        if (!hasOwner) {
+            continue;
+        }
+        Fighter& source = fighters_[owner];
+        const StatusDef& status = source.status;
+
+        // 1) 每层 DoT：和光环 dps 叠加，不算连击（和光环同一条口径）
+        if (status.stackDot > 0.0f) {
+            const float damage =
+                status.stackDot * static_cast<float>(fighter.poisonStacks) * dt;
+            deferDamage(fighter.bodyId, damage, false, DamageSource::Skill, source.bodyId);
+        }
+
+        // 2) 自我增殖：中毒期间每 regrowSeconds 秒自己 +1 层（封顶仍是有效上限）
+        if (status.regrowSeconds > 0.01f) {
+            fighter.poisonRegrow += dt;
+            while (fighter.poisonRegrow >= status.regrowSeconds) {
+                fighter.poisonRegrow -= status.regrowSeconds;
+                const int cap = std::max(1, source.statusCap > 0 ? source.statusCap : status.stackMax);
+                if (fighter.poisonStacks < cap) {
+                    ++fighter.poisonStacks;
+                }
+            }
+        }
+    }
+
+    // 3) 余毒倒计时：离开光环 stackClear 秒后清零，清零那一刻按层数溢出毒雾
+    bool inAura[kMaxFighters] = {};
+    for (int i = 0; i < count_; ++i) {
+        const Fighter& me = fighters_[i];
+        if (!me.alive || !me.auraEnabled) {
+            continue;
+        }
         for (int j = 0; j < count_; ++j) {
             if (j == i || !fighters_[j].alive || fighters_[j].team == me.team) {
                 continue;
@@ -3115,29 +3315,358 @@ void Match::updateAura(float dt, Body* bodies[]) {
                 continue;
             }
             inAura[j] = true;
-            if (me.aura.dps > 0.0f) {
-                deferDamage(fighters_[j].bodyId, me.aura.dps * dt, false, DamageSource::Skill,
-                            me.bodyId);
-            }
-            if (tick && fighters_[j].poisonStacks < me.aura.stackMax) {
-                ++fighters_[j].poisonStacks;
-            }
-            fighters_[j].poisonLeft = me.aura.stackClear;
         }
     }
-
-    // 余毒：离开光环 stackClear 秒后毒层清零
     for (int i = 0; i < count_; ++i) {
         Fighter& fighter = fighters_[i];
         if (fighter.poisonStacks <= 0 || inAura[i]) {
             continue;
         }
         fighter.poisonLeft = std::max(0.0f, fighter.poisonLeft - dt);
-        if (fighter.poisonLeft <= 0.0f) {
-            fighter.poisonStacks = 0;
+        if (fighter.poisonLeft > 0.0f) {
+            continue;
         }
+        // 溢出：毒主配了 overflow 才留毒雾；半径随层数长
+        const int owner = fighter.poisonBy;
+        if (owner >= 0 && owner < count_ && fighters_[owner].statusEnabled) {
+            const StatusDef& status = fighters_[owner].status;
+            if (status.overflowLife > 0.0f) {
+                FieldZone zone;
+                zone.owner = owner;
+                zone.team = fighters_[owner].team;
+                zone.group = -1;   // 状态层溢出的毒雾不算 hazard 的 maxAlive 名额
+                zone.pos = bodies[i]->pos;
+                zone.radius = status.overflowBaseRadius +
+                              status.overflowPerStack * static_cast<float>(fighter.poisonStacks);
+                zone.dps = status.overflowDps;
+                zone.slowScale = status.overflowSlowScale;
+                zone.left = status.overflowLife;
+                fields_.push_back(zone);
+                log::info("status overflow: fighter " + std::to_string(i) + " stacks=" +
+                          std::to_string(fighter.poisonStacks) + " r=" +
+                          std::to_string(static_cast<int>(zone.radius)));
+            }
+        }
+        fighter.poisonStacks = 0;
+        fighter.poisonRegrow = 0.0f;
+        fighter.poisonBy = -1;
     }
 }
+
+// 危险物（ADR-048）：区域形态。区域内每秒掉 dps、速度乘 slowScale；到寿命就消失。
+void Match::updateFields(float dt, Body* bodies[]) {
+    for (std::size_t k = 0; k < fields_.size();) {
+        FieldZone& zone = fields_[k];
+        if (zone.left > 0.0f) {
+            zone.left -= dt;
+            if (zone.left <= 0.0f) {
+                fields_.erase(fields_.begin() + static_cast<std::ptrdiff_t>(k));
+                continue;
+            }
+        }
+        const Fighter& me = fighters_[zone.owner];
+        for (int j = 0; j < count_; ++j) {
+            Fighter& foe = fighters_[j];
+            if (!foe.alive || foe.team == zone.team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - zone.pos) > zone.radius + bodies[j]->radius) {
+                continue;
+            }
+            if (zone.dps > 0.0f) {
+                deferDamage(foe.bodyId, zone.dps * dt, false, DamageSource::Skill, me.bodyId);
+            }
+            // 减速走统一的限时通道：只缩位移，取更狠的那个
+            if (zone.slowScale < 1.0f) {
+                foe.statusSlowLeft = std::max(foe.statusSlowLeft, 0.1f);
+                foe.statusSlowScale = std::min(foe.statusSlowScale, zone.slowScale);
+            }
+        }
+        ++k;
+    }
+}
+
+// 危险物（ADR-048）：障碍形态。障碍本体在 Arena 里，这里只管寿命 / 缩圈清场。
+void Match::updatePillars(float dt, Body* bodies[]) {
+    (void)bodies;   // 石柱的命中判定在撞墙事件里做，这里只推进寿命与清场
+    for (std::size_t k = 0; k < pillars_.size();) {
+        Pillar& pillar = pillars_[k];
+        // 缩圈把石柱压出场外：Arena 已经把它删了，这里跟着清，不发压碎事件（临时障碍不爆炸）
+        if (!arena_.hasObstacle(pillar.obstacleId)) {
+            pillars_.erase(pillars_.begin() + static_cast<std::ptrdiff_t>(k));
+            continue;
+        }
+        if (pillar.hitCd > 0.0f) {
+            pillar.hitCd = std::max(0.0f, pillar.hitCd - dt);
+        }
+        if (pillar.left > 0.0f) {
+            pillar.left -= dt;
+            if (pillar.left <= 0.0f) {
+                arena_.removeObstacle(pillar.obstacleId);
+                pillars_.erase(pillars_.begin() + static_cast<std::ptrdiff_t>(k));
+                continue;
+            }
+        }
+        ++k;
+    }
+}
+
+void Match::applyPillarHits(int bodyId, Vec2 contactPos) {
+    int victimIndex = -1;
+    for (int i = 0; i < count_; ++i) {
+        if (fighters_[i].bodyId == bodyId) {
+            victimIndex = i;
+            break;
+        }
+    }
+    if (victimIndex < 0) {
+        return;
+    }
+    Body* victimBody = world_.body(bodyId);
+    if (victimBody == nullptr) {
+        return;
+    }
+    Fighter& victim = fighters_[victimIndex];
+    for (std::size_t k = 0; k < pillars_.size();) {
+        Pillar& pillar = pillars_[k];
+        if (pillar.hitCd > 0.0f) {
+            ++k;
+            continue;
+        }
+        if (pillar.owner == victimIndex ||
+            (pillar.owner >= 0 && fighters_[pillar.owner].team == victim.team)) {
+            ++k;
+            continue;
+        }
+        if (lengthOf(victimBody->pos - pillar.pos) > pillar.radius + victimBody->radius + 4.0f) {
+            ++k;
+            continue;
+        }
+        if (lengthOf(contactPos - pillar.pos) > pillar.radius + victimBody->radius + 12.0f) {
+            ++k;
+            continue;
+        }
+        pillar.hitCd = 0.2f;
+        if (pillar.contactDamage > 0.0f) {
+            deferDamage(victim.bodyId, pillar.contactDamage, true, DamageSource::Skill,
+                        fighters_[pillar.owner].bodyId);
+        }
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = victim.bodyId;
+        event.pos = pillar.pos;
+        event.value = pillar.radius;
+        events_.publish(event);
+        if (pillar.hitsLeft > 0) {
+            --pillar.hitsLeft;
+            if (pillar.hitsLeft <= 0) {
+                log::info("pillar broken: owner " + std::to_string(pillar.owner) + " at " +
+                          std::to_string(static_cast<int>(elapsed_)) + "s");
+                arena_.removeObstacle(pillar.obstacleId);
+                pillars_.erase(pillars_.begin() + static_cast<std::ptrdiff_t>(k));
+                continue;
+            }
+        }
+        ++k;
+    }
+}
+
+// 铺场（ADR-049）：定时在脚下钉一个地面物；对手踩上去掉血 + 减速，然后这一根被碾掉。
+void Match::updatePatches(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.alive || !me.patchEnabled) {
+            continue;
+        }
+        const float interval = std::max(0.05f, me.patch.interval);
+        me.patchTimer -= dt;
+        while (me.patchTimer <= 0.0f) {
+            me.patchTimer += interval;
+            GroundPatch patch;
+            patch.owner = i;
+            patch.team = me.team;
+            patch.pos = bodies[i]->pos;
+            patch.radius = me.patch.radius;
+            patch.damage = me.patch.damage;
+            patch.slowScale = me.patch.slowScale;
+            patch.slowSeconds = me.patch.slowSeconds;
+            patches_.push_back(patch);
+        }
+    }
+
+    for (std::size_t k = 0; k < patches_.size();) {
+        GroundPatch& patch = patches_[k];
+        int crushedBy = -1;
+        for (int j = 0; j < count_; ++j) {
+            const Fighter& foe = fighters_[j];
+            if (!foe.alive || foe.team == patch.team) {
+                continue;
+            }
+            if (lengthOf(bodies[j]->pos - patch.pos) > patch.radius + bodies[j]->radius) {
+                continue;
+            }
+            crushedBy = j;
+            break;
+        }
+        if (crushedBy < 0) {
+            ++k;
+            continue;
+        }
+        Fighter& foe = fighters_[crushedBy];
+        if (patch.damage > 0.0f) {
+            deferDamage(foe.bodyId, patch.damage, true, DamageSource::Skill,
+                        fighters_[patch.owner].bodyId);
+        }
+        if (patch.slowScale < 1.0f) {
+            foe.statusSlowLeft = std::max(foe.statusSlowLeft, patch.slowSeconds);
+            foe.statusSlowScale = std::min(foe.statusSlowScale, patch.slowScale);
+        }
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = foe.bodyId;
+        event.pos = patch.pos;
+        event.value = patch.radius;
+        events_.publish(event);
+        patches_.erase(patches_.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+}
+
+// 形态（ADR-050）：距离驱动。进范围就每 tick 打一次贴身伤害，出范围立即退出。
+void Match::updateStance(float dt, Body* bodies[]) {
+    for (int i = 0; i < count_; ++i) {
+        Fighter& me = fighters_[i];
+        if (!me.stanceEnabled) {
+            continue;
+        }
+        const int foeIndex = me.alive ? opponentOf(i) : -1;
+        if (foeIndex < 0) {
+            me.stanceActive = false;
+            me.stanceTick = 0.0f;
+            continue;
+        }
+        const float dist = lengthOf(bodies[foeIndex]->pos - bodies[i]->pos);
+        const bool active = dist <= me.stance.range;
+        if (!active) {
+            me.stanceActive = false;
+            me.stanceTick = 0.0f;
+            continue;
+        }
+        me.stanceActive = true;
+        me.stanceTick -= dt;
+        if (me.stanceTick > 0.0f) {
+            continue;
+        }
+        me.stanceTick = std::max(0.1f, me.stance.tickSeconds);
+        if (dist > bodies[i]->radius + bodies[foeIndex]->radius + me.stance.touchSlack) {
+            continue;
+        }
+        deferDamage(fighters_[foeIndex].bodyId, me.stance.damage, true, DamageSource::Skill,
+                    me.bodyId);
+        Event event;
+        event.type = EventType::SkillImpact;
+        event.a = me.bodyId;
+        event.pos = bodies[i]->pos;
+        event.value = bodies[i]->radius + me.stance.touchSlack;
+        events_.publish(event);
+    }
+}
+
+// 生成一组 hazard（ADR-048）：solid 进 Arena 当障碍，其余进 fields 当区域。
+// maxAlive 按「同一 owner + 同一组配置」计数，超了拆最老的。
+void Match::spawnHazards(int index, const std::vector<HazardSpec>& specs, Vec2 at) {
+    if (index < 0 || index >= count_) {
+        return;
+    }
+    Fighter& me = fighters_[index];
+    for (std::size_t s = 0; s < specs.size(); ++s) {
+        const HazardSpec& spec = specs[s];
+        const int group = spec.group > 0 ? spec.group : static_cast<int>(s) + 1;
+        const int n = std::max(1, std::min(spec.count, 8));
+        for (int c = 0; c < n; ++c) {
+            Vec2 pos = at;
+            if (n > 1 && spec.ringRadius > 0.0f) {
+                const float angle = 2.0f * kPi * static_cast<float>(c) / static_cast<float>(n);
+                pos = at + fromAngle(angle) * spec.ringRadius;
+            }
+            // 别把产物生成到墙外：按场地边界夹一下（半径留够）
+            const Rect bounds = arena_.bounds();
+            const float r = std::max(1.0f, spec.radius);
+            pos.x = clampf(pos.x, bounds.left() + r, bounds.right() - r);
+            pos.y = clampf(pos.y, bounds.top() + r, bounds.bottom() - r);
+
+            if (spec.solid) {
+                int alive = 0;
+                int oldest = -1;
+                for (std::size_t k = 0; k < pillars_.size(); ++k) {
+                    if (pillars_[k].owner != index || pillars_[k].group != group) {
+                        continue;
+                    }
+                    ++alive;
+                    if (oldest < 0) {
+                        oldest = static_cast<int>(k);
+                    }
+                }
+                if (spec.maxAlive > 0 && alive >= spec.maxAlive && oldest >= 0) {
+                    arena_.removeObstacle(pillars_[static_cast<std::size_t>(oldest)].obstacleId);
+                    pillars_.erase(pillars_.begin() + oldest);
+                }
+                Obstacle obstacle;
+                obstacle.shape = ObstacleShape::Circle;
+                obstacle.pos = pos;
+                obstacle.radius = r;
+                obstacle.restitution = 0.9f;
+                const int obstacleId = arena_.addDynamicObstacle(obstacle);
+                Pillar pillar;
+                pillar.owner = index;
+                pillar.obstacleId = obstacleId;
+                pillar.group = group;
+                pillar.pos = pos;
+                pillar.radius = r;
+                pillar.contactDamage = spec.contactDamage;
+                pillar.hitsLeft = std::max(0, spec.hitsToBreak);
+                pillar.left = spec.life > 0.0f ? spec.life : -1.0f;
+                pillars_.push_back(pillar);
+                continue;
+            }
+
+            int alive = 0;
+            int oldest = -1;
+            for (std::size_t k = 0; k < fields_.size(); ++k) {
+                if (fields_[k].owner != index || fields_[k].group != group) {
+                    continue;
+                }
+                ++alive;
+                if (oldest < 0) {
+                    oldest = static_cast<int>(k);
+                }
+            }
+            if (spec.maxAlive > 0 && alive >= spec.maxAlive && oldest >= 0) {
+                fields_.erase(fields_.begin() + oldest);
+            }
+            FieldZone zone;
+            zone.owner = index;
+            zone.team = me.team;
+            zone.group = group;
+            zone.pos = pos;
+            zone.radius = r;
+            zone.dps = spec.dps;
+            zone.slowScale = spec.slowScale;
+            zone.left = spec.life > 0.0f ? spec.life : -1.0f;
+            fields_.push_back(zone);
+        }
+    }
+
+    Event event;
+    event.type = EventType::SkillImpact;
+    event.a = me.bodyId;
+    event.pos = at;
+    event.value = specs.empty() ? 0.0f : specs.front().radius;
+    events_.publish(event);
+    log::info("hazard spawn: fighter " + std::to_string(index) + " specs=" +
+              std::to_string(specs.size()) + " pillars=" + std::to_string(pillars_.size()) +
+              " zones=" + std::to_string(fields_.size()));
+}
+
 
 // 摘掉一个人身上的定罪标记（ADR-045）。标记是「挂在受害者身上」的，
 // 清的时候三份倍率要一起还原，否则减速 / 减伤会残留。
@@ -3235,15 +3764,28 @@ void Match::updateMarks(float dt, Body* bodies[]) {
         }
     }
 
-    // 3) 减速：只缩位移（Body.speedScale），vel 本身不动 —— 撞人时按真实速度结算
+    // 3) 减速：只缩位移（Body.speedScale），vel 本身不动 —— 撞人时按真实速度结算。
+    //    两个来源取更狠的那个：定罪标记（常驻）和状态通道（毒雾 / 地面刺 / 满层引爆，限时）。
     for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
         Body* body = bodies[i];
         if (body == nullptr) {
             continue;
         }
-        const Fighter& fighter = fighters_[i];
-        body->speedScale =
-            fighter.markLeft > 0.0f ? clampf(fighter.markSlowScale, 0.0f, 1.0f) : 1.0f;
+        if (fighter.statusSlowLeft > 0.0f) {
+            fighter.statusSlowLeft = std::max(0.0f, fighter.statusSlowLeft - dt);
+            if (fighter.statusSlowLeft <= 0.0f) {
+                fighter.statusSlowScale = 1.0f;
+            }
+        }
+        float scale = 1.0f;
+        if (fighter.markLeft > 0.0f) {
+            scale = clampf(fighter.markSlowScale, 0.0f, 1.0f);
+        }
+        if (fighter.statusSlowLeft > 0.0f) {
+            scale = std::min(scale, clampf(fighter.statusSlowScale, 0.0f, 1.0f));
+        }
+        body->speedScale = scale;
     }
 }
 

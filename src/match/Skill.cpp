@@ -21,6 +21,9 @@ constexpr float kRamWindow = 1.2f;
 constexpr float kAimNoiseSeconds = 0.5f;
 constexpr float kAimSmoothSeconds = 0.35f;
 
+// 回旋镖的预判延迟（秒）：和钩锁 / 血管同一套「对手速度 × 延迟」的回推。
+constexpr float kBoomerangAimLag = 0.12f;
+
 // 成长曲线：对局时间 / 时长，线性 0 → 1。黑洞的伤害/范围/时长都按它长。
 float growthByTime(float elapsed, float seconds) {
     if (seconds <= 0.01f) {
@@ -37,6 +40,7 @@ void SkillSystem::reset() {
     states_.clear();
     bodyId_ = -1;
     elapsed_ = 0.0f;
+    detonateReady_ = true;
     trailCastPending_ = nullptr;
     meteorCastPending_ = nullptr;
     hookCastPending_ = nullptr;
@@ -48,6 +52,7 @@ void SkillSystem::reset() {
 void SkillSystem::attach(int bodyId, const std::vector<const SkillDef*>& skills) {
     bodyId_ = bodyId;
     elapsed_ = 0.0f;
+    detonateReady_ = true;
     trailCastPending_ = nullptr;
     meteorCastPending_ = nullptr;
     hookCastPending_ = nullptr;
@@ -157,6 +162,12 @@ void SkillSystem::update(float dt,
             continue;
         }
 
+        // 疫爆：场上没有任何毒层就不放。冷却保持 0，等对手进光环的下一帧再爆（ADR-047）。
+        // 「有没有毒」只有 Match 知道（层数挂在受害者身上），所以开关由它每步塞进来。
+        if (state.def->detonate.enabled && !detonateReady_) {
+            continue;
+        }
+
         // 血管：只有 castRange 内有活着的对手才发。没人在射程里就空过这一步，
         // 冷却保持 0，等对手靠近的下一帧再发（观战型不能等玩家按键）。
         if (state.def->vessel.enabled &&
@@ -202,6 +213,12 @@ void SkillSystem::update(float dt,
             self.vel = Vec2{0.0f, 0.0f};
             log::info("windup start: " + state.def->id);
             continue;
+        }
+
+        // 回旋镖这类「没有前摇、冷却一到就扔」的主动：aimDir 从来没被赋过值，
+        // 出手方向会永远停在初值 (+x)。这里在出手前用同一套索敌重算一次（ADR-047 的猎手修复）。
+        if (state.def->boomerang.enabled) {
+            state.aimDir = aimAt(self, enemy, kBoomerangAimLag);
         }
 
         if (!state.def->charge.enabled) {
@@ -266,13 +283,6 @@ void SkillSystem::interruptCharge() {
         if (state.def == nullptr) {
             continue;
         }
-        if (state.winding) {
-            state.winding = false;
-            state.windupLeft = 0.0f;
-            state.cooldownLeft = std::max(0.25f, state.def->trigger.cooldown);
-            log::info("windup interrupted: " + state.def->id);
-            continue;
-        }
         if (!state.charging) {
             continue;
         }
@@ -285,6 +295,20 @@ void SkillSystem::interruptCharge() {
         log::info("charge interrupted: " + state.def->id);
     }
 }
+
+void SkillSystem::interruptWinding() {
+    for (SkillState& state : states_) {
+        if (state.def == nullptr || !state.winding) {
+            continue;
+        }
+        state.winding = false;
+        state.windupLeft = 0.0f;
+        state.cooldownLeft = std::max(0.25f, state.def->trigger.cooldown);
+        log::info("windup interrupted: " + state.def->id);
+    }
+}
+
+void SkillSystem::setDetonateReady(bool ready) { detonateReady_ = ready; }
 
 bool SkillSystem::consumeRam(float& outScale) {
     for (SkillState& state : states_) {

@@ -5,6 +5,25 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "id", "name", "trigger"],
+  "definitions": {
+    "hazardSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "solid": { "type": "boolean" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "ringRadius": { "type": "number", "minimum": 0, "maximum": 600 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "life": { "type": "number", "minimum": 0, "maximum": 120 },
+        "maxAlive": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "dps": { "type": "number", "minimum": 0, "maximum": 200 },
+        "slowScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "contactDamage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "hitsToBreak": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "group": { "type": "integer", "minimum": 0, "maximum": 99 }
+      }
+    }
+  },
   "properties": {
     "format": { "const": 1 },
     "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
@@ -339,6 +358,57 @@
         "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
         "damagePerStack": { "type": "number", "minimum": 0, "maximum": 500 },
         "maxStacks": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stackMax": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "stackDot": { "type": "number", "minimum": 0, "maximum": 100 },
+        "regrowSeconds": { "type": "number", "minimum": 0, "maximum": 60 },
+        "slowSeconds": { "type": "number", "minimum": 0, "maximum": 10 },
+        "slowScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "overflow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "baseRadius": { "type": "number", "minimum": 0, "maximum": 600 },
+            "radiusPerStack": { "type": "number", "minimum": 0, "maximum": 200 },
+            "life": { "type": "number", "minimum": 0, "maximum": 60 },
+            "dps": { "type": "number", "minimum": 0, "maximum": 100 },
+            "slowScale": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    },
+    "hazardOnCast": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/hazardSpec" }
+    },
+    "hazardOnWall": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/hazardSpec" }
+    },
+    "patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval": { "type": "number", "minimum": 0.05, "maximum": 120 },
+        "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "slowScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "slowSeconds": { "type": "number", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "stance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "range": { "type": "number", "exclusiveMinimum": 0, "maximum": 2000 },
+        "tickSeconds": { "type": "number", "minimum": 0.1, "maximum": 10 },
+        "damage": { "type": "number", "minimum": 0, "maximum": 500 },
+        "touchSlack": { "type": "number", "minimum": 0, "maximum": 200 }
       }
     },
     "strike": {

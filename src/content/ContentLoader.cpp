@@ -208,6 +208,35 @@ void addIssue(std::vector<LoadIssue>& issues, IssueSeverity severity,
     }
 }
 
+// 危险物（ADR-048）的取值校验：solid 与 zone 两种形态共用一套范围检查。
+void checkHazardSpec(const HazardSpec& spec, std::vector<LoadIssue>& issues,
+                     const std::string& source) {
+    if (spec.radius <= 0.0f) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.radius 必须大于 0");
+    }
+    if (spec.life < 0.0f) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.life 不能为负（0 = 不消失）");
+    }
+    if (spec.maxAlive < 1 || spec.maxAlive > 8) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.maxAlive 落在 1~8");
+    }
+    if (spec.count < 1 || spec.count > 8) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.count 落在 1~8");
+    }
+    if (spec.ringRadius < 0.0f) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.ringRadius 不能为负");
+    }
+    if (spec.dps < 0.0f || spec.contactDamage < 0.0f) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.dps / contactDamage 不能为负");
+    }
+    if (spec.slowScale < 0.0f || spec.slowScale > 1.0f) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.slowScale 落在 0~1");
+    }
+    if (spec.hitsToBreak < 0 || spec.hitsToBreak > 8) {
+        addIssue(issues, IssueSeverity::Error, source, "hazard.hitsToBreak 落在 0~8（0 = 撞不碎）");
+    }
+}
+
 // ---------- 各类内容 ----------
 
 // 读一个 JSON 文件；打不开就当这个文件不存在（不记 issue），解析失败记一条 Error。
@@ -527,6 +556,70 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.detonate.maxStacks = readInt(block, "maxStacks", 4);
         }
 
+        // ---- ADR-047~050：状态层 / 危险物 / 铺场 / 形态 ----
+
+        if (root.contains("status") && root["status"].is_object()) {
+            const json& block = root["status"];
+            def.status.enabled = true;
+            def.status.stackMax = readInt(block, "stackMax", 6);
+            def.status.stackDot = readFloat(block, "stackDot", 1.2f);
+            def.status.regrowSeconds = readFloat(block, "regrowSeconds", 3.0f);
+            def.status.slowSeconds = readFloat(block, "slowSeconds", 0.0f);
+            def.status.slowScale = readFloat(block, "slowScale", 1.0f);
+            if (block.contains("overflow") && block["overflow"].is_object()) {
+                const json& overflow = block["overflow"];
+                def.status.overflowBaseRadius = readFloat(overflow, "baseRadius", 0.0f);
+                def.status.overflowPerStack = readFloat(overflow, "radiusPerStack", 0.0f);
+                def.status.overflowLife = readFloat(overflow, "life", 0.0f);
+                def.status.overflowDps = readFloat(overflow, "dps", 0.0f);
+                def.status.overflowSlowScale = readFloat(overflow, "slowScale", 1.0f);
+            }
+        }
+
+        // hazardOnCast / hazardOnWall 都是同一个 HazardSpec 的数组：前者施放时生成，
+        // 后者撞到场地边界时生成（撞墙剥落）。
+        auto readHazardList = [&](const char* key, std::vector<HazardSpec>& out) {
+            if (!root.contains(key) || !root[key].is_array()) {
+                return;
+            }
+            for (const json& item : root[key]) {
+                HazardSpec spec;
+                spec.solid = readBool(item, "solid", false);
+                spec.count = readInt(item, "count", 1);
+                spec.ringRadius = readFloat(item, "ringRadius", 0.0f);
+                spec.radius = readFloat(item, "radius", 60.0f);
+                spec.life = readFloat(item, "life", 6.0f);
+                spec.maxAlive = readInt(item, "maxAlive", 4);
+                spec.dps = readFloat(item, "dps", 0.0f);
+                spec.slowScale = readFloat(item, "slowScale", 1.0f);
+                spec.contactDamage = readFloat(item, "contactDamage", 0.0f);
+                spec.hitsToBreak = readInt(item, "hitsToBreak", 0);
+                spec.group = readInt(item, "group", 0);
+                out.push_back(spec);
+            }
+        };
+        readHazardList("hazardOnCast", def.hazardOnCast);
+        readHazardList("hazardOnWall", def.hazardOnWall);
+
+        if (root.contains("patch") && root["patch"].is_object()) {
+            const json& block = root["patch"];
+            def.patch.enabled = true;
+            def.patch.interval = readFloat(block, "interval", 4.0f);
+            def.patch.radius = readFloat(block, "radius", 26.0f);
+            def.patch.damage = readFloat(block, "damage", 4.0f);
+            def.patch.slowScale = readFloat(block, "slowScale", 0.7f);
+            def.patch.slowSeconds = readFloat(block, "slowSeconds", 1.0f);
+        }
+
+        if (root.contains("stance") && root["stance"].is_object()) {
+            const json& block = root["stance"];
+            def.stance.enabled = true;
+            def.stance.range = readFloat(block, "range", 250.0f);
+            def.stance.tickSeconds = readFloat(block, "tickSeconds", 0.5f);
+            def.stance.damage = readFloat(block, "damage", 9.0f);
+            def.stance.touchSlack = readFloat(block, "touchSlack", 12.0f);
+        }
+
         if (root.contains("strike") && root["strike"].is_object()) {
             const json& block = root["strike"];
             def.strike.enabled = true;
@@ -591,8 +684,58 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             !def.slam.enabled && !def.beam.enabled &&
             !def.mine.enabled && !def.boomerang.enabled && !def.aura.enabled &&
             !def.detonate.enabled && !def.strike.enabled && !def.mark.enabled &&
-            !def.missile.enabled && !def.chaos.enabled) {
+            !def.missile.enabled && !def.chaos.enabled &&
+            !def.status.enabled && def.hazardOnCast.empty() && def.hazardOnWall.empty() &&
+            !def.patch.enabled && !def.stance.enabled) {
             addIssue(issues, IssueSeverity::Warning, def.sourceFile, "modifiers 为空，这个技能不会有效果");
+        }
+
+        // ---- ADR-047~050 的取值校验 ----
+        if (def.status.enabled) {
+            if (def.status.stackMax < 1 || def.status.stackMax > 12) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "status.stackMax 落在 1~12");
+            }
+            if (def.status.stackDot < 0.0f || def.status.regrowSeconds < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "status.stackDot / regrowSeconds 不能为负");
+            }
+            if (def.status.slowScale < 0.0f || def.status.slowScale > 1.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "status.slowScale 落在 0~1");
+            }
+            if (def.status.overflowLife < 0.0f || def.status.overflowDps < 0.0f ||
+                def.status.overflowBaseRadius < 0.0f || def.status.overflowPerStack < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "status.overflow 的 life / dps / 半径不能为负");
+            }
+        }
+        for (const HazardSpec& spec : def.hazardOnCast) {
+            checkHazardSpec(spec, issues, def.sourceFile);
+        }
+        for (const HazardSpec& spec : def.hazardOnWall) {
+            checkHazardSpec(spec, issues, def.sourceFile);
+        }
+        if (def.patch.enabled) {
+            if (def.patch.interval < 0.05f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "patch.interval 至少 0.05 秒");
+            }
+            if (def.patch.radius <= 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile, "patch.radius 必须大于 0");
+            }
+            if (def.patch.damage < 0.0f || def.patch.slowScale < 0.0f ||
+                def.patch.slowScale > 1.0f || def.patch.slowSeconds < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "patch.damage / slowSeconds 不能为负，slowScale 落在 0~1");
+            }
+        }
+        if (def.stance.enabled) {
+            if (def.stance.range <= 0.0f || def.stance.tickSeconds < 0.1f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "stance.range 必须大于 0，tickSeconds 至少 0.1");
+            }
+            if (def.stance.damage < 0.0f || def.stance.touchSlack < 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "stance.damage / touchSlack 不能为负");
+            }
         }
 
         // 这些是「被放一次才生效」的主动块：观战型没有玩家输入，只能配 cooldown。

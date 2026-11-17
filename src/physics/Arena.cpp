@@ -43,7 +43,39 @@ void Arena::addObstacle(const Obstacle& obstacle) {
     obstacles_.push_back(obstacle);
 }
 
-void Arena::clearObstacles() { obstacles_.clear(); }
+void Arena::clearObstacles() {
+    obstacles_.clear();
+    nextObstacleId_ = 1000;
+}
+
+int Arena::addDynamicObstacle(const Obstacle& obstacle) {
+    Obstacle copy = obstacle;
+    copy.dynamic = true;
+    copy.id = nextObstacleId_;
+    ++nextObstacleId_;
+    obstacles_.push_back(copy);
+    return copy.id;
+}
+
+bool Arena::removeObstacle(int id) {
+    for (std::size_t i = 0; i < obstacles_.size(); ++i) {
+        if (obstacles_[i].id != id) {
+            continue;
+        }
+        obstacles_.erase(obstacles_.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+    }
+    return false;
+}
+
+bool Arena::hasObstacle(int id) const {
+    for (const Obstacle& obstacle : obstacles_) {
+        if (obstacle.id == id) {
+            return true;
+        }
+    }
+    return false;
+}
 
 Rect Arena::bounds() const { return current_; }
 Rect Arena::baseBounds() const { return base_; }

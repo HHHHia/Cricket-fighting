@@ -269,15 +269,22 @@ if (Test-Path $SkillDir) {
         $mark = Prop $d 'mark'
         $missile = Prop $d 'missile'
         $chaos = Prop $d 'chaos'
+        $status = Prop $d 'status'
+        $patch = Prop $d 'patch'
+        $stance = Prop $d 'stance'
+        $hazardCast = Prop $d 'hazardOnCast'
+        $hazardWall = Prop $d 'hazardOnWall'
         $hasBlock = $null -ne $charge -or $null -ne $gravity -or $null -ne $omnipull -or
             $null -ne $trail -or $null -ne $burst -or $null -ne $meteor -or $null -ne $orbit -or
             $null -ne $hook -or $null -ne $siphon -or $null -ne $vessel -or $null -ne $pack -or
             $null -ne $slam -or $null -ne $beam -or
             $null -ne $mine -or $null -ne $boomerang -or $null -ne $aura -or
             $null -ne $detonate -or $null -ne $strike -or $null -ne $mark -or
-            $null -ne $missile -or $null -ne $chaos
+            $null -ne $missile -or $null -ne $chaos -or
+            $null -ne $status -or $null -ne $patch -or $null -ne $stance -or
+            $null -ne $hazardCast -or $null -ne $hazardWall
         if ($mods.Count -eq 0 -and -not $hasBlock) {
-            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/vessel/pack/slam/beam/mine/boomerang/aura/detonate/strike/mark/missile/chaos）"
+            Fail $src "modifiers 不能为空（也没有 charge/gravity/omnipull/trail/burst/meteor/orbit/hook/siphon/vessel/pack/slam/beam/mine/boomerang/aura/detonate/strike/mark/missile/chaos/status/patch/stance/hazardOnCast/hazardOnWall）"
         }
         foreach ($m in $mods) {
             if ($null -eq $m) { continue }

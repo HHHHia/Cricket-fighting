@@ -212,6 +212,34 @@ struct Fighter {
     float poisonLeft = 0.0f; // 离开光环后清零倒计时
     float auraTick = 0.0f;   // 光环自己的叠层节拍
 
+    // 状态层（原语 #1，ADR-047）：让毒层自己会烧、会增殖、离场会溢出。
+    // 参数挂在「施加者」身上；增殖 / 减速计时挂在「受害者」身上：
+    StatusDef status{};
+    bool statusEnabled = false;
+    int statusCap = 0;            // 有效层数上限（有 status 用它的 stackMax，否则 aura.stackMax）
+    int poisonBy = -1;            // 受害者：毒是谁上的（光环主人），-1 = 没有主
+    float poisonRegrow = 0.0f;    // 受害者：距离下一次自增殖还有多久
+    float statusSlowLeft = 0.0f;  // 受害者：减速剩余（毒雾 / 地面刺 / 满层引爆共用这个通道）
+    float statusSlowScale = 1.0f;
+
+    // 疫爆参数（开局读一次；门槛判定在 Match 里做）
+    DetonateDef detonateSpec{};
+    bool detonateEnabled = false;
+
+    // 铺场（原语 #3，ADR-049）：定时在脚下钉地面物
+    PatchDef patch{};
+    bool patchEnabled = false;
+    float patchTimer = 0.0f;
+
+    // 形态（原语 #4，ADR-050）：距离驱动的贴身形态
+    StanceDef stance{};
+    bool stanceEnabled = false;
+    bool stanceActive = false;
+    float stanceTick = 0.0f;
+
+    // 撞墙剥落的配置来源（ADR-048）：撞墙事件里要按它生成 hazardOnWall
+    const SkillDef* wallHazardSkill = nullptr;
+
     // 定罪标记（挂在受害者身上；ADR-045）
     float markLeft = 0.0f;        // 剩余时间；kMarkForever 表示不过期（被动款）
     float markScale = 1.0f;       // 受到的伤害倍率
@@ -278,6 +306,44 @@ struct BloodPack {
     int team = 0;            // 只有同队能捡
     int owner = -1;          // 生成它的球序号（只用来锁它自己）
     float ownerLock = 0.0f;  // 生成者还要多久不能捡
+};
+
+// 危险物的「区域」形态（原语 #2，ADR-048）：碎石带 / 毒雾。不进物理，只判「圆 + 圆」，
+// 区域内每秒 dps + 把速度乘 slowScale（只缩位移，不改 vel）。left < 0 表示不消失。
+struct FieldZone {
+    int owner = -1;      // 谁的球序号（伤害归属 / 画颜色）
+    int team = 0;        // 同队无害
+    int group = 0;       // 来自哪条 hazard 配置（maxAlive 按它分组）
+    Vec2 pos{};
+    float radius = 0.0f;
+    float dps = 0.0f;
+    float slowScale = 1.0f;
+    float left = -1.0f;
+};
+
+// 危险物的「障碍」形态（原语 #2，ADR-048）：石柱。障碍本体在 Arena 里（物理挡路），
+// 这里只记规则：对手撞上掉 contactDamage，撞满 hitsLeft 次碎，到寿命拆掉。
+struct Pillar {
+    int owner = -1;
+    int obstacleId = -1;   // Arena 里的障碍 id（>= 1000）
+    int group = 0;         // 来自哪条 hazard 配置（maxAlive 按它分组）
+    Vec2 pos{};
+    float radius = 0.0f;
+    float contactDamage = 0.0f;
+    int hitsLeft = 0;      // 0 = 撞不碎
+    float left = -1.0f;    // 剩余寿命；< 0 = 不消失
+    float hitCd = 0.0f;    // 同一颗球压着不放时的判定冷却
+};
+
+// 铺场（原语 #3，ADR-049）：地面刺。对手碰到 → 掉血 + 减速，这一根随即被碾掉。
+struct GroundPatch {
+    int owner = -1;
+    int team = 0;
+    Vec2 pos{};
+    float radius = 0.0f;
+    float damage = 0.0f;
+    float slowScale = 1.0f;
+    float slowSeconds = 0.0f;
 };
 
 // 装甲板齐射：板离开身体之后的飞行状态。不是物理实体，只做「圆 + 圆」判定，
@@ -378,6 +444,15 @@ public:
     // 血包：场上还没被捡走的。只读，给渲染画。
     const std::vector<BloodPack>& packs() const;
 
+    // 危险物的区域形态（碎石带 / 毒雾）：只读，给渲染画。
+    const std::vector<FieldZone>& fields() const;
+
+    // 危险物的障碍形态（石柱）：只读，给渲染画（障碍本体由 Arena 画）。
+    const std::vector<Pillar>& pillars() const;
+
+    // 铺场（地面刺）：只读，给渲染画。
+    const std::vector<GroundPatch>& groundPatches() const;
+
     // 血管：正在飞或在连时返回 true，填血管头位置与目标球序号（-1 = 还在飞）。
     bool vesselView(int index, Vec2& head, int& target) const;
 
@@ -470,6 +545,27 @@ private:
     // 腐蚀光环：范围内每秒掉血 + 叠毒层；离开光环 stackClear 秒后毒层清零。
     void updateAura(float dt, Body* bodies[]);
 
+    // 状态层（ADR-047）：每层 DoT、自我增殖、离场溢出成毒雾。由 updateAura 每步调用。
+    void updateStatus(float dt, Body* bodies[]);
+
+    // 危险物（ADR-048）：区域形态的持续伤害 / 减速 / 寿命。
+    void updateFields(float dt, Body* bodies[]);
+
+    // 危险物（ADR-048）：石柱的寿命、撞碎、缩圈后清场。
+    void updatePillars(float dt, Body* bodies[]);
+
+    // 石柱被撞：按「贴到柱子」的球结算接触伤害与碎裂计数（撞墙事件里调）。
+    void applyPillarHits(int bodyId, Vec2 contactPos);
+
+    // 铺场（ADR-049）：定时钉刺 + 对手踩踏判定。
+    void updatePatches(float dt, Body* bodies[]);
+
+    // 形态（ADR-050）：距离驱动的贴身形态与每 tick 的伤害。
+    void updateStance(float dt, Body* bodies[]);
+
+    // 生成一组 hazard（施放 / 撞墙共用）：solid 进 Arena，其余进 fields。
+    void spawnHazards(int index, const std::vector<HazardSpec>& specs, Vec2 at);
+
     // 落雷：计时 → 预警圈（可选跟人）→ 落地伤害。
     void updateStrike(int index, float dt, Body* bodies[]);
 
@@ -520,6 +616,9 @@ private:
     std::vector<Mine> mines_;
     std::vector<MissileZone> missileZones_;
     std::vector<BloodPack> packs_;
+    std::vector<FieldZone> fields_;
+    std::vector<Pillar> pillars_;
+    std::vector<GroundPatch> patches_;
     // 本步攒下的伤害（见 PendingHit）。每步清空，容量按球数预留不用管。
     std::vector<PendingHit> pendingHits_;
     // 本步攒下的吸血回血（见 PendingHeal），在伤害全部结算之后再加。

@@ -435,6 +435,66 @@ struct DetonateDef {
     int maxStacks = 4;
 };
 
+// 状态层（原语 #1，ADR-047）：毒层不只是「引爆的弹药」——它自己会烧、会增殖，
+// 离场时按层数在原地溢出一片毒雾，满层引爆再补一次减速。
+// 有效上限是 stackMax：光环叠层与增殖都按它封顶（detonate.maxStacks 也要 ≥ 它才有意义）。
+struct StatusDef {
+    bool enabled = false;
+    int stackMax = 6;            // 层数上限，同时是「满层」判定线
+    float stackDot = 1.2f;       // 每层每秒伤害（与光环 dps 叠加）
+    float regrowSeconds = 3.0f;  // 中毒期间自己再 +1 层的间隔（0 = 不增殖）
+    float slowSeconds = 0.0f;    // 满层引爆后的减速时长（0 = 不上减速）
+    float slowScale = 1.0f;      // 满层引爆后的速度倍率
+    // 溢出：层数清零那一刻在受害者位置留一片区域（只伤害对手，自己与队友无害）
+    float overflowBaseRadius = 0.0f;
+    float overflowPerStack = 0.0f;
+    float overflowLife = 0.0f;   // 0 = 不出毒雾
+    float overflowDps = 0.0f;
+    float overflowSlowScale = 1.0f;
+};
+
+// 危险物（原语 #2，ADR-048）：一次生成、有寿命的场上产物，两种形态：
+//   solid = true  进物理当障碍（石柱）：对手撞上掉 contactDamage，撞满 hitsToBreak 次碎；
+//   solid = false 只判伤害（碎石带 / 毒雾）：区域内每秒 dps + 减速 slowScale，不挡路。
+// 同一技能在场上最多 maxAlive 个（超了拆最老的）；life = 0 表示不消失。
+// count > 1 时以生成点为圆心、ringRadius 为半径均分摆开。
+struct HazardSpec {
+    bool solid = false;
+    int count = 1;
+    float ringRadius = 0.0f;
+    float radius = 60.0f;
+    float life = 6.0f;
+    int maxAlive = 4;
+    float dps = 0.0f;
+    float slowScale = 1.0f;
+    float contactDamage = 0.0f;
+    int hitsToBreak = 0;
+    // 名额分组：maxAlive 按「同一 owner + 同一 group」计数。0 = 按本数组的序号自动分组，
+    // 显式填同一个值可以让「崩地的石柱」和「撞墙剥落的石柱」共用一份名额。
+    int group = 0;
+};
+
+// 铺场（原语 #3，ADR-049）：每隔 interval 秒在自己脚下钉一个地面物；对手碰到掉 damage + 减速，
+// 并且这一次就被碾掉（自己踩不消）。不设总量上限、不设寿命——限制在伤害低。
+struct PatchDef {
+    bool enabled = false;
+    float interval = 4.0f;
+    float radius = 26.0f;
+    float damage = 4.0f;
+    float slowScale = 0.7f;
+    float slowSeconds = 1.0f;
+};
+
+// 形态（原语 #4，ADR-050）：与最近对手距离 ≤ range 时自动进入贴身形态，每 tickSeconds 对
+// 贴住的目标结算一次 damage；拉开距离立即退出，无冷却、无代价。
+struct StanceDef {
+    bool enabled = false;
+    float range = 250.0f;
+    float tickSeconds = 0.5f;
+    float damage = 9.0f;
+    float touchSlack = 12.0f;    // 判定：双方半径和 + 本值
+};
+
 // 落雷：在对手位置亮 warnTime 秒预警圈（radius），到时砸 damage。
 // follow = true：预警圈跟着对手走（跑不掉，靠冷却限频）；false：钉在亮圈时的位置（能躲）。
 // trigger.kind = passive 时自己按 interval 循环；cooldown 时由冷却驱动（interval 不参与）。
@@ -487,6 +547,12 @@ struct SkillDef {
     BoomerangDef boomerang;
     AuraDef aura;
     DetonateDef detonate;
+    // ADR-047~050 的四个新原语
+    StatusDef status;
+    std::vector<HazardSpec> hazardOnCast;   // 施放那一步在施放点生成
+    std::vector<HazardSpec> hazardOnWall;   // 撞到场地边界时在撞击点生成
+    PatchDef patch;
+    StanceDef stance;
     StrikeDef strike;
     MarkDef mark;
     std::vector<ModifierDef> modifiers;

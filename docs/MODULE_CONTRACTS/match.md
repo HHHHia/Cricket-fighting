@@ -22,12 +22,12 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, stunLeft }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
-| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark/missile/strike）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
+| `match/Skill.hpp` | `SkillSystem::update(dt, hpRatio, body, enemy, rng, events)`、`onEvent(event, body, events)`（`Hit` 事件 → `on_hit` / `on_hit_by`）、`interruptCharge()`、`consumeRam()`、`pullField(PullField&)`、`invulnerable()`、`suppressesPassive()`、`omnipullActive()`、`consumeBlast()`、`consumeTrailCast()`、`consumeMeteorCast()`、`consumeHookCast()`、`consumeCast(def, dir)`（siphon/slam/beam/mine/boomerang/detonate/mark/missile/strike）、`consumeShieldCast(mod)`、`scaleCooldown(def, factor)`、`interruptWinding()`（眩晕专用：连前摇一起掐掉）、`setDetonateReady(bool)`（疫爆门槛）、`PullField{ radius, accel, dpsEdge, dpsCenter }`、`SkillState`（含 `winding` / `windupLeft`） |
 | `match/Hazard.hpp` | `HazardSystem::configure(defs)`、`setSettings(HazardSettings)`、`reset(seed)`、`update(dt, elapsed, arena, targets, count)`、`setKindEnabled(kind, bool)`、`kindEnabled(kind)`、`spawnsLeft()`、`defs()`、`instances()`、`effects()`；`HazardInstance{ defIndex, phase, pos, partner, hasPartner, timer, age, angle, fired, inside[kMaxFighters], inward }`、`HazardEffect{ kind, defIndex, target, amount, to, vel, replaceVel }`、`HazardTarget{ pos, radius, alive }`、`HazardPhase` |
 | `match/Trail.hpp` | `TrailField::clear()`、`reset()`、`attachSource(owner, const SkillDef*)`、`update(dt, elapsed, bodies, count)`、`castPatch(owner, pos, elapsed, const SkillDef*)`、`covering(owner, pos, bodyRadius, selfClaim)`、`patches()`；`TrailPatch{ pos, radius, life, left, age, owner, source, permanent, spec }` |
 | `match/Meteor.hpp` | `MeteorField::clear()`、`cast(owner, const MeteorDef&, const Rect& field, Rng&)`、`update(dt)`、`rocks()`、`landed()`；`MeteorRock{ pos, radius, damage, selfHeal, fall, left, owner }` |
@@ -280,6 +280,42 @@
 79. `Match::beamView(i, out)` 是纯读接口：出手后 `kBeamFlashSeconds`（0.18 s）内返回折线
     （球心 + 每个反射点 + 终点，最多 `kMaxBeamPoints` 个）。它只给渲染画闪一下的光柱，
     伤害在出手那一步已经结算完了 —— 渲染慢一帧也不会漏伤。
+
+80. 状态层（`SkillDef::status`，ADR-047）：毒层参数挂在**施加者**（`Fighter.status`，
+    `setup()` 读一次；有效上限 `statusCap = status.stackMax`，没写 `status` 时退回 `aura.stackMax`），
+    层数挂在受害者（`Fighter.poisonStacks` / `poisonBy` / `poisonRegrow`）。每步：
+    - 每层 `deferDamage(stackDot × 层数 × dt, countsForCombo = false)`，归属给毒主；
+    - 中毒期间每 `regrowSeconds` 自己 +1 层（封顶 `statusCap`）；
+    - 余毒 `poisonLeft` 归零那一刻，按当时的层数在受害者位置生成一片毒雾
+      （`FieldZone`，半径 = `overflowBaseRadius + overflowPerStack × 层数`，`group = -1` 不占 hazard 名额），
+      同时清零层数、`poisonBy`、`poisonRegrow`。
+    毒雾/碎石带的减速写入 `Fighter.statusSlowLeft / statusSlowScale`，由 `updateMarks()` 末段合成
+    `Body.speedScale`（与定罪标记取更小值），**只缩位移、不改 `vel`**。
+
+81. 疫爆门槛（ADR-047）：`Match::update()` 在调 `SkillSystem::update()` 之前，按
+    「射程内有对手且 `poisonStacks > 0`」算一个布尔值塞进 `SkillSystem::setDetonateReady()`；
+    为假时 `SkillSystem` 跳过这个技能，**冷却保持 0**（于是对手一进光环的下一帧就爆）。
+    引爆时若层数 ≥ `statusCap` 且 `status.slowSeconds > 0`，目标吃一次减速（走 `statusSlow` 通道）。
+
+82. 危险物（`SkillDef::hazardOnCast / hazardOnWall`，ADR-048）：`spawnHazards()` 是唯一生成入口，
+    按 `HazardSpec.group`（0 = 数组序号 + 1）分组计 `maxAlive`，超了**拆同组最老的**。
+    - `solid = true`：进 `Arena::addDynamicObstacle()`（id ≥ 1000，`Obstacle.dynamic = true`），
+      本体挡球；`Pillar` 只记寿命 / 接触伤害 / 剩余可撞次数。命中判定在 `WallBounce` 事件里，
+      同一个球连续压着靠 `hitCd = 0.2 s` 限频；`hitsToBreak` 次撞满就删。
+    - `solid = false`：进 `fields_`（`FieldZone`），区域内每步 `dps × dt` 伤害 + 减速。
+    - 生成位置夹进 `Arena::bounds()`（留够半径），不许生成到场外。区域 / 接触伤害都走 `deferDamage`。
+    石柱被缩圈围到场外时由 `Arena::update()` 删掉、`updatePillars()` 同步清记录，**不发**
+    `ObstacleCrushed`（`Obstacle.dynamic` 由 `Game` / `Forecast` 过滤）。
+
+83. 铺场（`SkillDef::patch`，ADR-049）：`updatePatches()` 每步给每个 fighter 递减 `patchTimer`，
+    到点就在**自己脚下** `push_back` 一个 `GroundPatch`（不设总量上限、不设寿命 ——
+    上限只由「对手碾过就消失」自然收敛）。判定：对手（不含同队）中心距离 ≤
+    `radius + 身体半径` 时结算 `damage` + 减速，并把这一根 erase；**主人踩不消、也不掉血**。
+
+84. 形态（`SkillDef::stance`，ADR-050）：`updateStance()` 每步算与 `opponentOf(i)` 的距离，
+    ≤ `range` 时 `stanceActive = true`，并按 `tickSeconds` 节拍对「距离 ≤ 双方半径和 + touchSlack」
+    的目标 `deferDamage(damage, true, Skill)`；超出范围立即 `stanceActive = false` 且节拍清零。
+    **无冷却、无代价**，`Fighter.stanceActive` 只给渲染画双刀；没有形态被压制 / 消耗的机制。
 
 ## 禁止
 

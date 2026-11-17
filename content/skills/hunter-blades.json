@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "hunter-blades",
+  "name": { "en": "Twin Blades", "zh": "双刀" },
+  "desc": {"en": "Inside 250 px the hunter switches to twin blades: 9 damage every 0.5 s while touching. Backing off switches to throwing for free.", "zh": "与对手距离 250 px 以内自动切双刀：贴身每 0.5 秒 9 伤；拉开距离就切回投掷，无冷却无代价。"},
+  "trigger": { "kind": "passive" },
+  "stance": {
+    "range": 250.0, "tickSeconds": 0.5, "damage": 9.0, "touchSlack": 12.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 48
+}

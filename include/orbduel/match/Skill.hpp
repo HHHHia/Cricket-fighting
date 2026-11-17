@@ -77,7 +77,14 @@ public:
     void onEvent(const Event& event, Body& self, EventBus& events);
 
     // 被撞击：正在蓄力的技能立即作废并进 CD（不看这一下掉没掉血）。
+    // 前摇（slam / beam）不在这里断——碰撞不该取消前摇，只有眩晕会（interruptWinding）。
     void interruptCharge();
+
+    // 眩晕专用：把正在前摇的技能也掐掉并进 CD（ADR-047：崩地只被眩晕断）。
+    void interruptWinding();
+
+    // 疫爆门槛（ADR-047）：场上有毒层才允许放。Match 每步先算好，再调 update()。
+    void setDetonateReady(bool ready);
 
     // 冲刺窗口内的第一次撞击：消费掉，并通过 outScale 返回额外伤害系数。
     bool consumeRam(float& outScale);
@@ -126,6 +133,8 @@ private:
 
     std::vector<SkillState> states_;
     int bodyId_ = -1;
+    // 疫爆门槛：只有场上有毒层时才放（见 setDetonateReady）
+    bool detonateReady_ = true;
     float elapsed_ = 0.0f;   // 本局技能时钟，成长曲线按它算（和 Match 的 elapsed 同步）
     // 刚放出去的铺痕技能（待 Match 取走）；只保留最近一次
     const SkillDef* trailCastPending_ = nullptr;

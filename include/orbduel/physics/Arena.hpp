@@ -29,6 +29,10 @@ struct Obstacle {
     float radius = 0.0f;   // 仅 Circle
     float restitution = 1.0f;
 
+    // 运行时生成的障碍（ADR-048：巨像的石柱）。物理层只关心「它是不是临时加的」：
+    // 缩圈把它压出场外时，调用方据此跳过 ObstacleCrushed（临时障碍不该触发压碎爆伤）。
+    bool dynamic = false;
+
     // 仅 Rect：把中心 + 宽高展开成轴对齐矩形。碰撞和绘制共用一个定义。
     Rect rect() const {
         return Rect{pos.x - size.x * 0.5f, pos.y - size.y * 0.5f, size.x, size.y};
@@ -54,6 +58,12 @@ public:
 
     void addObstacle(const Obstacle& obstacle);
     void clearObstacles();
+
+    // 运行时障碍（ADR-048）：id 由 Arena 分配（从 1000 起，不与地图障碍的序号冲突），
+    // 返回新 id，用 removeObstacle(id) 拆掉。同一 id 已经存在时不会重复添加。
+    int addDynamicObstacle(const Obstacle& obstacle);
+    bool removeObstacle(int id);
+    bool hasObstacle(int id) const;
 
     Rect bounds() const;
     Rect baseBounds() const;
@@ -98,6 +108,7 @@ private:
     bool shrinking_ = false;
 
     float maxSpeed_ = 1800.0f;
+    int nextObstacleId_ = 1000;
     std::vector<Obstacle> obstacles_;
 };
 

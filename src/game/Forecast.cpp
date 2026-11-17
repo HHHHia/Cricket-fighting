@@ -71,6 +71,10 @@ ForecastResult Forecast::run(const std::vector<const CharacterDef*>& lineup, con
             // 和主循环同序：压碎事件要用障碍的真实位置当爆炸中心。
             const std::vector<Obstacle> crushed = arena.update(kStep);
             for (const Obstacle& obstacle : crushed) {
+                // 运行时障碍（ADR-048 的石柱）被缩圈吞掉时只是消失，不触发压碎爆伤
+                if (obstacle.dynamic) {
+                    continue;
+                }
                 Event event;
                 event.type = EventType::ObstacleCrushed;
                 event.a = obstacle.id;

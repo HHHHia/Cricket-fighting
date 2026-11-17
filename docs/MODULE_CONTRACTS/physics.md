@@ -21,7 +21,7 @@
 |---|---|
 | `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, speedScale, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
-| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`、`raycast()`（射线查询，返回 `RayHit{ hit, point, normal, dist, obstacleId }`）；`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
+| `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`、`addDynamicObstacle()` / `removeObstacle(id)` / `hasObstacle(id)`（运行时障碍，ADR-048）、`raycast()`（射线查询，返回 `RayHit{ hit, point, normal, dist, obstacleId }`）；`Obstacle{ shape, pos, size, radius, restitution, dynamic }`、`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()`、`ignorePair(a, b, ignore)` |
 
 ## 不变量
@@ -63,6 +63,12 @@
     - 起点已经在障碍内部时**不算命中**（几何已经叠在一起了，交给碰撞分离处理）；
     - 反射系数不参与：这是几何查询，折射一律按镜面算，`Obstacle.restitution` 在这里**不读**。
     调用方拿 `point + normal × 0.5` 当下一段的起点就行，别用原 `point`（会再打到自己）。
+
+17. 运行时障碍（ADR-048）：`Arena::addDynamicObstacle()` 分配 id（从 1000 起，和地图障碍的序号不冲突）
+    并把 `Obstacle.dynamic` 置 true；`removeObstacle(id)` 按 id 删。它们和地图障碍走**同一套**碰撞与射线
+    路径，`Arena::update()` 缩圈时也一视同仁地压出并返回副本 —— 但调用方（`Game` / `Forecast`）
+    看到 `dynamic == true` 要**跳过** `ObstacleCrushed`：临时障碍被缩圈吞掉只是消失，不该引爆压碎伤害。
+    `clearObstacles()` 会连地图障碍一起清掉，所以 `Match::reset()` 只逐个 `removeObstacle()`。
 
 ## 禁止
 

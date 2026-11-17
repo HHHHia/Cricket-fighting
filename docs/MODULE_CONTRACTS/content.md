@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `MissileDef` `MissileCenter` `ChaosDef` `OrbitDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `MissileDef` `MissileCenter` `ChaosDef` `OrbitDef` `StatusDef` `HazardSpec` `PatchDef` `StanceDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 | `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
@@ -40,6 +40,10 @@
    `chaos` 是纯被动，只能配 `passive`；`mine` 从 ADR-044 起**两种都允许**（工兵的地雷改成了常驻被动）。
    `beam.segments` / `beam.falloff`（ADR-046）只是折射参数（总长仍由 `length` 决定），
    `TrailDef.style` 只是渲染风格（`patch` / `shard`），两者都不改变 `content` 的职责边界。
+   ADR-047~050 又补了四个块：`status`（状态层，§2.16）、`hazardOnCast` / `hazardOnWall`（危险物，
+   `HazardSpec` 数组，各自一个）、`patch`（铺场）、`stance`（形态）。四者都允许 `modifiers` 为空；
+   `hazardOnCast` 只能挂在主动技能上（它由施放触发），`hazardOnWall` / `patch` / `stance` / `status`
+   都是被动。`HazardSpec.group = 0` 表示按数组序号分组，显式同值才共享 `maxAlive` 名额。
 9. `hitbox.ghost` 是纯载体属性（这具身体能不能被穿过去），不绑定任何技能。
 10. **一个角色最多带 1 个主动技能**：`isActiveSkill()` 为真的技能（`trigger.kind` 是 `cooldown` / `manual`）在一个角色的 `skills` 里最多出现 1 次；被动技能（`passive` / `on_hit` / `on_hit_by` / `on_low_hp` / `on_wall_bounce`）不限个数。违反时记 `error`。
 11. `loadAll()` 只在「至少一个角色 + 至少一个地图」且 `hasFatal() == false` 时返回 true；任何 `error`（含第 10 条）都会让 `Game` 打印错误并以退出码 3 拒绝启动。
