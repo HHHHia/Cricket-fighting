@@ -14,7 +14,10 @@
         "type": "object",
         "required": ["kind"],
         "properties": {
-          "kind": { "enum": ["zone_damage", "zone_slow", "portal", "pickup", "launcher", "spike"] },
+          "kind": {
+            "enum": ["zone_damage", "zone_slow", "portal", "pickup", "launcher", "spike",
+                     "block", "meteor", "swap"]
+          },
           "enabled": { "type": "boolean", "description": "内容级开关，false = 这条完全不生成" },
           "firstAt": { "type": "number", "minimum": 0, "maximum": 600 },
           "interval": { "type": "number", "minimum": 0, "maximum": 120 },
@@ -55,7 +58,37 @@
             "type": "number",
             "minimum": 20,
             "maximum": 600,
-            "description": "仅 spike：沿墙铺开多长（只是画的长度，判定仍用 radius）"
+            "description": "仅 spike：沿墙铺开多长（只是画的长度，判定仍用 radius）；仅 block：长条的长边"
+          },
+          "width": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600,
+            "description": "仅 block：长条的短边；0 = 圆形掩体（半径用 radius）"
+          },
+          "hp": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "仅 block：总血量，撞击伤害 = 撞击速度 × impactScale；0 = 撞不碎"
+          },
+          "impactScale": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "仅 block：每 1 px/s 撞击速度扣多少血"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 40,
+            "description": "仅 meteor：一轮撒几颗火球"
+          },
+          "fallTime": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 8,
+            "description": "仅 meteor：每颗从出现到落地的秒数（也是预警时长）"
           }
         }
       }

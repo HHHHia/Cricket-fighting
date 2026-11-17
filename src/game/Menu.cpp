@@ -597,52 +597,82 @@ MapButtons mapButtonsFor(float width, float height) {
     return buttons;
 }
 
-// 随机事件页：一列 kind 开关 + 「每局数量」「间隔」两个步进器。
+// 随机事件页（ADR-058 / 059 重排）：kind 改成 3 列网格（9 类），下面一行拾取物细分开关，
+// 再下面三个步进器（每局数量 / 间隔 / 每局随机关闭几类）。
 struct EventsLayout {
     Rect panel;
     Rect row[kHazardKindCount];
-    Rect toggle[kHazardKindCount];
+    Rect pickupChip[kPickupOpCount];
+    Rect pickupTitle;
     Rect countRow;
     Rect minus;
     Rect plus;
     Rect intervalRow;
     Rect intervalMinus;
     Rect intervalPlus;
+    Rect randomRow;
+    Rect randomMinus;
+    Rect randomPlus;
     Rect hint;
     Rect backButton;
 };
 
 EventsLayout eventsLayoutFor(float width, float height) {
     EventsLayout l;
-    const float panelWidth = 660.0f;
-    // 两行步进器比原来多一行，面板跟着加高 32px；底边仍有 20px 余量，不会压到左下 BACK。
-    const float panelHeight = 508.0f;
-    l.panel = Rect{width * 0.5f - panelWidth * 0.5f, 128.0f, panelWidth, panelHeight};
+    const float panelWidth = 760.0f;
+    const float panelHeight = 486.0f;
+    l.panel = Rect{width * 0.5f - panelWidth * 0.5f, 110.0f, panelWidth, panelHeight};
 
-    const float rowHeight = 46.0f;
-    const float rowGap = 6.0f;
-    float y = l.panel.y + 22.0f;
+    constexpr int cols = 3;
+    const float pad = 24.0f;
+    const float gap = 10.0f;
+    const float cellW = (panelWidth - pad * 2.0f - gap * static_cast<float>(cols - 1)) /
+                        static_cast<float>(cols);
+    const float cellH = 40.0f;
+    const int rows = (static_cast<int>(kHazardKindCount) + cols - 1) / cols;
+
+    float y = l.panel.y + 20.0f;
     for (std::size_t i = 0; i < kHazardKindCount; ++i) {
-        l.row[i] = Rect{l.panel.x + 22.0f, y, l.panel.w - 44.0f, rowHeight};
-        l.toggle[i] = Rect{l.row[i].right() - 32.0f - 30.0f, y + 7.0f, 32.0f, 32.0f};
-        y += rowHeight + rowGap;
+        const int col = static_cast<int>(i) % cols;
+        const int row = static_cast<int>(i) / cols;
+        l.row[i] = Rect{l.panel.x + pad + static_cast<float>(col) * (cellW + gap),
+                        y + static_cast<float>(row) * (cellH + gap), cellW, cellH};
     }
+    y += static_cast<float>(rows) * cellH + static_cast<float>(rows - 1) * gap + 22.0f;
+
+    // 拾取物细分：一行四个小开关（标题画在它们上面一行）
+    l.pickupTitle = Rect{l.panel.x + pad, y - 20.0f, panelWidth - pad * 2.0f, 18.0f};
+    const float chipW = (panelWidth - pad * 2.0f - gap * 3.0f) / 4.0f;
+    for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+        l.pickupChip[i] = Rect{l.panel.x + pad +
+                                   static_cast<float>(i) * (chipW + gap),
+                               y, chipW, 36.0f};
+    }
+    y += 36.0f + 12.0f;
 
     const float step = 36.0f;
-    const float valueWidth = 144.0f;   // 够放 "UNLIMITED"
-    const float stepperHeight = 54.0f;
+    const float valueWidth = 144.0f;
+    const float stepperHeight = 52.0f;
+    const float stepperGap = 6.0f;
 
-    l.countRow = Rect{l.panel.x + 22.0f, y + 6.0f, l.panel.w - 44.0f, stepperHeight};
-    l.plus = Rect{l.countRow.right() - 24.0f - step, l.countRow.y + 9.0f, step, step};
-    l.minus = Rect{l.plus.x - 12.0f - valueWidth - 12.0f - step, l.countRow.y + 9.0f, step, step};
+    l.countRow = Rect{l.panel.x + pad, y, panelWidth - pad * 2.0f, stepperHeight};
+    l.plus = Rect{l.countRow.right() - 20.0f - step, l.countRow.y + 8.0f, step, step};
+    l.minus = Rect{l.plus.x - 12.0f - valueWidth - 12.0f - step, l.countRow.y + 8.0f, step, step};
 
-    l.intervalRow = Rect{l.countRow.x, l.countRow.bottom() + 6.0f, l.countRow.w, stepperHeight};
+    l.intervalRow = Rect{l.countRow.x, l.countRow.bottom() + stepperGap, l.countRow.w,
+                         stepperHeight};
     l.intervalPlus =
-        Rect{l.intervalRow.right() - 24.0f - step, l.intervalRow.y + 9.0f, step, step};
+        Rect{l.intervalRow.right() - 20.0f - step, l.intervalRow.y + 8.0f, step, step};
     l.intervalMinus = Rect{l.intervalPlus.x - 12.0f - valueWidth - 12.0f - step,
-                           l.intervalRow.y + 9.0f, step, step};
+                           l.intervalRow.y + 8.0f, step, step};
 
-    l.hint = Rect{l.panel.x + 22.0f, l.intervalRow.bottom() + 14.0f, l.panel.w - 44.0f, 22.0f};
+    l.randomRow = Rect{l.intervalRow.x, l.intervalRow.bottom() + stepperGap, l.intervalRow.w,
+                       stepperHeight};
+    l.randomPlus = Rect{l.randomRow.right() - 20.0f - step, l.randomRow.y + 8.0f, step, step};
+    l.randomMinus = Rect{l.randomPlus.x - 12.0f - valueWidth - 12.0f - step,
+                         l.randomRow.y + 8.0f, step, step};
+
+    l.hint = Rect{l.panel.x + pad, l.randomRow.bottom() + 10.0f, panelWidth - pad * 2.0f, 22.0f};
 
     l.backButton = Rect{40.0f, height - 24.0f - 48.0f, 170.0f, 48.0f};
     return l;
@@ -662,8 +692,28 @@ UiKey hazardKindKey(HazardKind kind) {
         return UiKey::KindLauncher;
     case HazardKind::Spike:
         return UiKey::KindSpike;
+    case HazardKind::Block:
+        return UiKey::KindBlock;
+    case HazardKind::Meteor:
+        return UiKey::KindMeteor;
+    case HazardKind::Swap:
+        return UiKey::KindSwap;
     }
     return UiKey::KindZoneDamage;
+}
+
+// 拾取物细分开关的文案（下标见 pickupOpSlot）。
+UiKey pickupOpKeyUi(int slot) {
+    switch (slot) {
+    case 1:
+        return UiKey::PickupShield;
+    case 2:
+        return UiKey::PickupCooldown;
+    case 3:
+        return UiKey::PickupBounce;
+    default:
+        return UiKey::PickupHeal;
+    }
 }
 
 // 每局数量：0 显示成 UNLIMITED，别让「0」看起来像「一个都不生成」。
@@ -1604,10 +1654,17 @@ void Menu::update(Renderer& renderer, Page page) {
             backRequested_ = true;
             return;
         }
-        // 整行都能点：把开关做成行级热区，别逼着用户去点 32px 的小方块
+        // 整格都能点：把开关做成格级热区，别逼着用户去点那个 26px 的小方块
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
             if (inside(layout.row[i], mouse)) {
                 hazardSettings_.kindEnabled[i] = !hazardSettings_.kindEnabled[i];
+                hazardChanged_ = true;
+                return;
+            }
+        }
+        for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+            if (inside(layout.pickupChip[i], mouse)) {
+                hazardSettings_.pickupEnabled[i] = !hazardSettings_.pickupEnabled[i];
                 hazardChanged_ = true;
                 return;
             }
@@ -1638,6 +1695,20 @@ void Menu::update(Renderer& renderer, Page page) {
             const int next = intervalStepUp(hazardSettings_.intervalSec);
             if (next != hazardSettings_.intervalSec) {
                 hazardSettings_.intervalSec = next;
+                hazardChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.randomMinus, mouse)) {
+            if (hazardSettings_.randomOffKinds > 0) {
+                hazardSettings_.randomOffKinds -= 1;
+                hazardChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.randomPlus, mouse)) {
+            if (hazardSettings_.randomOffKinds < kHazardRandomOffMax) {
+                hazardSettings_.randomOffKinds += 1;
                 hazardChanged_ = true;
             }
             return;
@@ -2100,29 +2171,41 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         glass::drawCard(renderer, layout.panel, glass::tint(kPanel, 170), listPanelStyle());
 
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
-            const bool hot = inside(layout.row[i], mouse);
-            if (hot) {
-                renderer.drawRect(layout.row[i], Rgba{255, 255, 255, 14});
-            }
+            const Rect& cell = layout.row[i];
+            const bool hot = inside(cell, mouse);
             const bool on = hazardSettings_.kindEnabled[i];
+            glass::Style style = widgets::buttonStyle(hot, false);
+            style.radius = 10.0f;
+            glass::drawCard(renderer, cell,
+                            on ? glass::tint(kAccent, 120) : glass::tint(kButtonIdle, 150), style);
+            // 左边一颗指示灯：亮 = 这类开着。比右侧一个勾更好扫，也不占横向空间。
+            if (on) {
+                renderer.drawCircle(Vec2{cell.x + 15.0f, cell.center().y}, 4.0f,
+                                    Rgba{34, 24, 12, 255});
+            } else {
+                renderer.drawRing(Vec2{cell.x + 15.0f, cell.center().y}, 4.0f, 1.5f, kDim);
+            }
             const std::string label = ui(hazardKindKey(static_cast<HazardKind>(i)), cjk);
             renderer.drawText(label,
-                              Vec2{layout.row[i].x + 14.0f,
-                                   layout.row[i].center().y - (cjk ? 10.0f : 8.0f)},
-                              16, on ? kText : kDim);
+                              Vec2{cell.x + 28.0f, cell.center().y - (cjk ? 10.0f : 8.0f)}, 16,
+                              on ? kText : kDim);
+        }
 
+        // 拾取物细分：一行四个小开关
+        renderer.drawText(ui(UiKey::PickupSection, cjk),
+                          Vec2{layout.pickupTitle.x + 2.0f, layout.pickupTitle.y}, 14, kDim);
+        for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+            const Rect& chip = layout.pickupChip[i];
+            const bool hot = inside(chip, mouse);
+            const bool on = hazardSettings_.pickupEnabled[i];
             glass::Style style = widgets::buttonStyle(hot, false);
             style.radius = 9.0f;
-            glass::drawCard(renderer, layout.toggle[i],
-                            on ? glass::tint(kAccent, 205) : glass::tint(kButtonIdle, 215), style);
-            if (on) {
-                // 勾：两条短线，省得为一个对勾再引一套几何
-                const Vec2 a{layout.toggle[i].x + 8.0f, layout.toggle[i].center().y};
-                const Vec2 b{layout.toggle[i].center().x - 1.0f, layout.toggle[i].bottom() - 9.0f};
-                const Vec2 c{layout.toggle[i].right() - 7.0f, layout.toggle[i].y + 9.0f};
-                renderer.drawLine(a, b, 3.0f, Rgba{34, 24, 12, 255});
-                renderer.drawLine(b, c, 3.0f, Rgba{34, 24, 12, 255});
-            }
+            glass::drawCard(renderer, chip,
+                            on ? glass::tint(kAccent, 175) : glass::tint(kButtonIdle, 150), style);
+            const std::string label = ui(pickupOpKeyUi(static_cast<int>(i)), cjk);
+            renderer.drawText(label,
+                              Vec2{chip.x + 12.0f, chip.center().y - (cjk ? 9.0f : 7.0f)}, 14,
+                              on ? kText : kDim);
         }
 
         // 每局数量：[-] 数字 [+]；0 显示 UNLIMITED
@@ -2133,6 +2216,10 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         drawStepper(renderer, layout.intervalRow, layout.intervalMinus, layout.intervalPlus,
                     ui(UiKey::Interval, cjk), intervalText(hazardSettings_.intervalSec, cjk),
                     hazardSettings_.intervalSec <= 0, mouse, cjk);
+        // 每局随机关闭几类事件：0 = 每局都一样
+        drawStepper(renderer, layout.randomRow, layout.randomMinus, layout.randomPlus,
+                    ui(UiKey::RandomOff, cjk),
+                    std::to_string(hazardSettings_.randomOffKinds), false, mouse, cjk);
 
         renderer.drawText(ui(UiKey::EventsHint, cjk), Vec2{layout.hint.x + 2.0f, layout.hint.y},
                           16, kDim);

@@ -91,8 +91,9 @@ $SkillKinds = @('cooldown', 'on_hit', 'on_hit_by', 'on_low_hp', 'on_wall_bounce'
 $SkillOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'resize', 'bounce_boost', 'heal', 'pierce', 'wall_gain')
 $VfxTypes = @('trail', 'burst', 'ring', 'flash', 'screen_shake', 'hit_stop')
 $VfxOns = @('cast', 'hit', 'expire')
-# 地图随机事件（ADR-023）：kind 决定用哪些字段，op 复用技能那套修饰器
-$HazardKinds = @('zone_damage', 'zone_slow', 'portal', 'pickup', 'launcher', 'spike')
+# 地图随机事件（ADR-023/058）：kind 决定用哪些字段，op 复用技能那套修饰器
+$HazardKinds = @('zone_damage', 'zone_slow', 'portal', 'pickup', 'launcher', 'spike',
+                 'block', 'meteor', 'swap')
 $HazardOps = @('add_speed', 'shield', 'lifesteal', 'slow_field', 'teleport', 'resize', 'bounce_boost', 'heal', 'pierce', 'cooldown_reset')
 
 # 随机事件模板的字段检查：地图的 hazards 与 content/hazards/default.json 共用一套，
@@ -124,6 +125,25 @@ function CheckHazards([string]$src, $list, [bool]$checkCount) {
         InRange $h 'speed' 50 1800 $src
         InRange $h 'push' 0 1800 $src
         InRange $h 'length' 20 600 $src
+        InRange $h 'width' 0 600 $src
+        InRange $h 'hp' 0 100000 $src
+        InRange $h 'impactScale' 0 1 $src
+        InRange $h 'count' 1 40 $src
+        InRange $h 'fallTime' 0.1 8 $src
+
+        if ($kind -eq 'block') {
+            if ([double](Prop $h 'hp') -le 0) {
+                Fail $src "block 的 hp 必须大于 0（0 会变成永不碎裂的墙，应该用地图障碍）"
+            }
+            if ([double](Prop $h 'impactScale') -le 0) {
+                Fail $src "block 的 impactScale 必须大于 0（否则撞不碎）"
+            }
+        }
+        if ($kind -eq 'meteor') {
+            if ([double](Prop $h 'value') -le 0) {
+                Fail $src "meteor 的 value（砸中一次的伤害）必须大于 0"
+            }
+        }
 
         if ($kind -eq 'zone_damage' -and [double](Prop $h 'value') -le 0) {
             Fail $src "zone_damage 的 value（砸中一次的伤害）必须大于 0"

@@ -58,6 +58,12 @@ inline const char* kindKey(HazardKind kind) {
         return "launcher";
     case HazardKind::Spike:
         return "spike";
+    case HazardKind::Block:
+        return "block";
+    case HazardKind::Meteor:
+        return "meteor";
+    case HazardKind::Swap:
+        return "swap";
     }
     return "";
 }
@@ -131,6 +137,20 @@ inline HazardSettings loadHazardSettings() {
             }
         }
     }
+    // 拾取物细分（ADR-058）：老存档没有这一段 → 四项都留默认（全开）。
+    if (root.contains("pickups") && root["pickups"].is_object()) {
+        const nlohmann::json& pickups = root["pickups"];
+        for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+            const char* key = pickupOpKey(static_cast<int>(i));
+            if (pickups.contains(key) && pickups[key].is_boolean()) {
+                settings.pickupEnabled[i] = pickups[key].get<bool>();
+            }
+        }
+    }
+    if (root.contains("randomOff") && root["randomOff"].is_number_integer()) {
+        settings.randomOffKinds =
+            std::max(0, std::min(kHazardRandomOffMax, root["randomOff"].get<int>()));
+    }
     return settings;
 }
 
@@ -141,11 +161,17 @@ inline bool saveHazardSettings(const HazardSettings& settings) {
     for (std::size_t i = 0; i < kHazardKindCount; ++i) {
         kinds[kindKey(static_cast<HazardKind>(i))] = settings.kindEnabled[i];
     }
+    nlohmann::json pickups = nlohmann::json::object();
+    for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+        pickups[pickupOpKey(static_cast<int>(i))] = settings.pickupEnabled[i];
+    }
     nlohmann::json root;
     root["format"] = 1;
     root["maxPerMatch"] = settings.maxPerMatch;
     root["interval"] = settings.intervalSec;
     root["kinds"] = kinds;
+    root["pickups"] = pickups;
+    root["randomOff"] = settings.randomOffKinds;
     const std::string body = root.dump(2) + "\n";
 
     std::string lastError;

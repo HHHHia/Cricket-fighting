@@ -60,6 +60,15 @@ enum class UiKey {
     KindPickup,      // PICKUP / 拾取物
     KindLauncher,    // LAUNCHER / 弹射板
     KindSpike,       // SPIKE / 尖刺
+    KindBlock,       // BLOCK / 掩体
+    KindMeteor,      // METEOR / 陨石雨
+    KindSwap,        // SWAP / 换位
+    PickupSection,   // PICKUP TYPES / 拾取物细分
+    PickupHeal,      // HEAL / 回血
+    PickupShield,    // SHIELD / 护盾
+    PickupCooldown,  // CD RESET / 减CD
+    PickupBounce,    // BOUNCE / 反弹
+    RandomOff,       // RANDOM OFF / 随机关闭
 
     // ---- 多球混战页 ----
     FreeForAll,      // FREE FOR ALL / 多球混战（主菜单第二个按钮）
@@ -203,13 +212,22 @@ constexpr UiEntry kUiEntries[] = {
     {"INTERVAL", "间隔"},
     {"AUTO", "自动"},
     {"UNLIMITED", "不限"},
-    {"0 = UNLIMITED/AUTO, ALL OFF = NONE", "0 = 不限 / 自动 · 全关 = 本局没有随机物"},
+    {"0 = UNLIMITED/AUTO, RANDOM OFF = TYPES MISSING", "0 = 不限 / 自动 · 随机关闭 = 本局少几类"},
     {"ARTILLERY", "炮击"},
     {"MUD", "泥沼"},
     {"PORTAL", "传送门"},
     {"PICKUP", "拾取物"},
     {"LAUNCHER", "弹射板"},
     {"SPIKE", "尖刺"},
+    {"BLOCK", "掩体"},
+    {"METEOR", "陨石雨"},
+    {"SWAP", "换位"},
+    {"PICKUP TYPES", "拾取物细分"},
+    {"HEAL", "回血"},
+    {"SHIELD", "护盾"},
+    {"CD RESET", "减CD"},
+    {"BOUNCE", "反弹"},
+    {"RANDOM OFF", "随机关闭"},
     {"FREE FOR ALL", "多球混战"},
     {"FREE FOR ALL", "多球混战"},
     {"CLICK AN ORB TO ADD IT - 2 TO 8", "点球加入 · 2~8 个"},

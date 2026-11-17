@@ -638,11 +638,45 @@ enum class HazardKind {
     Portal,           // 成对传送：踩到一个，从另一个出来
     Pickup,           // 拾取：碰到即生效并消失（回血 / 护盾 / 减 CD / 反弹糖）
     Launcher,         // 弹射板：站上去就被按板面朝向弹飞
-    Spike             // 地刺：贴着场地边生成，碰到扣固定伤害，扎一次就消失
+    Spike,            // 地刺：贴着场地边生成，碰到扣固定伤害，扎一次就消失
+    Block,            // 可破坏掩体：长条（width > 0）或圆（width = 0），带 HP，撞 / 炸都会掉血
+    Meteor,           // 陨石雨：一整轮火球落在场地里，砸中谁算谁（无主）
+    Swap              // 位置互换：所有活着的球位置轮转一圈
 };
 
 // HazardKind 的个数：HazardSystem 的按 kind 开关表用这个开数组。
-constexpr std::size_t kHazardKindCount = 6;
+constexpr std::size_t kHazardKindCount = 9;
+
+// 拾取物的四个细分档（EVENTS 页的四个小开关）。下标即存档键顺序：
+// 回血 / 护盾 / 减 CD / 反弹糖。别的 op 落在 0（回血）格，见 pickupOpSlot()。
+constexpr std::size_t kPickupOpCount = 4;
+
+inline int pickupOpSlot(ModifierOp op) {
+    switch (op) {
+    case ModifierOp::Shield:
+        return 1;
+    case ModifierOp::CooldownReset:
+        return 2;
+    case ModifierOp::BounceBoost:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+// 存档 / 日志里的键名，顺序和 pickupOpSlot 一致。
+inline const char* pickupOpKey(int slot) {
+    switch (slot) {
+    case 1:
+        return "shield";
+    case 2:
+        return "cooldown";
+    case 3:
+        return "bounce";
+    default:
+        return "heal";
+    }
+}
 
 // 缩圈压碎障碍时的爆炸伤害。地图级：不写就是关的。
 struct CrushDef {
@@ -674,6 +708,14 @@ struct HazardDef {
     float speed = 760.0f;        // 仅 launcher：弹飞速度（覆盖当前速度，物理侧再按 maxSpeed 限幅）
     float push = 0.0f;           // 仅 zone_damage：砸中时沿「远离落点」方向的击退速度
     float length = 140.0f;       // 仅 spike：沿墙铺开多长（画出来是一排刺，判定仍用 radius）
+    // 仅 block（ADR-059）：长条 = width > 0 的矩形（length 作长边、width 作短边），
+    // width = 0 时是半径 radius 的圆。hp 是总血量，撞击伤害 = 相对速度 × impactScale。
+    float width = 0.0f;
+    float hp = 100.0f;
+    float impactScale = 0.06f;
+    // 仅 meteor：一轮撒几颗、下落多快。落点由 MeteorField 在场地里抽。
+    int count = 6;
+    float fallTime = 1.1f;       // 从出现到落地（秒）
 };
 
 // 运行时的随机事件设置：由游戏内的 EVENTS 页编辑，存到用户目录（不进内容文件）。
@@ -690,14 +732,25 @@ struct HazardSettings {
     int intervalSec = 0;
     // 按 kind 的开关，下标 = static_cast<std::size_t>(kind)。关掉的 kind 永远不生成，
     // 也不占名额（抽不到它）。
-    bool kindEnabled[kHazardKindCount] = {true, true, true, true, true, true};
+    bool kindEnabled[kHazardKindCount] = {true, true, true, true, true, true, true, true, true};
+    // 拾取物细分开关，下标见 pickupOpSlot()。关掉的 op 永远不生成（kind 本身还开着）。
+    bool pickupEnabled[kPickupOpCount] = {true, true, true, true};
+    // 每局开局时，再从「已经开着的 kind」里随机关掉几类（0 = 每局都一样）。
+    // 随机源是本局的 hazard Rng，所以 --seed 能复现；实际关掉了哪几类会写日志。
+    int randomOffKinds = 1;
 
     bool operator==(const HazardSettings& other) const {
-        if (maxPerMatch != other.maxPerMatch || intervalSec != other.intervalSec) {
+        if (maxPerMatch != other.maxPerMatch || intervalSec != other.intervalSec ||
+            randomOffKinds != other.randomOffKinds) {
             return false;
         }
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {
             if (kindEnabled[i] != other.kindEnabled[i]) {
+                return false;
+            }
+        }
+        for (std::size_t i = 0; i < kPickupOpCount; ++i) {
+            if (pickupEnabled[i] != other.pickupEnabled[i]) {
                 return false;
             }
         }
@@ -707,6 +760,10 @@ struct HazardSettings {
 
 // 设置页能调到的上限。再大就不是「随机物」而是「背景装饰」了。
 constexpr int kHazardMaxPerMatchLimit = 20;
+
+// 「每局随机关掉几类」的档位上限：最多关 3 类，而且永远至少留 2 类 ——
+// 全关掉的话随机事件就名存实亡，玩家会以为是 bug。
+constexpr int kHazardRandomOffMax = 3;
 
 // 事件页「间隔」的档位：0 = AUTO（跟内容模板走），其余按 step 递增到上限。
 // 5 秒是「一局里一直在出事」的下限，30 秒是「偶尔来一个」的上限，再往两边就不是调节是换玩法了。

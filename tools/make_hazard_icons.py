@@ -4,7 +4,8 @@
 # 在 640x360 的画布里用几何线条拼会糊成一坨；改成 16x16 的像素图，放大后每格都是硬的。
 #
 # 用法（仓库根目录）：python tools/make_hazard_icons.py
-# 产物：content/hazards/icons/*.png（heal / shield / cooldown / bounce / damage / portal / launcher）
+# 产物：content/hazards/icons/*.png
+# （heal / shield / cooldown / bounce / damage / portal / launcher / block / meteor / swap）
 
 import os
 
@@ -181,6 +182,63 @@ def launcher():
     return outline(img)
 
 
+def block():
+    img = blank()
+    stone, dark, light = (176, 186, 196, 255), (96, 104, 116, 255), (226, 232, 240, 255)
+    # 砖墙：两条横缝 + 错开的竖缝，11x9 的一块
+    for y in (3, 7, 12):
+        hline(img, 3, 12, y, dark)
+    for x in (8,):
+        vline(img, x, 3, 7, dark)
+    vline(img, 5, 8, 12, dark)
+    vline(img, 11, 8, 12, dark)
+    # 砖块主体
+    for y in (4, 5, 6):
+        hline(img, 3, 12, y, stone)
+    for y in (8, 9, 10, 11):
+        hline(img, 3, 12, y, stone)
+    for y in (13,):
+        hline(img, 3, 12, y, stone)
+    # 顶部高光 + 右下投影
+    hline(img, 4, 11, 4, light)
+    vline(img, 12, 8, 12, dark)
+    return outline(img)
+
+
+def meteor():
+    img = blank()
+    fire, light, core = (255, 140, 70, 255), (255, 214, 140, 255), (255, 240, 200, 255)
+    # 一颗斜着砸下来的球，左上一道尾迹
+    disc(img, 9, 10, 3, fire)
+    disc(img, 9, 10, 2, light)
+    put(img, 8, 9, core)
+    put(img, 9, 9, core)
+    for i in range(5):
+        put(img, 8 - i, 8 - i, fire if i < 3 else light)
+    put(img, 3, 3, light)
+    put(img, 2, 2, fire)
+    return outline(img)
+
+
+def swap():
+    img = blank()
+    teal, light = (140, 240, 220, 255), (222, 255, 248, 255)
+    # 两个半圆箭头：上弧向右、下弧向左
+    for x in range(4, 12):
+        put(img, x, 4, teal)
+        put(img, x, 12, teal)
+    for y in range(4, 12):
+        put(img, 3, y, teal)
+        put(img, 12, y, teal)
+    # 箭头头部
+    for i in range(3):
+        put(img, 12, 4 + i, light)
+        put(img, 12, 12 - i, light)
+        put(img, 3, 4 + i, light)
+        put(img, 3, 12 - i, light)
+    return outline(img)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     icons = {
@@ -191,6 +249,9 @@ def main():
         "damage": damage(),
         "portal": portal(),
         "launcher": launcher(),
+        "block": block(),
+        "meteor": meteor(),
+        "swap": swap(),
     }
     for name, img in icons.items():
         path = os.path.join(OUT, name + ".png")

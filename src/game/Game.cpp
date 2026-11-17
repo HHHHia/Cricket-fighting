@@ -325,6 +325,16 @@ Rgba hazardColor(const HazardDef& def) {
         // 冷钢白：贴在墙上，靠形状（一排三角）认出它，不靠色相
         return Rgba{205, 222, 240, 255};
     }
+    if (def.kind == HazardKind::Block) {
+        // 石灰色：它就是一块能撞碎的墙，和地形的墙同色系才读得懂
+        return Rgba{176, 186, 196, 255};
+    }
+    if (def.kind == HazardKind::Meteor) {
+        return Rgba{255, 140, 70, 255};
+    }
+    if (def.kind == HazardKind::Swap) {
+        return Rgba{140, 240, 220, 255};
+    }
     if (def.op == ModifierOp::Heal) {
         return Rgba{120, 240, 160, 255};
     }
@@ -754,6 +764,12 @@ SDL_Texture* hazardIconTexture(AssetCache& assets, const std::string& root, cons
         name = "portal";
     } else if (def.kind == HazardKind::Launcher) {
         name = "launcher";
+    } else if (def.kind == HazardKind::Block) {
+        name = "block";
+    } else if (def.kind == HazardKind::Meteor) {
+        name = "meteor";
+    } else if (def.kind == HazardKind::Swap) {
+        name = "swap";
     } else if (def.kind == HazardKind::Pickup) {
         if (def.op == ModifierOp::Heal) {
             name = "heal";
@@ -2230,14 +2246,37 @@ int Game::run(const Options& options) {
             renderer.drawRectLines(bounds, map->theme.wallThickness, map->theme.wallColor);
 
             for (const Obstacle& obstacle : arena.obstacles()) {
-                const Rgba color{40, 44, 60, 255};
+                // 运行时生成的障碍（巨像的石柱、可破坏掩体）用亮一档的配色：
+                // 和地图里的死墙分开，观众才知道「这个是可以被打掉的」。
+                const Rgba color = obstacle.dynamic ? Rgba{58, 64, 82, 255}
+                                                    : Rgba{40, 44, 60, 255};
+                const Rgba edge = obstacle.dynamic ? Rgba{150, 160, 184, 255}
+                                                   : Rgba{80, 90, 130, 255};
                 if (obstacle.shape == ObstacleShape::Rect) {
                     const Rect rect = obstacle.rect();
                     renderer.drawRect(rect, color);
-                    renderer.drawRectLines(rect, 1.0f, Rgba{80, 90, 130, 255});
+                    renderer.drawRectLines(rect, 1.0f, edge);
                 } else {
                     renderer.drawCircle(obstacle.pos, obstacle.radius, color);
-                    renderer.drawCircleLines(obstacle.pos, obstacle.radius, Rgba{80, 90, 130, 255});
+                    renderer.drawCircleLines(obstacle.pos, obstacle.radius, edge);
+                }
+            }
+
+            // 可破坏掩体（ADR-059）：血条画在障碍上方，不然观众看不出「这块墙能砸开」。
+            // 只画中立柱（owner < 0）；巨像的石柱是技能产物，给血条等于泄露对手技能状态。
+            for (const Pillar& pillar : match.pillars()) {
+                if (pillar.owner >= 0 || pillar.hpMax <= 0.0f) {
+                    continue;
+                }
+                const float ratio = clampf(pillar.hp / pillar.hpMax, 0.0f, 1.0f);
+                const float halfW = std::max(18.0f, pillar.radius * 0.9f);
+                const Rect back{pillar.pos.x - halfW, pillar.pos.y - pillar.radius - 12.0f,
+                                halfW * 2.0f, 6.0f};
+                renderer.drawRect(back, Rgba{18, 20, 28, 200});
+                if (ratio > 0.0f) {
+                    renderer.drawRect(Rect{back.x + 1.0f, back.y + 1.0f,
+                                           (back.w - 2.0f) * ratio, back.h - 2.0f},
+                                      Rgba{198, 212, 226, 240});
                 }
             }
 

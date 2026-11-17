@@ -108,6 +108,11 @@ public:
     void setKindEnabled(HazardKind kind, bool enabled);
     bool kindEnabled(HazardKind kind) const;
 
+    // 本局实际生效的 kind：用户开关再减去 reset() 时随机关掉的那几类。
+    // 生成判定只看它，界面 / 日志也读它 —— 所以「这局没有传送门」是可解释的，不是玄学。
+    bool kindLive(HazardKind kind) const;
+    int randomOffCount() const { return randomOffCount_; }
+
     // 本局还剩几个名额（不限时返回 -1）。给 HUD / 调试看。
     int spawnsLeft() const;
 
@@ -132,6 +137,13 @@ private:
     // 按 settings_ 重排名额与下一次生成时间；reset() 调。
     void resetBudget();
 
+    // 这一步能不能生成这条模板：内容开关 + kind 生效 + 拾取物的细分开关。
+    bool defAllowed(const HazardDef& def) const;
+    // 每局开局的「随机关掉几类」：从 settings_.kindEnabled 里抽，至少留 2 类。
+    void rollKindsOff();
+    // 间隔抖动：±25%。观战里「固定第 10 秒响一次」比随机更假。
+    float jitterGap(float gap);
+
     // 返回 true 表示真的生成了一个实例（抽不到位置时返回 false，不占名额）。
     bool spawn(int defIndex, const Arena& arena, const HazardTarget* targets, int targetCount);
 
@@ -142,6 +154,8 @@ private:
     Rng rng_{20261124ULL};                 // 独立随机序列：只给位置抽样用
     float portalGuard_[kMaxFighters] = {}; // 刚传完的球短暂不再触发传送
     HazardSettings settings_{};            // 按 kind 开关 + 每局名额
+    bool liveKind_[kHazardKindCount] = {true, true, true, true, true, true, true, true, true};
+    int randomOffCount_ = 0;               // 本局随机关掉了几类（日志 / HUD 用）
     int budgetLeft_ = 0;                   // 名额还剩几个（settings_.maxPerMatch = 0 时不用）
     float nextBudgetAt_ = 0.0f;            // 有名额时的下一次生成时间（对局秒）
 };

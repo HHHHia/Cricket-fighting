@@ -1,7 +1,8 @@
 # 实现状态 / Status
 
 > **每次改动后更新这张表。** AI 开工第一件事是读这里，别猜哪些已经能跑。
-> 最后更新：2026-11-18（二）像素画风 A 档：世界层画进 640×360 画布再放大，ADR-056
+> 最后更新：2026-11-18（三）随机事件扩展：间隔抖动 / 每局随机禁用 / 拾取物细分 / 可破坏掩体 / 陨石雨 / 换位，ADR-058~059
+> 上一轮 2026-11-18（二）像素画风 A 档：世界层画进 640×360 画布再放大，ADR-056
 > 上一轮 2026-11-18：全角色胜率平衡：1v1 边际 48.8~51.1%；`tools/tune.py` 自动调参 + 采集器漏订阅 `WallBounce` 已修
 > 上一轮 2026-11-17：血蛭改版：血管 `vessel` + 血包 `pack`，配对透明 `World::ignorePair`，ADR-042
 > 上一轮 2026-11-17：音效 + 循环 BGM：新 `audio/` 层、SDL2_mixer、SOUND 按钮与 M 键，ADR-041
@@ -37,7 +38,7 @@
 | `match/StallGuard` | ✅ | ✅ | L2 静默吸引（L1 抖动在 physics） |
 | `match/Zone` | ✅ | ✅ | 缩圈调度（时间触发，带预警）；缩到 0 时由 `Match` 结算 |
 | `match/Skill` | ✅ | ✅ | `charge` / `pierce` / `add_speed` / `gravity` / `omnipull` / `lifesteal` / `shield` 与 `on_hit` / `on_hit_by` 生效；主动块（`siphon` / `vessel` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `mark`）交给 `Match` 结算（ADR-040 / 042）；`slow_field` / `resize` / `bounce_boost` 待接 |
-| `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023 / 027 / 033 / 036）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage`（炮击）/ `zone_slow` / `portal` / `pickup` / `launcher`（弹射板）/ `spike`（边刺）六种 kind 生效。两层开关（`enabled` / `HazardSettings::kindEnabled`）+ **整局名额**（`maxPerMatch`，0 = 不限）+ **间隔**（`intervalSec`，0 = AUTO 跟内容走，5–30 秒）。所有地图默认继承 `content/hazards/default.json` |
+| `match/Hazard` | ✅ | ✅ | 地图随机事件（ADR-023 / 027 / 033 / 036 / 058 / 059）：数据只写模板，位置用独立 `Rng` 抽样；`zone_damage`（炮击）/ `zone_slow` / `portal` / `pickup` / `launcher`（弹射板）/ `spike`（边刺）/ `block`（可破坏掩体）/ `meteor`（无主陨石雨）/ `swap`（位置互换）九种 kind 生效。两层开关（`enabled` / `HazardSettings::kindEnabled`）+ **整局名额**（`maxPerMatch`，0 = 不限）+ **间隔**（`intervalSec`，0 = AUTO 跟内容走，5–30 秒）+ **间隔抖动 ±25%** + **每局随机禁用 0–3 类** + **拾取物按 op 细分开关**。所有地图默认继承 `content/hazards/default.json` |
 | `match/Trail` | ✅ | ✅ | 地面痕迹（ADR-031）：只回答「谁站在谁的痕迹里」，不改 `Body`；速度修正 / 冰冻 / 磨血由 `Match` 每步施加 |
 | `game/Game` | ✅ | ✅ | 主循环、装配、HUD（血条 + 技能冷却条）、结算、菜单/选角↔对局切换、蓄力虚线、技能名飘字 |
 | `game/Menu` | ✅ | ✅ | 主菜单（开始 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出 + 右上角语言 / 音量 / BGM）/ 选角页（左右各自选）/ 图鉴页（网格列表 + 右侧球体、属性、技能说明）/ 地图页（网格列表 + 按 `map.json` 实时画的缩略图 + 右下角「新建地图」）/ 多球混战页 / 团队作战页（2~4 队，每队一个框列出全部角色，点一下加入该队）/ 设置页（两个页签：随机事件——六个 kind 开关 + 每局数量、间隔步进器；音效——目录 + 文件列表 + 16 个绑定槽位，点一下即播），读 `content/` 不写死 |

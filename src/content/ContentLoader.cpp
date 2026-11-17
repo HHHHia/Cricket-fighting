@@ -154,6 +154,9 @@ HazardKind parseHazardKind(const std::string& text, std::vector<LoadIssue>& issu
     if (text == "pickup") { return HazardKind::Pickup; }
     if (text == "launcher") { return HazardKind::Launcher; }
     if (text == "spike") { return HazardKind::Spike; }
+    if (text == "block") { return HazardKind::Block; }
+    if (text == "meteor") { return HazardKind::Meteor; }
+    if (text == "swap") { return HazardKind::Swap; }
     addIssue(issues, IssueSeverity::Error, source, unknownEnumMessage("hazards[].kind", text));
     return HazardKind::ZoneDamage;
 }
@@ -1243,6 +1246,16 @@ std::vector<HazardDef> parseHazardList(const json& items, const std::string& sou
         hazard.speed = readFloat(item, "speed", 760.0f);
         hazard.push = readFloat(item, "push", 0.0f);
         hazard.length = readFloat(item, "length", 140.0f);
+        // ADR-059：可破坏掩体 / 陨石雨的字段
+        hazard.width = readFloat(item, "width", 0.0f);
+        hazard.hp = readFloat(item, "hp", 100.0f);
+        hazard.impactScale = readFloat(item, "impactScale", 0.06f);
+        hazard.count = readInt(item, "count", 6);
+        hazard.fallTime = readFloat(item, "fallTime", 1.1f);
+        // 撞不碎 = 等价于「血量极大」，内容里写 hp = 0 也当撞不碎（避免除零 / 秒碎）
+        if (hazard.hp <= 0.0f && hazard.kind == HazardKind::Block) {
+            hazard.hp = 1.0e9f;
+        }
         result.push_back(hazard);
     }
     return result;

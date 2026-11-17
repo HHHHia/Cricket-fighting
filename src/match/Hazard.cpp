@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-
 #include "orbduel/core/Log.hpp"
 #include "orbduel/physics/Arena.hpp"
 
@@ -33,8 +32,30 @@ const char* kindName(HazardKind kind) {
         return "launcher";
     case HazardKind::Spike:
         return "spike";
+    case HazardKind::Block:
+        return "block";
+    case HazardKind::Meteor:
+        return "meteor";
+    case HazardKind::Swap:
+        return "swap";
     }
     return "unknown";
+}
+
+// 一次性事件：生成那一步就把效果交给 Match，不留在 instances_ 里（没有存续区要画）。
+// block 的障碍由 Match 自己管寿命，meteor 交给 MeteorField，swap 立刻换位。
+bool instantKind(HazardKind kind) {
+    return kind == HazardKind::Block || kind == HazardKind::Meteor || kind == HazardKind::Swap;
+}
+
+// 摆放用的外接圆半径：长条按半对角线算，否则 event 可能一半压在墙里。
+float footprintOf(const HazardDef& def) {
+    if (def.kind != HazardKind::Block) {
+        return def.radius;
+    }
+    const float halfLength = def.width > 0.0f ? def.length * 0.5f : def.radius;
+    const float halfWidth = def.width > 0.0f ? def.width * 0.5f : def.radius;
+    return std::sqrt(halfLength * halfLength + halfWidth * halfWidth);
 }
 
 // 生成位置是否压到障碍：用障碍自己的几何定义判断，和物理/绘制共用一套。
@@ -93,11 +114,78 @@ void HazardSystem::reset(std::uint32_t seed) {
     for (float& guard : portalGuard_) {
         guard = 0.0f;
     }
+    // 顺序要紧：先决定这局关掉哪几类，再排时间轴（时间轴只排活着的模板）。
+    rollKindsOff();
     nextAt_.assign(defs_.size(), 0.0f);
     for (std::size_t i = 0; i < defs_.size(); ++i) {
-        nextAt_[i] = defs_[i].firstAt;
+        nextAt_[i] = defs_[i].firstAt * jitterGap(1.0f);
     }
     resetBudget();
+}
+
+void HazardSystem::rollKindsOff() {
+    for (std::size_t k = 0; k < kHazardKindCount; ++k) {
+        liveKind_[k] = settings_.kindEnabled[k];
+    }
+    randomOffCount_ = 0;
+    int live = 0;
+    for (std::size_t k = 0; k < kHazardKindCount; ++k) {
+        if (liveKind_[k]) {
+            ++live;
+        }
+    }
+    // 永远至少留 2 类：全关掉的话「随机事件」名存实亡，看着像功能坏了。
+    int budget = std::max(0, std::min(settings_.randomOffKinds, live - 2));
+    while (budget > 0) {
+        const int pick = rng_.rangeInt(0, live);
+        int seen = 0;
+        for (std::size_t k = 0; k < kHazardKindCount; ++k) {
+            if (!liveKind_[k]) {
+                continue;
+            }
+            if (seen == pick) {
+                liveKind_[k] = false;
+                --live;
+                --budget;
+                ++randomOffCount_;
+                log::info("hazard kind off this match: " + std::string(kindName(
+                              static_cast<HazardKind>(k))));
+                break;
+            }
+            ++seen;
+        }
+    }
+}
+
+float HazardSystem::jitterGap(float gap) {
+    if (gap <= 0.0f) {
+        return gap;
+    }
+    // ±25%：固定「第 10 秒整响一次」在观战里太假，抖开之后同一套内容每局节奏都不一样。
+    return gap * rng_.range(0.75f, 1.25f);
+}
+
+bool HazardSystem::defAllowed(const HazardDef& def) const {
+    if (!def.enabled) {
+        return false;
+    }
+    const std::size_t index = static_cast<std::size_t>(def.kind);
+    if (index >= kHazardKindCount || !liveKind_[index]) {
+        return false;
+    }
+    if (def.kind == HazardKind::Pickup) {
+        const int slot = pickupOpSlot(def.op);
+        if (slot >= 0 && slot < static_cast<int>(kPickupOpCount) &&
+            !settings_.pickupEnabled[static_cast<std::size_t>(slot)]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool HazardSystem::kindLive(HazardKind kind) const {
+    const std::size_t index = static_cast<std::size_t>(kind);
+    return index < kHazardKindCount ? liveKind_[index] : false;
 }
 
 bool HazardSystem::pickSpot(const Arena& arena, float radius, const HazardTarget* targets,
@@ -222,7 +310,7 @@ void HazardSystem::resetBudget() {
     // 第一次出现沿用「启用模板里最早的那个 firstAt」，免得设置一开所有事件都 0 秒开始刷。
     bool found = false;
     for (const HazardDef& def : defs_) {
-        if (!def.enabled || !kindEnabled(def.kind)) {
+        if (!defAllowed(def)) {
             continue;
         }
         if (!found || def.firstAt < nextBudgetAt_) {
@@ -241,11 +329,11 @@ int HazardSystem::pickBudgetDef() {
     int kinds[kHazardKindCount];
     int kindCount = 0;
     for (std::size_t k = 0; k < kHazardKindCount; ++k) {
-        if (!settings_.kindEnabled[k]) {
+        if (!liveKind_[k]) {
             continue;
         }
         for (const HazardDef& def : defs_) {
-            if (def.enabled && static_cast<std::size_t>(def.kind) == k) {
+            if (defAllowed(def) && static_cast<std::size_t>(def.kind) == k) {
                 kinds[kindCount++] = static_cast<int>(k);
                 break;
             }
@@ -258,7 +346,7 @@ int HazardSystem::pickBudgetDef() {
 
     int matches = 0;
     for (const HazardDef& def : defs_) {
-        if (def.enabled && static_cast<int>(def.kind) == kind) {
+        if (defAllowed(def) && static_cast<int>(def.kind) == kind) {
             ++matches;
         }
     }
@@ -267,7 +355,7 @@ int HazardSystem::pickBudgetDef() {
     }
     int pick = rng_.rangeInt(0, matches);
     for (std::size_t i = 0; i < defs_.size(); ++i) {
-        if (!defs_[i].enabled || static_cast<int>(defs_[i].kind) != kind) {
+        if (!defAllowed(defs_[i]) || static_cast<int>(defs_[i].kind) != kind) {
             continue;
         }
         if (pick == 0) {
@@ -293,8 +381,38 @@ bool HazardSystem::kindEnabled(HazardKind kind) const {
 bool HazardSystem::spawn(int defIndex, const Arena& arena, const HazardTarget* targets,
                          int targetCount) {
     const HazardDef& def = defs_[static_cast<std::size_t>(defIndex)];
-    if (!def.enabled || !kindEnabled(def.kind)) {
+    if (!defAllowed(def)) {
         return false;
+    }
+
+    // 一次性事件：这一步就把效果交出去，不进 instances_（没有存续区，也不画预警）。
+    // block 的警告交给 Match 生成的障碍本身（它会挡路就是最好的警告）；meteor 自己有下落预警；
+    // swap 是瞬发，铺预警反而让「换位」变得可躲。
+    if (instantKind(def.kind)) {
+        if (def.kind == HazardKind::Swap) {
+            int alive = 0;
+            for (int t = 0; t < targetCount; ++t) {
+                if (targets[t].alive) {
+                    ++alive;
+                }
+            }
+            if (alive < 2) {
+                return false;
+            }
+        }
+        Vec2 point = arena.bounds().center();
+        if (def.kind != HazardKind::Swap &&
+            !pickSpot(arena, footprintOf(def), targets, targetCount, def.minPlayerDist, point)) {
+            return false;
+        }
+        HazardEffect effect;
+        effect.kind = def.kind;
+        effect.defIndex = defIndex;
+        effect.target = -1;
+        effect.to = point;
+        effect.amount = def.radius;
+        effects_.push_back(effect);
+        return true;
     }
 
     HazardInstance instance;
@@ -383,9 +501,10 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
                         --budgetLeft_;
                     }
                     // 下一拍：手动间隔优先，否则用抽到的那条模板自己的 interval。
+                    // 两种都抖 ±25%，否则「每 10 秒整一个事件」在观战里听着像节拍器。
                     const float gap = beatMode ? static_cast<float>(settings_.intervalSec)
                                                : (def.interval > 0.0f ? def.interval : kBudgetGap);
-                    nextBudgetAt_ = elapsed + gap;
+                    nextBudgetAt_ = elapsed + jitterGap(gap);
                     const std::string left = unlimited
                                                  ? std::string("unlimited")
                                                  : std::to_string(budgetLeft_) + " left";
@@ -404,6 +523,12 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
             if (elapsed + 1e-4f < nextAt_[i]) {
                 continue;
             }
+            // 这局被关掉的 kind / 被关掉的拾取物细分：不生成，但时间轴照样往前走，
+            // 否则「关掉一条」会让别的模板一直卡在它前面不刷新。
+            if (!defAllowed(def)) {
+                nextAt_[i] = def.interval > 0.0f ? elapsed + jitterGap(def.interval) : 1.0e9f;
+                continue;
+            }
 
             int aliveCount = 0;
             for (const HazardInstance& instance : instances_) {
@@ -416,7 +541,7 @@ void HazardSystem::update(float dt, float elapsed, const Arena& arena,
             }
 
             // 按时间轴推进，不累积：8x 倍速下一帧跨过好几拍也只补一个。
-            nextAt_[i] = def.interval > 0.0f ? elapsed + def.interval : 1.0e9f;
+            nextAt_[i] = def.interval > 0.0f ? elapsed + jitterGap(def.interval) : 1.0e9f;
         }
     }
 

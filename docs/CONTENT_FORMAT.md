@@ -768,9 +768,10 @@ content/
 
 ### 3.1 hazards（随机事件模板）
 
-> 实现状态：**已生效**（`match/HazardSystem`，ADR-023）。六种 `kind` 都能跑：
+> 实现状态：**已生效**（`match/HazardSystem`，ADR-023 / 058 / 059）。九种 `kind` 都能跑：
 > `zone_damage`（炮击）/ `zone_slow`（泥沼）/ `portal`（传送门）/ `pickup`（拾取）/
-> `launcher`（弹射板）/ `spike`（地刺）。
+> `launcher`（弹射板）/ `spike`（地刺）/ `block`（可破坏掩体）/ `meteor`（无主陨石雨）/
+> `swap`（位置互换）。后三种是**一次性事件**：不吃 `warnTime` / `maxAlive`，生成那一步就结算。
 >
 > **默认表**：`content/hazards/default.json` 是全局默认事件表。地图的 `map.json` **没写**
 > `hazards` 字段时整套继承它——包括编辑器新建的地图，所以「新地图也有随机事件」不需要
@@ -806,7 +807,7 @@ content/
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `enabled` | bool | `true` | **内容级开关**：`false` = 这条彻底不生成（设置页将来按它逐条开关） |
-| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` / `launcher` / `spike` |
+| `kind` | string | `zone_damage` | `zone_damage` / `zone_slow` / `portal` / `pickup` / `launcher` / `spike` / `block` / `meteor` / `swap` |
 | `firstAt` | float | 12 | 第一次出现的对局时间（0–600） |
 | `interval` | float | 0 | 之后每隔多久再出一次（0–120）；`0` = 只出一次 |
 | `maxAlive` | int | 1 | 同时最多存在几个（1–8）；`interval` 比存活时间短时会叠加 |
@@ -823,14 +824,19 @@ content/
 | `angle` | float | 不写 | **仅 launcher**：弹射方向（度，`0` = +X，屏幕坐标顺时针，即 90 = 向下）。**不写 = 生成时朝场地中心** |
 | `speed` | float | 760 | **仅 launcher**：弹飞速度（**覆盖**当前速度；物理侧仍按 `physics.maxSpeed` 限幅） |
 | `push` | float | 0 | **仅 zone_damage**：砸中时沿「远离落点」方向的击退速度 |
-| `length` | float | 140 | **仅 spike**：沿墙铺开多长（20–600）；只是**画**的长度，判定仍用 `radius` |
+| `length` | float | 140 | **仅 spike**：沿墙铺开多长（20–600）；只是**画**的长度，判定仍用 `radius`。**仅 block（长条）**：长边 |
+| `width` | float | 0 | **仅 block**：`0` = 圆形掩体（半径用 `radius`）；`> 0` = 长条的短边 |
+| `hp` | float | 100 | **仅 block**：总血量，撞击伤害 = 撞击速度 × `impactScale`；`0` 在加载器里变成「撞不碎」 |
+| `impactScale` | float | 0.06 | **仅 block**：每 1 px/s 撞击速度扣多少血 |
+| `count` | int | 6 | **仅 meteor**：一轮撒几颗火球（1–40） |
+| `fallTime` | float | 1.1 | **仅 meteor**：每颗从出现到落地的秒数（也是预警时长） |
 
 **硬规则**（`validate_content.ps1` 和加载器都会拦 kind / op 写错，数值范围只有校验器查）：
 
 - 生成点必须**完整在当前场地内**、不压障碍、离活着的球 ≥ `minPlayerDist + 半径和`。
   抽 48 次都不行就**跳过这一拍**（缩圈缩到后期这是常态，不是 bug）。
   所以 `radius` 别超过场地短边的一半减球半径 —— 太大了根本放不下，事件等于没配。
-- 一切事件都有预警期：`Warning` 期间不掉血、不减速、不传送、不能拾取、不弹射。
+- 事件都有预警期：`Warning` 期间不掉血、不减速、不传送、不能拾取、不弹射。三类一次性事件（`block` / `meteor` / `swap`）**没有预警**：它们生成那一步就结算（陨石自己有下落预警）。
 - `zone_damage`（炮击）：预警结束后**落地砸一次**——圈内的球吃 `value` 伤害（走
   `Match::applyDamage(..., countsForCombo = false)`，**不计连击**），并沿「远离落点」方向被推
   `push`；`activeTime` 剩下的时间不再结算，只留给画面演冲击波（用 `fired` 标记，8x 倍速下也
@@ -854,9 +860,23 @@ content/
   随机放。判定圆正好和墙相切，所以贴着墙跑的球一定会蹭到；扎到一次扣 `value`（**固定值**，
   不吃 `physics.damageScale`，也不会被冰冻翻倍 —— 走 `DamageSource::Environment`），
   然后整排刺消失（一次性）。`radius` 别超过 80（校验器会拦），否则一面墙全是刺。
+- `block`（可破坏掩体）：落在场地里当**真障碍**（挡住球、能被缩圈压掉），带 `hp`。球撞它按
+  **撞击速度 × `impactScale`** 掉血，炮击的爆炸圈和陨石落点也各扣一份；血量归零就碎（发
+  `ObstacleCrushed`，有灰尘和音效）。`width = 0` 是半径 `radius` 的圆，`width > 0` 是
+  `length × width` 的长条。`owner` 是 -1：不属于任何球，谁撞谁出力，没有队友豁免。
+- `meteor`（无主陨石雨）：撒 `count` 颗火球、`fallTime` 秒后落地，砸中谁算谁（环境伤害，
+  没有队友 / 自伤豁免），落点允许压在障碍上（火球从天上掉）。`activeTime` 当「摊开时长」用，
+  写 0 就是全部同一帧砸下。
+- `swap`（位置互换）：活着的球位置**轮转**一圈，速度不动（换速度会凭空造出高速对撞）。
+  只有 1 个活球时不触发。落点按当前场地边界夹紧，缩圈后期也安全。
+- 每局还会从「你开着的 kind」里**随机关掉** 0–3 类（`HazardSettings::randomOffKinds`，至少留 2 类），
+  所以同一套内容每局的组合都不一样；实际关掉了哪几类写在日志里（`hazard kind off this match`）。
+  每一拍的间隔还会抖 ±25%，不再像节拍器。
 - 按 kind 的群开关在运行时：`HazardSystem::setKindEnabled(kind, bool)`（等价于改
   `HazardSettings::kindEnabled`）；单条开关是 `enabled`。两层都关掉才算真关。
-  主菜单 → SETTINGS → EVENTS 页签就是这两个开关的 UI。
+  主菜单 → SETTINGS → EVENTS 页签就是这两个开关的 UI。拾取物另外按 `op` 拆成四个细分开关
+  （回血 / 护盾 / 减 CD / 反弹糖，`HazardSettings::pickupEnabled[4]`），不想让回血刷得太勤
+  只关那一个就行，不用整套 `pickup` 关掉。
 - **整局名额**：`HazardSettings::maxPerMatch > 0` 时，整局只生成这么多个（所有 kind 共用）；
   第一次出现在「启用模板里最早的 `firstAt`」，之后每次从开着的 kind 里**均匀抽**一条，
   再用这条模板的 `interval` 决定下一拍（`interval = 0` 时兜底 12 秒）。

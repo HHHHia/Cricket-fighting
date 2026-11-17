@@ -19,8 +19,8 @@
       "enabled": true,
       "kind": "pickup",
       "op": "heal",
-      "firstAt": 8,
-      "interval": 11,
+      "firstAt": 14,
+      "interval": 18,
       "warnTime": 0.8,
       "activeTime": 4.0,
       "radius": 34,
@@ -53,8 +53,8 @@
       "enabled": true,
       "kind": "pickup",
       "op": "shield",
-      "firstAt": 13,
-      "interval": 13,
+      "firstAt": 20,
+      "interval": 20,
       "warnTime": 0.8,
       "activeTime": 4.0,
       "radius": 32,
@@ -121,6 +121,48 @@
       "length": 150,
       "value": 5,
       "minPlayerDist": 110
+    },
+    {
+      "enabled": true,
+      "kind": "block",
+      "firstAt": 11,
+      "interval": 17,
+      "activeTime": 10,
+      "radius": 42,
+      "hp": 90,
+      "impactScale": 0.07,
+      "minPlayerDist": 110
+    },
+    {
+      "enabled": true,
+      "kind": "block",
+      "firstAt": 16,
+      "interval": 19,
+      "activeTime": 12,
+      "radius": 66,
+      "length": 190,
+      "width": 32,
+      "hp": 70,
+      "impactScale": 0.07,
+      "minPlayerDist": 120
+    },
+    {
+      "enabled": true,
+      "kind": "meteor",
+      "firstAt": 25,
+      "interval": 27,
+      "activeTime": 2.4,
+      "count": 7,
+      "fallTime": 1.2,
+      "radius": 72,
+      "value": 12
+    },
+    {
+      "enabled": true,
+      "kind": "swap",
+      "firstAt": 22,
+      "interval": 31,
+      "activeTime": 0.4
     }
   ]
 }

@@ -61,6 +61,12 @@
     `std::vector<HazardDef>` 传给 `loadMaps()`。地图**没有** `hazards` 键 → 整套继承；有键 →
     整体覆盖（`[]` 表示主动关掉）。`parseHazardList()` 是两条路径共用的解析函数，字段默认值只写一处。
     默认表缺失记 **warning**（地图仍然能加载，只是继承不到事件），`validate_content.ps1` 把它当 error。
+18b. `HazardKind` 有 9 个值（ADR-059 加了 `block` / `meteor` / `swap`）。新增字段：
+    `width`（block：0 = 圆，> 0 = 长条的短边）、`hp` + `impactScale`（block：总血量 / 每 1 px/s 撞击速度扣多少血，
+    `hp = 0` 在加载器里被换成「撞不碎」）、`count` + `fallTime`（meteor：一轮几颗 / 下落秒数）。
+    这三种一次性事件**不用** `warnTime` / `maxAlive`（不吃预警、也不占存续名额）。
+    `HazardSettings` 另有两段运行时字段（不进内容文件）：`pickupEnabled[4]`（按 `pickupOpSlot(op)` 的拾取物细分）
+    与 `randomOffKinds`（每局随机关几类，0–3）；它们由 `io/UserSettings` 落盘，`content` 只提供结构。
 19. `MapDef.crush` 不写就是关的（`enabled = false`）。`MapWriter` 只写编辑器认识的那批字段，但保存前会把**旧 map.json 里的
     `hazards` 原样搬回来** —— 随机事件是手写内容，不搬的话在编辑器里存一次就丢了。`spawnMinDistanceRatio` 同理
     （出生点本身已经不在地图里了，那个字段仍然生效）。**旧文件没有 `hazards` 时不要凭空写一个空数组**：

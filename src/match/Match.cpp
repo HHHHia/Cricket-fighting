@@ -1092,6 +1092,19 @@ void Match::update(float dt) {
     }
     hazards_.update(dt, elapsed_, arena_, hazardTargets, count_);
     for (const HazardEffect& effect : hazards_.effects()) {
+        // 一次性事件（ADR-059）：没有受害者，生成 / 施放这一步就交给对应的系统。
+        if (effect.kind == HazardKind::Block) {
+            spawnHazardBlock(effect.defIndex, effect.to);
+            continue;
+        }
+        if (effect.kind == HazardKind::Meteor) {
+            castHazardMeteor(effect.defIndex);
+            continue;
+        }
+        if (effect.kind == HazardKind::Swap) {
+            swapFighterPositions();
+            continue;
+        }
         if (effect.target < 0 || effect.target >= count_) {
             continue;
         }
@@ -1104,6 +1117,12 @@ void Match::update(float dt) {
             // 下一步物理会统一按 physics.maxSpeed 收住。
             applyDamage(fighters_[effect.target].bodyId, effect.amount, false,
                         DamageSource::Environment);
+            // 炮击也能把可破坏掩体炸掉（ADR-059）：半径内的中立柱按 damage 掉血。
+            const std::vector<HazardDef>& defs = hazards_.defs();
+            if (effect.defIndex >= 0 && effect.defIndex < static_cast<int>(defs.size())) {
+                const HazardDef& shot = defs[static_cast<std::size_t>(effect.defIndex)];
+                damageBlocksAt(effect.to, shot.radius, shot.value);
+            }
             if (Body* body = world_.body(fighters_[effect.target].bodyId)) {
                 body->vel = body->vel + effect.vel;
             }
@@ -1149,6 +1168,29 @@ void Match::update(float dt) {
     for (const MeteorRock& rock : meteors_.landed()) {
         const int owner = rock.owner;
 
+        // 无主火球（随机事件的陨石雨，ADR-059）：owner < 0，没有队友 / 自伤豁免，
+        // 砸到谁算谁。这里必须先分流，否则 fighters_[owner] 会越界读栈。
+        if (owner < 0 || owner >= count_) {
+            for (int j = 0; j < count_; ++j) {
+                if (!fighters_[j].alive) {
+                    continue;
+                }
+                if (lengthOf(bodies[j]->pos - rock.pos) > rock.radius + bodies[j]->radius) {
+                    continue;
+                }
+                applyDamage(fighters_[j].bodyId, rock.damage, false,
+                            DamageSource::Environment);
+            }
+            damageBlocksAt(rock.pos, rock.radius, rock.damage);
+            Event event;
+            event.type = EventType::SkillImpact;
+            event.a = -1;
+            event.pos = rock.pos;
+            event.value = rock.radius;
+            events_.publish(event);
+            continue;
+        }
+
         // 砸中对手：大量伤害（算技能伤害，冻住时照样翻倍）。落点范围内每个对手都吃
         for (int j = 0; j < count_; ++j) {
             if (j == owner || fighters_[j].team == fighters_[owner].team) {
@@ -1178,6 +1220,9 @@ void Match::update(float dt) {
             log::info("missile self hit: fighter " + std::to_string(owner) + " dmg=" +
                       std::to_string(static_cast<int>(rock.selfDamage)));
         }
+
+        // 火球也能把可破坏掩体砸碎（ADR-059）：不然掩体在天上掉火的时候是白给的。
+        damageBlocksAt(rock.pos, rock.radius, rock.damage);
 
         Event event;
         event.type = EventType::SkillImpact;
@@ -3649,8 +3694,8 @@ void Match::updateFields(float dt, Body* bodies[]) {
 }
 
 // 危险物（ADR-048）：障碍形态。障碍本体在 Arena 里，这里只管寿命 / 缩圈清场。
+// ADR-059 之后它还管「可破坏掩体」：owner = -1 且 hp > 0 的柱子按撞击速度掉血。
 void Match::updatePillars(float dt, Body* bodies[]) {
-    (void)bodies;   // 石柱的命中判定在撞墙事件里做，这里只推进寿命与清场
     for (std::size_t k = 0; k < pillars_.size();) {
         Pillar& pillar = pillars_[k];
         // 缩圈把石柱压出场外：Arena 已经把它删了，这里跟着清，不发压碎事件（临时障碍不爆炸）
@@ -3660,6 +3705,38 @@ void Match::updatePillars(float dt, Body* bodies[]) {
         }
         if (pillar.hitCd > 0.0f) {
             pillar.hitCd = std::max(0.0f, pillar.hitCd - dt);
+        }
+        // 可破坏掩体：每步看有没有球贴着它，按撞击速度扣血。
+        // 不放在撞墙事件里，是因为掩体是立在场地中间的 —— 撞它不会产生 WallBounce。
+        if (pillar.hp > 0.0f && pillar.hitCd <= 0.0f) {
+            for (int i = 0; i < count_; ++i) {
+                if (bodies[i] == nullptr || !fighters_[i].alive) {
+                    continue;
+                }
+                const float reach = pillar.radius + bodies[i]->radius + 6.0f;
+                if (lengthOf(bodies[i]->pos - pillar.pos) > reach) {
+                    continue;
+                }
+                const float speed = lengthOf(bodies[i]->vel);
+                const float damage = speed * pillar.impactScale;
+                // 贴着不动 / 轻轻蹭一下不算撞击：否则球卡在掩体边上会被白磨死。
+                if (damage < 1.0f) {
+                    continue;
+                }
+                pillar.hp = std::max(0.0f, pillar.hp - damage);
+                pillar.hitCd = 0.12f;
+                Event hit;
+                hit.type = EventType::SkillImpact;
+                hit.a = fighters_[i].bodyId;
+                hit.pos = bodies[i]->pos;
+                hit.value = 8.0f;
+                events_.publish(hit);
+                break;   // 一拍只扣一次，两颗球同时压着也不会双倍
+            }
+        }
+        if (pillar.hpMax > 0.0f && pillar.hp <= 0.0f) {
+            breakPillarAt(k);
+            continue;
         }
         if (pillar.left > 0.0f) {
             pillar.left -= dt;
@@ -3671,6 +3748,23 @@ void Match::updatePillars(float dt, Body* bodies[]) {
         }
         ++k;
     }
+}
+
+// 拆掉一根柱子 / 一块掩体：拆障碍 + 发压碎事件（沿用石柱那套灰尘与音效）。
+void Match::breakPillarAt(std::size_t index) {
+    if (index >= pillars_.size()) {
+        return;
+    }
+    const Pillar& pillar = pillars_[index];
+    log::info("pillar broken: owner " + std::to_string(pillar.owner) + " at " +
+              std::to_string(static_cast<int>(elapsed_)) + "s");
+    Event event;
+    event.type = EventType::ObstacleCrushed;
+    event.a = pillar.obstacleId;
+    event.pos = pillar.pos;
+    events_.publish(event);
+    arena_.removeObstacle(pillar.obstacleId);
+    pillars_.erase(pillars_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 void Match::applyPillarHits(int bodyId, Vec2 contactPos) {
@@ -3691,6 +3785,11 @@ void Match::applyPillarHits(int bodyId, Vec2 contactPos) {
     Fighter& victim = fighters_[victimIndex];
     for (std::size_t k = 0; k < pillars_.size();) {
         Pillar& pillar = pillars_[k];
+        // 中立掩体（owner < 0）走 updatePillars 那条按速度扣血的路，这里不重复算。
+        if (pillar.owner < 0) {
+            ++k;
+            continue;
+        }
         if (pillar.hitCd > 0.0f) {
             ++k;
             continue;
@@ -3722,12 +3821,136 @@ void Match::applyPillarHits(int bodyId, Vec2 contactPos) {
         if (pillar.hitsLeft > 0) {
             --pillar.hitsLeft;
             if (pillar.hitsLeft <= 0) {
-                log::info("pillar broken: owner " + std::to_string(pillar.owner) + " at " +
-                          std::to_string(static_cast<int>(elapsed_)) + "s");
-                arena_.removeObstacle(pillar.obstacleId);
-                pillars_.erase(pillars_.begin() + static_cast<std::ptrdiff_t>(k));
+                breakPillarAt(k);
                 continue;
             }
+        }
+        ++k;
+    }
+}
+
+// 可破坏掩体（ADR-059）：一条 block 模板落成 Arena 里的动态障碍 + 一条中立 Pillar。
+// owner = -1：不属于任何球，谁撞谁出力，没有队友豁免。寿命到了自己塌。
+void Match::spawnHazardBlock(int defIndex, Vec2 pos) {
+    const std::vector<HazardDef>& defs = hazards_.defs();
+    if (defIndex < 0 || defIndex >= static_cast<int>(defs.size())) {
+        return;
+    }
+    const HazardDef& def = defs[static_cast<std::size_t>(defIndex)];
+    Obstacle obstacle;
+    float footprint = def.radius;
+    if (def.width > 0.0f) {
+        obstacle.shape = ObstacleShape::Rect;
+        obstacle.size = Vec2{std::max(24.0f, def.length), std::max(16.0f, def.width)};
+        footprint = 0.5f * std::sqrt(obstacle.size.x * obstacle.size.x +
+                                     obstacle.size.y * obstacle.size.y);
+    } else {
+        obstacle.shape = ObstacleShape::Circle;
+        obstacle.radius = std::max(12.0f, def.radius);
+        footprint = obstacle.radius;
+    }
+    obstacle.pos = pos;
+    obstacle.restitution = 1.0f;
+    const int obstacleId = arena_.addDynamicObstacle(obstacle);
+
+    Pillar pillar;
+    pillar.owner = -1;
+    pillar.obstacleId = obstacleId;
+    pillar.group = 0;
+    pillar.pos = pos;
+    pillar.radius = footprint;
+    pillar.contactDamage = 0.0f;
+    pillar.hitsLeft = 0;
+    pillar.left = def.activeTime > 0.0f ? def.activeTime : -1.0f;
+    pillar.hp = std::max(1.0f, def.hp);
+    pillar.hpMax = pillar.hp;
+    pillar.impactScale = def.impactScale > 0.0f ? def.impactScale : 0.06f;
+    pillars_.push_back(pillar);
+    log::info("hazard block: hp=" + std::to_string(static_cast<int>(pillar.hp)) + " at " +
+              std::to_string(static_cast<int>(elapsed_)) + "s");
+}
+
+// 陨石雨（ADR-059）：一条 meteor 模板转成一轮无主火球。owner = -1 → 砸谁都算环境伤害。
+void Match::castHazardMeteor(int defIndex) {
+    const std::vector<HazardDef>& defs = hazards_.defs();
+    if (defIndex < 0 || defIndex >= static_cast<int>(defs.size())) {
+        return;
+    }
+    const HazardDef& def = defs[static_cast<std::size_t>(defIndex)];
+    MeteorDef meteor;
+    meteor.enabled = true;
+    meteor.count = std::max(1, std::min(def.count, 40));
+    // 摊开时间借用 activeTime：内容里写 0 就全部一起落地（看着像一次爆炸，也合法）。
+    meteor.spread = std::max(0.0f, def.activeTime);
+    meteor.fallTime = std::max(0.15f, def.fallTime);
+    meteor.radius = std::max(20.0f, def.radius);
+    meteor.damage = std::max(0.0f, def.value);
+    meteor.selfHeal = 0.0f;
+    meteors_.cast(-1, meteor, arena_.bounds(), rngRef());
+    log::info("hazard meteor: rocks=" + std::to_string(meteor.count) + " at " +
+              std::to_string(static_cast<int>(elapsed_)) + "s");
+}
+
+// 位置互换（ADR-059）：活着的球位置轮转一圈（0 拿 1 的位置，…，最后一个拿 0 的位置）。
+// 只换位置不动速度 —— 换速度会立刻产生一堆「凭空出现的高速对撞」，观战看不懂。
+void Match::swapFighterPositions() {
+    Vec2 saved[kMaxFighters];
+    int slots[kMaxFighters];
+    int aliveCount = 0;
+    for (int i = 0; i < count_; ++i) {
+        Body* body = world_.body(fighters_[i].bodyId);
+        if (!fighters_[i].alive || body == nullptr) {
+            continue;
+        }
+        slots[aliveCount] = i;
+        saved[aliveCount] = body->pos;
+        ++aliveCount;
+    }
+    if (aliveCount < 2) {
+        return;
+    }
+    const Rect field = arena_.bounds();
+    for (int s = 0; s < aliveCount; ++s) {
+        Body* body = world_.body(fighters_[slots[s]].bodyId);
+        if (body == nullptr) {
+            continue;
+        }
+        Vec2 target = saved[(s + 1) % aliveCount];
+        // 落点可能被缩圈压到墙外：夹回场地内，宁可偏一点也不能塞进墙里。
+        target.x = clampf(target.x, field.left() + body->radius, field.right() - body->radius);
+        target.y = clampf(target.y, field.top() + body->radius, field.bottom() - body->radius);
+        body->pos = target;
+        body->force = Vec2{0.0f, 0.0f};
+    }
+    Event event;
+    event.type = EventType::SkillImpact;
+    event.a = -1;
+    event.pos = field.center();
+    event.value = 120.0f;
+    events_.publish(event);
+    log::info("hazard swap: " + std::to_string(aliveCount) + " orbs at " +
+              std::to_string(static_cast<int>(elapsed_)) + "s");
+}
+
+// 范围伤害打掩体（ADR-059）：炮击 / 陨石共用。圆心落在掩体判定半径内就掉血。
+void Match::damageBlocksAt(Vec2 at, float radius, float damage) {
+    if (damage <= 0.0f) {
+        return;
+    }
+    for (std::size_t k = 0; k < pillars_.size();) {
+        Pillar& pillar = pillars_[k];
+        if (pillar.hpMax <= 0.0f) {
+            ++k;
+            continue;
+        }
+        if (lengthOf(at - pillar.pos) > radius + pillar.radius) {
+            ++k;
+            continue;
+        }
+        pillar.hp = std::max(0.0f, pillar.hp - damage);
+        if (pillar.hp <= 0.0f) {
+            breakPillarAt(k);
+            continue;
         }
         ++k;
     }

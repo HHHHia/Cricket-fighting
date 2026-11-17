@@ -68,3 +68,6 @@
 | `hazards/icons/damage.png` | 事件图标 | 同上 | CC0（自制） | 炮击：红星芒 |
 | `hazards/icons/portal.png` | 事件图标 | 同上 | CC0（自制） | 传送门：紫同心环 |
 | `hazards/icons/launcher.png` | 事件图标 | 同上 | CC0（自制） | 弹射板：黄向上箭头 |
+| `hazards/icons/block.png` | 事件图标 | 同上 | CC0（自制） | 可破坏掩体：灰砖墙 |
+| `hazards/icons/meteor.png` | 事件图标 | 同上 | CC0（自制） | 陨石雨：橙火球 + 尾迹 |
+| `hazards/icons/swap.png` | 事件图标 | 同上 | CC0（自制） | 换位：青双向环箭头 |

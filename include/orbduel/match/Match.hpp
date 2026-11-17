@@ -334,6 +334,11 @@ struct Pillar {
     int hitsLeft = 0;      // 0 = 撞不碎
     float left = -1.0f;    // 剩余寿命；< 0 = 不消失
     float hitCd = 0.0f;    // 同一颗球压着不放时的判定冷却
+    // 可破坏掩体（ADR-059）：owner = -1 表示中立（不属于任何球）。
+    // hp > 0 时按撞击速度掉血，撞满就碎；hp 为 0 的（石柱）走 hitsLeft 那条老路。
+    float hp = 0.0f;
+    float hpMax = 0.0f;
+    float impactScale = 0.06f;  // 撞击伤害 = 撞击速度 × 本值
 };
 
 // 铺场（原语 #3，ADR-049）：地面刺。对手碰到 → 掉血 + 减速，这一根随即被碾掉。
@@ -610,6 +615,19 @@ private:
 
     // 石柱被撞：按「贴到柱子」的球结算接触伤害与碎裂计数（撞墙事件里调）。
     void applyPillarHits(int bodyId, Vec2 contactPos);
+
+    // 打碎一根柱子 / 一块掩体：拆障碍 + 发 ObstacleCrushed（灰尘与音效靠它）。
+    void breakPillarAt(std::size_t index);
+
+    // ---- 随机事件的一次性形态（ADR-059）----
+    // 可破坏掩体：把一条 block 模板落成 Arena 里的动态障碍 + 一条中立 Pillar。
+    void spawnHazardBlock(int defIndex, Vec2 pos);
+    // 陨石雨：把一条 meteor 模板转成一轮无主火球（owner = -1：砸谁算谁）。
+    void castHazardMeteor(int defIndex);
+    // 位置互换：所有活着的球位置轮转一圈（只换位置，不动速度）。
+    void swapFighterPositions();
+    // 范围内所有可破坏掩体掉血（炮击 / 陨石 / 技能命中都走这里）。
+    void damageBlocksAt(Vec2 at, float radius, float damage);
 
     // 铺场（ADR-049）：定时钉刺 + 对手踩踏判定。
     void updatePatches(float dt, Body* bodies[]);
