@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "prism-reflect",
+  "name": { "en": "Prism Reflect", "zh": "棱镜反射" },
+  "desc": { "en": "When rammed, fires a beam back at the foe: 16 damage and a 170 shove.", "zh": "被撞时朝对手反射一道光束：16 伤、推开 170。" },
+  "trigger": { "kind": "on_hit_by", "cooldown": 7.0 },
+  "beam": {
+    "windup": 0.0,
+    "length": 380.0,
+    "width": 40.0,
+    "damage": 16.0,
+    "push": 170.0,
+    "segments": 1,
+    "falloff": 1.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 40
+}

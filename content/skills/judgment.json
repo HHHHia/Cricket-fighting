@@ -2,9 +2,9 @@
   "format": 1,
   "id": "judgment",
   "name": { "en": "Judgment", "zh": "落雷" },
-  "desc": {"en": "Every 6 s a 1 s warning circle follows the nearest foe, then a 16-damage strike lands within 110 px.", "zh": "每 6 秒在最近的对手脚下亮起 1 秒预警圈（跟着它走），然后在 110 px 范围内落雷 16 伤。"},
+  "desc": {"en": "Every 6 s a warning circle tracks the nearest foe for the first 0.7 s, then stays put; a 16-damage strike lands in 110 px at the 1 s mark.", "zh": "每 6 秒在最近的对手脚下亮起预警圈：前 0.7 秒跟着它走，之后钉住不动；1 秒后落雷 110 px 内 16 伤。"},
   "trigger": { "kind": "cooldown", "cooldown": 6.0 },
-  "strike": { "interval": 6.0, "warnTime": 1.0, "radius": 110.0, "damage": 16.0, "follow": true },
+  "strike": { "interval": 6.0, "warnTime": 1.0, "radius": 110.0, "damage": 16.0, "follow": true, "followSeconds": 0.7 },
   "modifiers": [],
   "vfx": [],
   "priority": 45

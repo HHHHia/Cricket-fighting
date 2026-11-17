@@ -146,6 +146,14 @@ enum class UiKey {
 
     // ---- 设置页 ----
     Settings,            // SETTINGS / 设置（主菜单第五个按钮）
+
+    // ---- 接力（车轮战）----
+    Relay,               // RELAY / 接力（Teams 页开关）
+    RelayHint,           // WINNER STAYS - USE THE ARROWS TO SET THE ORDER / 胜者留场 · 用箭头调顺序
+    Round,               // ROUND / 回合
+    Next,                // NEXT / 下一个
+    SuddenDeath,         // SUDDEN DEATH / 决胜时刻
+    Remaining,           // LEFT / 剩余
 };
 
 namespace detail {
@@ -274,6 +282,12 @@ constexpr UiEntry kUiEntries[] = {
     {"CHARACTER", "选择角色"},
     {"DAMAGE", "受击"},
     {"SETTINGS", "设置"},
+    {"RELAY", "接力"},
+    {"WINNER STAYS - USE THE ARROWS TO SET THE ORDER", "胜者留场 · 用箭头调顺序"},
+    {"ROUND", "回合"},
+    {"NEXT", "下一个"},
+    {"SUDDEN DEATH", "决胜时刻"},
+    {"LEFT", "剩余"},
 };
 
 } // namespace detail

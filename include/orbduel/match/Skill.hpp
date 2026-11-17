@@ -133,6 +133,9 @@ private:
 
     std::vector<SkillState> states_;
     int bodyId_ = -1;
+    // 当前对手（每步由 update() 更新）。只有「事件触发的定向技能」用得上：
+    // Event 里只有自己的身体，算不出该朝谁放（on_hit_by 的光束反射就靠它）。
+    const Body* enemy_ = nullptr;
     // 疫爆门槛：只有场上有毒层时才放（见 setDetonateReady）
     bool detonateReady_ = true;
     float elapsed_ = 0.0f;   // 本局技能时钟，成长曲线按它算（和 Match 的 elapsed 同步）

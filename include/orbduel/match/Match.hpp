@@ -99,6 +99,7 @@ struct Fighter {
     float wallBounceBoost = 0.0f;  // 反弹糖：额外的墙恢复系数 [0,1]，写进 Body
     float wallBounceLeft = 0.0f;   // 反弹糖剩余时间；到点清零
     float wallGain = 0.0f;         // 撞墙增值：墙反弹后速度放大 (1 + 本值)，被动读一次
+    float speedCap = 0.0f;         // 本角色的速度上限（0 = 不限）；每步写进 Body
     // 混沌碰撞（被动，参数在 SkillDef::chaos，ADR-044）：碰撞后把自己的速度方向随机偏 ±chaosDeg。
     float chaosDeg = 0.0f;
     bool chaosWall = false;
@@ -377,6 +378,32 @@ public:
 
     void setRule(std::unique_ptr<IMatchRule> rule);
 
+    // 接力（车轮战）名单：rosters[t] = 第 t 队按入场顺序排好的球序号。
+    // 必须在 setup() 之前调用；传空 = 普通对局（所有球开局就在场上）。
+    // 限制：2 队、每队至少 1 个、每个球恰好出现在一队里，否则整局退回普通对局并打日志。
+    // 接力里同一时间每队只有 1 个球在场上；没上场的球停在"存档位"（Body 停用），
+    // 死了的球永久退场。不缩圈；每场超过 kRelaySuddenDeathAt 秒开始双方吃环境伤害。
+    void setRelayPlan(const std::vector<std::vector<int>>& rosters);
+
+    bool relayEnabled() const;
+    // 该队还没被淘汰的球数（含正在场上的那个）。
+    int relayRemaining(int team) const;
+    // 该队现在场上的球序号；过场中（上一个死了、下一个还没上）返回刚死的那个，没有就 -1。
+    int relayOnField(int team) const;
+    // 该队下一个要上场的球序号；没有下一个就 -1。
+    int relayNext(int team) const;
+    // 这个球是不是已经被淘汰（接力里死一次就永久退场）。
+    bool relayEliminated(int index) const;
+    // 第几场（从 1 开始）。
+    int relayRound() const;
+    // 过场剩余秒数；0 = 没有在等入场。带 team 的版本只问某一队。
+    float relayEntryCountdown() const;
+    float relayEntryCountdown(int team) const;
+    // 本场已经打了多少秒（90s 后开始 environment 伤害）。
+    float relayDuelSeconds() const;
+    // 当前每秒环境伤害；0 = 还没到 90s。
+    float relaySuddenDps() const;
+
     // 建 N 个 Body、挂技能、重置 HP。defs 的顺序就是球序号。
     // teams 和 defs 一一对应：同一个队号互为队友，队友之间不互相伤害；传空 = 每个球自成一队（自由混战）。
     // rng 用于初始偏角抖动（防僵局）。
@@ -484,6 +511,28 @@ private:
     // 把某个 fighter 随机丢到一个「站得住」的位置：在场地内、不压障碍、离 awayFrom 至少
     // minDist。找不到就原地不动（宁可没传送，也不能塞进墙里）。
     void teleportRandom(int victimIndex, Vec2 awayFrom, float minDist);
+
+    // ---- 接力（车轮战）----
+    // 把角色的技能挂到球上（setup 与接力入场共用）。attachTrails=false 只重置技能状态和
+    // 被动参数，不重复注册铺痕来源 —— TrailField 按来源上限计数，重复注册会被丢掉并刷警告。
+    void bindSkills(int index, const CharacterDef& def, const ContentPack& pack,
+                    bool attachTrails);
+    // 把一个还没上场的球放上场：重置 Fighter / Body、重新挂技能、给入场无敌。
+    void relayBeginEntry(int index);
+    // 死亡回调（applyDamage 里调）：记账、安排该队下一个入场。
+    void relayOnDeath(int index);
+    // 每步末尾：过场倒计时、入场、sudden death、判负。
+    void relayUpdate(float dt);
+    // 换人时清掉上一场双方技能留下的地面物与飞行物（随机事件保留）。
+    void relayClearField();
+    // 清掉死者施加给存活者的毒 / 定罪标记 / 减速。
+    void relayClearDebuffsFrom(int deadIndex);
+    // 结束整局：winnerTeam = -1 表示平局。
+    void relayFinish(int winnerTeam);
+    // 入场点：场地内、不压障碍、离 awayFrom 最远的候选点。
+    Vec2 pickEntryPos(float radius, Vec2 awayFrom);
+    // 该队场上那个球是否还活着。
+    bool relayOnFieldAlive(int team) const;
 
     // 拾取物的效果：复用技能那套 ModifierOp。目前只有 heal / shield / add_speed /
     // bounce_boost / cooldown_reset 有「到点立刻生效」的实现，其余 op 只解析不生效
@@ -602,6 +651,24 @@ private:
     Arena& arena_;
 
     std::unique_ptr<IMatchRule> rule_;
+    // 接力（车轮战）状态：enabled=false 时整块都不参与结算，普通对局零影响。
+    struct RelayState {
+        bool enabled = false;
+        int teamCount = 0;
+        std::vector<std::vector<int>> rosters;  // 队 -> 球序号（入场顺序）
+        std::vector<int> next;                 // 队 -> rosters 里的下一个下标
+        std::vector<int> onField;              // 队 -> 场上球序号，-1 = 无人
+        std::vector<int> remaining;            // 队 -> 未淘汰人数（含场上）
+        std::vector<float> entryLeft;          // 队 -> 距下一个入场还有多久
+        int round = 0;                         // 第几场（从 1 开始）
+        float duelElapsed = 0.0f;              // 本场计时（到多少秒开始环境伤害）
+        float suddenDps = 0.0f;                // 当前每秒环境伤害（0 = 还没开始）
+        bool duelLive = false;                 // 场上双方是否都活着（用来数「场」）
+    };
+    RelayState relay_;
+    bool eliminated_[kMaxFighters] = {};   // 接力：这个球已经被淘汰
+    float entryGuard_[kMaxFighters] = {};  // 入场无敌剩余秒数
+    const ContentPack* pack_ = nullptr;    // 入场要重新挂技能，得记住内容包
     // 定长表：上限见 kMaxFighters，实际数量是 count_。用定长而不是 vector 是为了
     // 不引入「SkillSystem 能不能 move」这种与玩法无关的约束。
     Fighter fighters_[kMaxFighters];

@@ -3,17 +3,17 @@
   "id": "vessel",
   "name": { "en": "Blood Vessel", "zh": "血管" },
   "desc": {
-    "en": "Fires a blood vessel at the nearest foe within 300 px. On hit the two orbs are locked together for 2.5 s while it drains 18 HP into you (9 healed back). Hitting nothing refunds half the cooldown.",
-    "zh": "朝 300 px 内最近的对手射出一根血管；咬住后两球被硬性连在一起 2.5 秒，期间把 18 点血吸进自己身上（回 9）。打空返还一半冷却。"
+    "en": "Fires a blood vessel at the nearest foe within 300 px. On hit the two orbs are locked together for 2.5 s while it drains 30 HP into you (15 healed back). Hitting nothing refunds half the cooldown.",
+    "zh": "朝 300 px 内最近的对手射出一根血管；咬住后两球被硬性连在一起 2.5 秒，期间把 30 点血吸进自己身上（回 15）。打空返还一半冷却。"
   },
-  "trigger": { "kind": "cooldown", "cooldown": 6.5 },
+  "trigger": { "kind": "cooldown", "cooldown": 5.5 },
   "vessel": {
     "castRange": 300.0,
     "speed": 1300.0,
     "radius": 16.0,
     "duration": 2.5,
-    "damage": 18.0,
-    "selfHeal": 9.0
+    "damage": 30.0,
+    "selfHeal": 15.0
   },
   "modifiers": [],
   "vfx": [],

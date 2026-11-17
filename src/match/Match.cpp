@@ -35,6 +35,22 @@ constexpr float kPackPickRadius = 14.0f;
 // 贯穿光束出手后，折线还留在画面上多久（秒）。纯表现：逻辑结算在出手那一步就做完了。
 constexpr float kBeamFlashSeconds = 0.18f;
 
+// ---- 接力（车轮战）----
+// 每场多少秒还没死人就开始双方环境伤害（这个模式不缩圈，只当防拖死兜底）。
+constexpr float kRelaySuddenDeathAt = 90.0f;
+// 环境伤害：起点 / 每档涨幅 / 升档间隔 / 上限（每秒）。
+constexpr float kRelaySuddenDpsStart = 2.0f;
+constexpr float kRelaySuddenDpsStep = 2.0f;
+constexpr float kRelaySuddenDpsEvery = 10.0f;
+constexpr float kRelaySuddenDpsMax = 20.0f;
+// 一方死了到下一个上场之间停多久（秒）。
+constexpr float kRelayEntryDelay = 1.0f;
+// 新球入场无敌时间（秒）与击杀后回血比例。
+constexpr float kRelayEntryGuard = 0.5f;
+constexpr float kRelayHealRatio = 0.12f;
+// 没上场的球停在这个点：Body 停用，不参与物理也不画。
+const Vec2 kRelayParkPos{-10000.0f, -10000.0f};
+
 // 日志用：拾取物吃到的 op 名字（内容调试时一眼能看出哪条事件在起作用）
 const char* opName(ModifierOp op) {
     switch (op) {
@@ -88,12 +104,91 @@ void Match::setRule(std::unique_ptr<IMatchRule> rule) {
     }
 }
 
+void Match::setRelayPlan(const std::vector<std::vector<int>>& rosters) {
+    relay_.rosters = rosters;
+    relay_.enabled = !rosters.empty();
+    if (!relay_.enabled) {
+        relay_.teamCount = 0;
+        relay_.next.clear();
+        relay_.onField.clear();
+        relay_.remaining.clear();
+        relay_.entryLeft.clear();
+        relay_.round = 0;
+        relay_.duelElapsed = 0.0f;
+        relay_.suddenDps = 0.0f;
+        relay_.duelLive = false;
+    }
+}
+
+bool Match::relayEnabled() const { return relay_.enabled; }
+
+int Match::relayRemaining(int team) const {
+    if (!relay_.enabled || team < 0 || team >= relay_.teamCount) {
+        return 0;
+    }
+    return relay_.remaining[static_cast<std::size_t>(team)];
+}
+
+int Match::relayOnField(int team) const {
+    if (!relay_.enabled || team < 0 || team >= relay_.teamCount) {
+        return -1;
+    }
+    return relay_.onField[static_cast<std::size_t>(team)];
+}
+
+int Match::relayNext(int team) const {
+    if (!relay_.enabled || team < 0 || team >= relay_.teamCount) {
+        return -1;
+    }
+    const std::vector<int>& roster = relay_.rosters[static_cast<std::size_t>(team)];
+    const int position = relay_.next[static_cast<std::size_t>(team)];
+    if (position < 0 || position >= static_cast<int>(roster.size())) {
+        return -1;
+    }
+    return roster[static_cast<std::size_t>(position)];
+}
+
+bool Match::relayEliminated(int index) const {
+    return relay_.enabled && index >= 0 && index < kMaxFighters && eliminated_[index];
+}
+
+int Match::relayRound() const { return relay_.enabled ? relay_.round : 0; }
+
+float Match::relayEntryCountdown() const {
+    float best = 0.0f;
+    for (std::size_t team = 0; team < relay_.entryLeft.size(); ++team) {
+        best = std::max(best, relay_.entryLeft[team]);
+    }
+    return best;
+}
+
+float Match::relayEntryCountdown(int team) const {
+    if (!relay_.enabled || team < 0 || team >= relay_.teamCount) {
+        return 0.0f;
+    }
+    return relay_.entryLeft[static_cast<std::size_t>(team)];
+}
+
+float Match::relayDuelSeconds() const {
+    return relay_.enabled ? relay_.duelElapsed : 0.0f;
+}
+
+float Match::relaySuddenDps() const {
+    return relay_.enabled ? relay_.suddenDps : 0.0f;
+}
+
+bool Match::relayOnFieldAlive(int team) const {
+    const int index = relayOnField(team);
+    return index >= 0 && index < count_ && fighters_[index].alive;
+}
+
 void Match::setup(const std::vector<const CharacterDef*>& defs,
                   const MapDef& map,
                   const ContentPack& pack,
                   Rng& rng,
                   const std::vector<int>& teams) {
     world_.clear();
+    pack_ = &pack;
     for (SkillSystem& skills : skills_) {
         skills.reset();
     }
@@ -111,6 +206,50 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         log::error("对局至少要 2 个球");
         count_ = 0;
         return;
+    }
+
+    // ---- 接力（车轮战）名单校验 ----
+    // 只支持 2 队；每个球必须恰好出现在一队里，否则退回普通对局（宁可不开，不要半套）。
+    if (relay_.enabled) {
+        bool ok = relay_.rosters.size() == 2;
+        std::vector<char> seen(static_cast<std::size_t>(count_), 0);
+        for (const std::vector<int>& roster : relay_.rosters) {
+            if (roster.empty()) {
+                ok = false;
+            }
+            for (int index : roster) {
+                if (index < 0 || index >= count_ ||
+                    seen[static_cast<std::size_t>(index)] != 0) {
+                    ok = false;
+                    break;
+                }
+                seen[static_cast<std::size_t>(index)] = 1;
+            }
+        }
+        for (int i = 0; i < count_; ++i) {
+            if (seen[static_cast<std::size_t>(i)] == 0) {
+                ok = false;
+            }
+        }
+        if (!ok) {
+            log::warn("接力名单无效（2 队、每个球恰好属于一队），退回普通对局");
+            relay_.enabled = false;
+            relay_.teamCount = 0;
+        }
+    }
+
+    // 接力：每个球属于哪队、哪些先停在存档位（每队第一个入场的球才真正上场）。
+    std::vector<int> relayTeamOf(static_cast<std::size_t>(count_), -1);
+    std::vector<char> relayParked(static_cast<std::size_t>(count_), 0);
+    if (relay_.enabled) {
+        for (int team = 0; team < static_cast<int>(relay_.rosters.size()); ++team) {
+            const std::vector<int>& roster = relay_.rosters[static_cast<std::size_t>(team)];
+            for (int index : roster) {
+                relayTeamOf[static_cast<std::size_t>(index)] = team;
+                relayParked[static_cast<std::size_t>(index)] = 1;
+            }
+            relayParked[static_cast<std::size_t>(roster[0])] = 0;
+        }
     }
 
     map_ = &map;
@@ -271,9 +410,24 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         }
     }
 
+    // 接力：只有每队第一个入场的球拿真出生点，其余先停到存档位（Body 停用，不开局就摆出来）。
+    if (relay_.enabled) {
+        for (int i = 0; i < count_; ++i) {
+            spawnPos[static_cast<std::size_t>(i)] = kRelayParkPos;
+        }
+        const int firstA = relay_.rosters[0][0];
+        const int firstB = relay_.rosters[1][0];
+        spawnPos[static_cast<std::size_t>(firstA)] =
+            pickEntryPos(defs[static_cast<std::size_t>(firstA)]->hitbox.radius, center);
+        spawnPos[static_cast<std::size_t>(firstB)] =
+            pickEntryPos(defs[static_cast<std::size_t>(firstB)]->hitbox.radius,
+                         spawnPos[static_cast<std::size_t>(firstA)]);
+    }
+
     for (int i = 0; i < count_; ++i) {
         const CharacterDef& def = *defs[static_cast<std::size_t>(i)];
         const Vec2 pos = spawnPos[static_cast<std::size_t>(i)];
+        const bool parked = relay_.enabled && relayParked[static_cast<std::size_t>(i)] != 0;
 
         // 一律朝场地中心出发：多球没有「左右」可言，往外飞就开局撞墙。
         // 再偏 ±kSpawnDirJitterDeg —— 原来的 ±4° 防僵局抖动已被它覆盖。
@@ -282,10 +436,14 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
             direction = Vec2{1.0f, 0.0f};
         }
         direction = rotated(direction, degToRad(spawnRng.range(-kSpawnDirJitterDeg, kSpawnDirJitterDeg)));
-        log::info("spawn #" + std::to_string(i) + " pos=(" +
-                  std::to_string(static_cast<int>(pos.x)) + "," +
-                  std::to_string(static_cast<int>(pos.y)) + ") dir=" +
-                  std::to_string(static_cast<int>(radToDeg(angleOf(direction)))) + "deg");
+        if (parked) {
+            log::info("relay: #" + std::to_string(i) + " (" + def.id + ") parked");
+        } else {
+            log::info("spawn #" + std::to_string(i) + " pos=(" +
+                      std::to_string(static_cast<int>(pos.x)) + "," +
+                      std::to_string(static_cast<int>(pos.y)) + ") dir=" +
+                      std::to_string(static_cast<int>(radToDeg(angleOf(direction)))) + "deg");
+        }
 
         Body body;
         body.pos = pos;
@@ -298,194 +456,58 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
         if (def.testTarget) {
             body.vel = Vec2{0.0f, 0.0f};
         }
+        if (parked) {
+            body.pos = kRelayParkPos;
+            body.vel = Vec2{0.0f, 0.0f};
+            body.active = false;
+        }
 
         const int bodyId = world_.addBody(body);
 
         Fighter& fighter = fighters_[i];
         fighter = Fighter{};
         fighter.bodyId = bodyId;
-        fighter.team = i < static_cast<int>(teams.size()) ? teams[static_cast<std::size_t>(i)] : i;
+        fighter.team = relay_.enabled
+                           ? relayTeamOf[static_cast<std::size_t>(i)]
+                           : (i < static_cast<int>(teams.size())
+                                  ? teams[static_cast<std::size_t>(i)]
+                                  : i);
         fighter.def = &def;
         fighter.hp = def.stats.maxHp;
         fighter.maxHp = def.stats.maxHp;
-        fighter.alive = true;
+        fighter.speedCap = def.stats.speedCap;
+        fighter.alive = !parked;
         fighter.baseRadius = def.hitbox.radius;
         fighter.testTarget = def.testTarget;
         fighter.homePos = pos;
         fighter.stepHpStart = fighter.hp;
 
-        std::vector<const SkillDef*> skillDefs;
-        for (const std::string& skillId : def.skills) {
-            const SkillDef* skill = pack.findSkill(skillId);
-            if (skill != nullptr) {
-                skillDefs.push_back(skill);
-            } else {
-                log::warn("角色 '" + def.id + "' 引用了不存在的技能: " + skillId);
-            }
-        }
-        skills_[i].attach(bodyId, skillDefs);
+        bindSkills(i, def, pack, true);
+    }
 
-        // 铺痕技能（冰面这类）：主被动都先挂上，主动的块由 cast 时补
-        for (const SkillDef* skill : skillDefs) {
-            if (skill == nullptr) {
-                continue;
-            }
-            if (skill->trail.enabled) {
-                trails_.attachSource(i, skill);
-                // 被动写的 trail 优先给同角色的光束当余辉规格（ADR-046）：
-                // 主动只管「几何」，被动只管「残留」。主动自己写了 trail 照样能用（老数据）。
-                if (skill->trigger.kind == TriggerKind::Passive && fighter.beamTrailSkill == nullptr) {
-                    fighter.beamTrailSkill = skill;
-                }
-            }
-            // 超速自爆（冰爆）：开局读一次参数
-            if (skill->burst.enabled) {
-                fighter.burst = skill->burst;
-                fighter.burstEnabled = true;
-                fighter.burstNext = skill->burst.threshold;
-                fighter.burstCd = 0.0f;
-            }
-            // 环绕小球（熔火环）：开局读一次参数，槽位先全部点亮
-            if (skill->orbit.enabled && !fighter.orbitEnabled) {
-                fighter.orbit = skill->orbit;
-                fighter.orbitEnabled = true;
-                fighter.orbitAngle = 0.0f;
-                fighter.orbCap = std::max(1, std::min(skill->orbit.count, kMaxOrbitSlots));
-                fighter.launchTimer = skill->orbit.launchInterval;
-                for (int slot = 0; slot < kMaxOrbitSlots; ++slot) {
-                    fighter.orbSpent[slot] = false;
-                    fighter.orbRespawn[slot] = 0.0f;
-                }
-            }
-            // 钩锁：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
-            if (skill->hook.enabled && !fighter.hookEnabled) {
-                fighter.hook = skill->hook;
-                fighter.hookEnabled = true;
-                fighter.hookSkill = skill;
-            }
-            // 血管：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
-            if (skill->vessel.enabled && !fighter.vesselEnabled) {
-                fighter.vessel = skill->vessel;
-                fighter.vesselEnabled = true;
-                fighter.vesselSkill = skill;
-            }
-            // 血包（血债）：开局读一次参数，血管吸完时按它掉包
-            if (skill->pack.enabled && !fighter.packEnabled) {
-                fighter.pack = skill->pack;
-                fighter.packEnabled = true;
-            }
-            // 腐蚀光环（被动）：开局读一次参数
-            if (skill->aura.enabled && !fighter.auraEnabled) {
-                fighter.aura = skill->aura;
-                fighter.auraEnabled = true;
-            }
-            // 落雷：开局读一次参数。被动款第一发从 interval 之后开始；主动款只等冷却，
-            // 预警由 castActiveBlock() 点着（ADR-045：审判把落雷改成主动）。
-            if (skill->strike.enabled && !fighter.strikeEnabled) {
-                fighter.strike = skill->strike;
-                fighter.strikeEnabled = true;
-                fighter.strikeSelfTimed = skill->trigger.kind != TriggerKind::Cooldown;
-                fighter.strikeTimer =
-                    fighter.strikeSelfTimed ? skill->strike.interval : 0.0f;
-                fighter.strikeWarnLeft = 0.0f;
-            }
-            // 定罪（被动款）：开局读一次参数，之后每步重挑最近的 targets 个对手
-            if (skill->mark.enabled && skill->trigger.kind == TriggerKind::Passive &&
-                !fighter.markEnabled) {
-                fighter.markDef = skill->mark;
-                fighter.markEnabled = true;
-            }
-            // 回旋镖：记下定义（接回来要按比例缩冷却）与参数
-            if (skill->boomerang.enabled && fighter.boomerangSkill == nullptr) {
-                fighter.boomerangSkill = skill;
-                fighter.boomerangSpec = skill->boomerang;
-            }
-            // 状态层（ADR-047）：光环主人身上读一次参数，有效层数上限也在这里定。
-            // 没写 status 时退回老行为：上限就是 aura.stackMax，没有 DoT / 增殖 / 溢出。
-            if (skill->status.enabled && !fighter.statusEnabled) {
-                fighter.status = skill->status;
-                fighter.statusEnabled = true;
-            }
-            // 疫爆：门槛判定在 Match 做，先记下半径与每层伤害
-            if (skill->detonate.enabled && !fighter.detonateEnabled) {
-                fighter.detonateSpec = skill->detonate;
-                fighter.detonateEnabled = true;
-            }
-            // 铺场（ADR-049）：定时钉刺
-            if (skill->patch.enabled && !fighter.patchEnabled) {
-                fighter.patch = skill->patch;
-                fighter.patchEnabled = true;
-                fighter.patchTimer = std::max(0.0f, skill->patch.interval);
-            }
-            // 形态（ADR-050）：距离驱动的贴身形态
-            if (skill->stance.enabled && !fighter.stanceEnabled) {
-                fighter.stance = skill->stance;
-                fighter.stanceEnabled = true;
-                fighter.stanceTick = 0.0f;
-            }
-            // 撞墙剥落（ADR-048）：记下带 hazardOnWall 的那个被动，撞墙事件里要用
-            if (!skill->hazardOnWall.empty() && fighter.wallHazardSkill == nullptr) {
-                fighter.wallHazardSkill = skill;
-            }
+    // 接力状态初始化：每队第 0 个已经在场上，剩下的等轮换。
+    if (relay_.enabled) {
+        relay_.teamCount = static_cast<int>(relay_.rosters.size());
+        relay_.next.assign(static_cast<std::size_t>(relay_.teamCount), 1);
+        relay_.onField.assign(static_cast<std::size_t>(relay_.teamCount), -1);
+        relay_.remaining.assign(static_cast<std::size_t>(relay_.teamCount), 0);
+        relay_.entryLeft.assign(static_cast<std::size_t>(relay_.teamCount), 0.0f);
+        for (int team = 0; team < relay_.teamCount; ++team) {
+            relay_.remaining[static_cast<std::size_t>(team)] =
+                static_cast<int>(relay_.rosters[static_cast<std::size_t>(team)].size());
+            relay_.onField[static_cast<std::size_t>(team)] =
+                relay_.rosters[static_cast<std::size_t>(team)][0];
         }
-
-        // 毒层的有效上限：有 status 用它，没有就退回光环自己的 stackMax（老内容照旧）
-        if (fighter.statusEnabled) {
-            fighter.statusCap = std::max(1, fighter.status.stackMax);
-        } else if (fighter.auraEnabled) {
-            fighter.statusCap = std::max(1, fighter.aura.stackMax);
-        } else {
-            fighter.statusCap = 0;
+        relay_.round = 1;
+        relay_.duelElapsed = 0.0f;
+        relay_.suddenDps = 0.0f;
+        relay_.duelLive = true;
+        for (int i = 0; i < kMaxFighters; ++i) {
+            eliminated_[i] = false;
+            entryGuard_[i] = 0.0f;
         }
-
-        // 被动技能在开局读一次：贯穿、引力井都靠这几个数，之后每步只看状态
-        for (const SkillDef* skill : skillDefs) {
-            if (skill == nullptr || skill->trigger.kind != TriggerKind::Passive) {
-                continue;
-            }
-            for (const ModifierDef& modifier : skill->modifiers) {
-                if (modifier.op == ModifierOp::WallGain) {
-                    // 撞墙增值：钳到 [0, 0.5] —— 再大一圈墙就能把球顶到速度上限
-                    fighter.wallGain = clampf(modifier.value, 0.0f, 0.5f);
-                    continue;
-                }
-                if (modifier.op == ModifierOp::Lifesteal) {
-                    // 血债：常驻吸血，按窗口封顶（cap = 0 表示不封顶）
-                    fighter.lifestealPct = clampf(modifier.value, 0.0f, 1.0f);
-                    fighter.lifestealCap = clampf(modifier.cap, 0.0f, 1.0f);
-                    fighter.lifestealCapWindow = std::max(0.1f, modifier.capWindow);
-                    fighter.lifestealWindow = 0.0f;
-                    fighter.lifestealHealed = 0.0f;
-                    continue;
-                }
-                if (modifier.op != ModifierOp::Pierce) {
-                    continue;
-                }
-                fighter.pierce.damage = modifier.value;
-                fighter.pierce.minSpeed = modifier.minSpeed;
-                fighter.pierce.push = modifier.push;
-            }
-            if (skill->gravity.enabled) {
-                fighter.gravity.range = skill->gravity.range;
-                fighter.gravity.rangeMax = skill->gravity.rangeMax;
-                fighter.gravity.growthSeconds = skill->gravity.growthSeconds;
-                fighter.gravity.accel = skill->gravity.accel;
-                fighter.gravity.coreFactor = skill->gravity.coreFactor;
-                fighter.gravity.damage = skill->gravity.damage;
-                fighter.gravity.damageMax = skill->gravity.damageMax;
-                fighter.gravity.dpsEdge = skill->gravity.dpsEdge;
-                fighter.gravity.dpsCenter = skill->gravity.dpsCenter;
-                fighter.gravity.tickInterval = skill->gravity.tickInterval;
-                fighter.gravity.teleportGuard = skill->gravity.teleportGuard;
-                fighter.gravity.teleportMinDist = skill->gravity.teleportMinDist;
-            }
-            if (skill->chaos.enabled) {
-                // 混沌碰撞：碰撞之后把自己的速度旋转 ±chaosDeg（ADR-044）
-                fighter.chaosDeg = clampf(skill->chaos.jitterDeg, 0.0f, 45.0f);
-                fighter.chaosWall = skill->chaos.affectWall && fighter.chaosDeg > 0.0f;
-                fighter.chaosBall = skill->chaos.affectBall && fighter.chaosDeg > 0.0f;
-            }
-        }
+        log::info("relay: " + std::to_string(relay_.teamCount) + " teams, " +
+                  std::to_string(count_) + " orbs (no shrink)");
     }
 
     elapsed_ = 0.0f;
@@ -497,6 +519,187 @@ void Match::setup(const std::vector<const CharacterDef*>& defs,
     patches_.clear();
     if (rule_) {
         rule_->reset();
+    }
+}
+
+void Match::bindSkills(int index, const CharacterDef& def, const ContentPack& pack,
+                       bool attachTrails) {
+    Fighter& fighter = fighters_[index];
+    const int bodyId = fighter.bodyId;
+
+    std::vector<const SkillDef*> skillDefs;
+    for (const std::string& skillId : def.skills) {
+        const SkillDef* skill = pack.findSkill(skillId);
+        if (skill != nullptr) {
+            skillDefs.push_back(skill);
+        } else {
+            log::warn("角色 '" + def.id + "' 引用了不存在的技能: " + skillId);
+        }
+    }
+    skills_[index].attach(bodyId, skillDefs);
+
+    // 铺痕技能（冰面这类）：主被动都先挂上，主动的块由 cast 时补
+    for (const SkillDef* skill : skillDefs) {
+        if (skill == nullptr) {
+            continue;
+        }
+        if (skill->trail.enabled) {
+                if (attachTrails) {
+                    trails_.attachSource(index, skill);
+                }
+            // 被动写的 trail 优先给同角色的光束当余辉规格（ADR-046）：
+            // 主动只管「几何」，被动只管「残留」。主动自己写了 trail 照样能用（老数据）。
+            if (skill->trigger.kind == TriggerKind::Passive && fighter.beamTrailSkill == nullptr) {
+                fighter.beamTrailSkill = skill;
+            }
+        }
+        // 超速自爆（冰爆）：开局读一次参数
+        if (skill->burst.enabled) {
+            fighter.burst = skill->burst;
+            fighter.burstEnabled = true;
+            fighter.burstNext = skill->burst.threshold;
+            fighter.burstCd = 0.0f;
+        }
+        // 环绕小球（熔火环）：开局读一次参数，槽位先全部点亮
+        if (skill->orbit.enabled && !fighter.orbitEnabled) {
+            fighter.orbit = skill->orbit;
+            fighter.orbitEnabled = true;
+            fighter.orbitAngle = 0.0f;
+            fighter.orbCap = std::max(1, std::min(skill->orbit.count, kMaxOrbitSlots));
+            fighter.launchTimer = skill->orbit.launchInterval;
+            for (int slot = 0; slot < kMaxOrbitSlots; ++slot) {
+                fighter.orbSpent[slot] = false;
+                fighter.orbRespawn[slot] = 0.0f;
+            }
+        }
+        // 钩锁：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
+        if (skill->hook.enabled && !fighter.hookEnabled) {
+            fighter.hook = skill->hook;
+            fighter.hookEnabled = true;
+            fighter.hookSkill = skill;
+        }
+        // 血管：开局读一次参数；记下技能定义 —— 打空时要按比例缩短它的冷却
+        if (skill->vessel.enabled && !fighter.vesselEnabled) {
+            fighter.vessel = skill->vessel;
+            fighter.vesselEnabled = true;
+            fighter.vesselSkill = skill;
+        }
+        // 血包（血债）：开局读一次参数，血管吸完时按它掉包
+        if (skill->pack.enabled && !fighter.packEnabled) {
+            fighter.pack = skill->pack;
+            fighter.packEnabled = true;
+        }
+        // 腐蚀光环（被动）：开局读一次参数
+        if (skill->aura.enabled && !fighter.auraEnabled) {
+            fighter.aura = skill->aura;
+            fighter.auraEnabled = true;
+        }
+        // 落雷：开局读一次参数。被动款第一发从 interval 之后开始；主动款只等冷却，
+        // 预警由 castActiveBlock() 点着（ADR-045：审判把落雷改成主动）。
+        if (skill->strike.enabled && !fighter.strikeEnabled) {
+            fighter.strike = skill->strike;
+            fighter.strikeEnabled = true;
+            fighter.strikeSelfTimed = skill->trigger.kind != TriggerKind::Cooldown;
+            fighter.strikeTimer =
+                fighter.strikeSelfTimed ? skill->strike.interval : 0.0f;
+            fighter.strikeWarnLeft = 0.0f;
+        }
+        // 定罪（被动款）：开局读一次参数，之后每步重挑最近的 targets 个对手
+        if (skill->mark.enabled && skill->trigger.kind == TriggerKind::Passive &&
+            !fighter.markEnabled) {
+            fighter.markDef = skill->mark;
+            fighter.markEnabled = true;
+        }
+        // 回旋镖：记下定义（接回来要按比例缩冷却）与参数
+        if (skill->boomerang.enabled && fighter.boomerangSkill == nullptr) {
+            fighter.boomerangSkill = skill;
+            fighter.boomerangSpec = skill->boomerang;
+        }
+        // 状态层（ADR-047）：光环主人身上读一次参数，有效层数上限也在这里定。
+        // 没写 status 时退回老行为：上限就是 aura.stackMax，没有 DoT / 增殖 / 溢出。
+        if (skill->status.enabled && !fighter.statusEnabled) {
+            fighter.status = skill->status;
+            fighter.statusEnabled = true;
+        }
+        // 疫爆：门槛判定在 Match 做，先记下半径与每层伤害
+        if (skill->detonate.enabled && !fighter.detonateEnabled) {
+            fighter.detonateSpec = skill->detonate;
+            fighter.detonateEnabled = true;
+        }
+        // 铺场（ADR-049）：定时钉刺
+        if (skill->patch.enabled && !fighter.patchEnabled) {
+            fighter.patch = skill->patch;
+            fighter.patchEnabled = true;
+            fighter.patchTimer = std::max(0.0f, skill->patch.interval);
+        }
+        // 形态（ADR-050）：距离驱动的贴身形态
+        if (skill->stance.enabled && !fighter.stanceEnabled) {
+            fighter.stance = skill->stance;
+            fighter.stanceEnabled = true;
+            fighter.stanceTick = 0.0f;
+        }
+        // 撞墙剥落（ADR-048）：记下带 hazardOnWall 的那个被动，撞墙事件里要用
+        if (!skill->hazardOnWall.empty() && fighter.wallHazardSkill == nullptr) {
+            fighter.wallHazardSkill = skill;
+        }
+    }
+
+    // 毒层的有效上限：有 status 用它，没有就退回光环自己的 stackMax（老内容照旧）
+    if (fighter.statusEnabled) {
+        fighter.statusCap = std::max(1, fighter.status.stackMax);
+    } else if (fighter.auraEnabled) {
+        fighter.statusCap = std::max(1, fighter.aura.stackMax);
+    } else {
+        fighter.statusCap = 0;
+    }
+
+    // 被动技能在开局读一次：贯穿、引力井都靠这几个数，之后每步只看状态
+    for (const SkillDef* skill : skillDefs) {
+        if (skill == nullptr || skill->trigger.kind != TriggerKind::Passive) {
+            continue;
+        }
+        for (const ModifierDef& modifier : skill->modifiers) {
+            if (modifier.op == ModifierOp::WallGain) {
+                // 撞墙增值：钳到 [-0.5, 0.5] —— 正数撞墙加速，负数撞墙掉速（巨像的硬壁）
+                fighter.wallGain = clampf(modifier.value, -0.5f, 0.5f);
+                continue;
+            }
+            if (modifier.op == ModifierOp::Lifesteal) {
+                // 血债：常驻吸血，按窗口封顶（cap = 0 表示不封顶）
+                fighter.lifestealPct = clampf(modifier.value, 0.0f, 1.0f);
+                fighter.lifestealCap = clampf(modifier.cap, 0.0f, 1.0f);
+                fighter.lifestealCapWindow = std::max(0.1f, modifier.capWindow);
+                fighter.lifestealWindow = 0.0f;
+                fighter.lifestealHealed = 0.0f;
+                continue;
+            }
+            if (modifier.op != ModifierOp::Pierce) {
+                continue;
+            }
+            fighter.pierce.damage = modifier.value;
+            fighter.pierce.minSpeed = modifier.minSpeed;
+            fighter.pierce.push = modifier.push;
+        }
+        if (skill->gravity.enabled) {
+            fighter.gravity.range = skill->gravity.range;
+            fighter.gravity.rangeMax = skill->gravity.rangeMax;
+            fighter.gravity.growthSeconds = skill->gravity.growthSeconds;
+            fighter.gravity.accel = skill->gravity.accel;
+            fighter.gravity.coreFactor = skill->gravity.coreFactor;
+            fighter.gravity.damage = skill->gravity.damage;
+            fighter.gravity.damageMax = skill->gravity.damageMax;
+            fighter.gravity.dpsEdge = skill->gravity.dpsEdge;
+            fighter.gravity.dpsCenter = skill->gravity.dpsCenter;
+            fighter.gravity.tickInterval = skill->gravity.tickInterval;
+            fighter.gravity.teleportGuard = skill->gravity.teleportGuard;
+            fighter.gravity.teleportMinDist = skill->gravity.teleportMinDist;
+        }
+        if (skill->chaos.enabled) {
+            // 混沌碰撞：碰撞之后把自己的速度旋转 ±chaosDeg（ADR-044）
+            fighter.chaosDeg = clampf(skill->chaos.jitterDeg, 0.0f, 45.0f);
+            fighter.chaosWall = skill->chaos.affectWall && fighter.chaosDeg > 0.0f;
+            fighter.chaosBall = skill->chaos.affectBall && fighter.chaosDeg > 0.0f;
+        }
     }
 }
 
@@ -538,6 +741,22 @@ void Match::reset() {
     for (Fighter& fighter : fighters_) {
         fighter = Fighter{};
     }
+    // 接力状态清空（名单本身保留，setup() 会重新排）。这里把 enabled 一起关掉：
+    // 不清的话 reset() 之后若直接 update()，relayUpdate() 会去索引已经清空的数组。
+    relay_.enabled = false;
+    relay_.rosters.clear();
+    relay_.next.clear();
+    relay_.onField.clear();
+    relay_.remaining.clear();
+    relay_.entryLeft.clear();
+    relay_.round = 0;
+    relay_.duelElapsed = 0.0f;
+    relay_.suddenDps = 0.0f;
+    relay_.duelLive = false;
+    for (int i = 0; i < kMaxFighters; ++i) {
+        eliminated_[i] = false;
+        entryGuard_[i] = 0.0f;
+    }
     if (rule_) {
         rule_->reset();
     }
@@ -549,6 +768,13 @@ void Match::update(float dt) {
     }
 
     elapsed_ += dt;
+
+    // 接力入场无敌（0.5s）：只在这个模式里有值，普通对局全是 0。
+    for (int i = 0; i < count_; ++i) {
+        if (entryGuard_[i] > 0.0f) {
+            entryGuard_[i] = std::max(0.0f, entryGuard_[i] - dt);
+        }
+    }
 
     // 光束折线的余亮时间（纯表现）：出手那一步刚写满，这里每步往下掉。
     for (Fighter& fighter : fighters_) {
@@ -822,27 +1048,33 @@ void Match::update(float dt) {
         bodies[i]->wallBounceBoost = fighter.wallBounceLeft > 0.0f ? fighter.wallBounceBoost : 0.0f;
         // 撞墙增值是常驻被动：活着就写进 Body，死了清零（不给尸体加速）
         bodies[i]->wallGain = fighter.alive ? fighter.wallGain : 0.0f;
+        // 角色速度上限：活着才生效；0 = 不限
+        bodies[i]->speedCap = fighter.alive ? fighter.speedCap : 0.0f;
     }
 
-    zone_.update(dt, stall_.lullSeconds());
-    // 场地缩到装不下最大的两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
-    // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
-    const Rect field = arena_.bounds();
-    float biggestRadius = 0.0f;
-    float secondRadius = 0.0f;
-    for (int i = 0; i < count_; ++i) {
-        const float radius = bodies[i]->radius;
-        if (radius > biggestRadius) {
-            secondRadius = biggestRadius;
-            biggestRadius = radius;
-        } else if (radius > secondRadius) {
-            secondRadius = radius;
+    // 接力（车轮战）：不缩圈。这个模式的节奏靠「打死才算」+ 90s 后的环境伤害兜底，
+    // 场地尺寸开局定死（ADR：缩圈会让每场一开始就处在压缩场地里，还会误触发 finishByHp）。
+    if (!relay_.enabled) {
+        zone_.update(dt, stall_.lullSeconds());
+        // 场地缩到装不下最大的两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
+        // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
+        const Rect field = arena_.bounds();
+        float biggestRadius = 0.0f;
+        float secondRadius = 0.0f;
+        for (int i = 0; i < count_; ++i) {
+            const float radius = bodies[i]->radius;
+            if (radius > biggestRadius) {
+                secondRadius = biggestRadius;
+                biggestRadius = radius;
+            } else if (radius > secondRadius) {
+                secondRadius = radius;
+            }
         }
-    }
-    const float need = biggestRadius + secondRadius;
-    if (field.w < need || field.h < need) {
-        finishByHp();
-        return;
+        const float need = biggestRadius + secondRadius;
+        if (field.w < need || field.h < need) {
+            finishByHp();
+            return;
+        }
     }
 
     // 地图随机事件：位置抽样和阶段推进都在 HazardSystem 里，效果在这里统一结算。
@@ -1282,6 +1514,13 @@ void Match::update(float dt) {
         if (healed > 0.0f) {
             fighter.healedTotal += healed;
         }
+    }
+
+    // 接力不走 HpRule：它只看「场上还活着几个」，会把「场上只剩一个、但替补还在等入场」
+    // 误判成整局结束。接力的胜负由 relayUpdate() 按「名单是否耗尽」判。
+    if (relay_.enabled) {
+        relayUpdate(dt);
+        return;
     }
 
     std::vector<FightStatus> status(static_cast<std::size_t>(count_));
@@ -2011,6 +2250,10 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
         if (skills_[i].invulnerable()) {
             return;
         }
+        // 接力入场无敌：刚上场的 0.5s 内不吃任何伤害（连环境伤害也不吃）
+        if (entryGuard_[i] > 0.0f) {
+            return;
+        }
         // 测试靶（ADR-043）：不吃环境伤害（缩圈 / 随机事件 / 压碎），技能和撞击照打
         if (fighter.testTarget && source == DamageSource::Environment) {
             return;
@@ -2130,6 +2373,12 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
 
             log::info("fighter " + std::to_string(i) + " died at " +
                       std::to_string(static_cast<int>(elapsed_)) + "s");
+
+            // 接力：退场记账，并安排该队下一个入场（1s 过场）。真正的清场/回血/判负
+            // 在步末的 relayUpdate() 里做，避免同一步里两球互死时只结算一半。
+            if (relay_.enabled) {
+                relayOnDeath(i);
+            }
         }
         return;
     }
@@ -2192,6 +2441,10 @@ void Match::teleportRandom(int victimIndex, Vec2 awayFrom, float minDist) {
 }
 
 void Match::finishByHp() {
+    if (relay_.enabled) {
+        // 接力不缩圈，这条按 HP 判整局的路不该被走到；万一走了也不能让它结束整局。
+        return;
+    }
     if (phase_ != MatchPhase::Fighting) {
         return;
     }
@@ -3800,10 +4053,14 @@ void Match::updateStrike(int index, float dt, Body* bodies[]) {
     }
 
     if (me.strikeWarnLeft > 0.0f) {
-        me.strikeWarnLeft = std::max(0.0f, me.strikeWarnLeft - dt);
-        if (me.strike.follow) {
+        // 跟进只在亮圈后的前 followSeconds 秒内有效（0 = 整段预警都跟着，必砸在落脚点）；
+        // 之后预警圈钉在最后位置，对手能跑出去。用「已亮多久」判断，换人 / 连发都不用重置。
+        const float followElapsed = std::max(0.0f, me.strike.warnTime - me.strikeWarnLeft);
+        if (me.strike.follow && (me.strike.followSeconds <= 0.0f ||
+                                 followElapsed < me.strike.followSeconds)) {
             me.strikePos = bodies[foe]->pos;
         }
+        me.strikeWarnLeft = std::max(0.0f, me.strikeWarnLeft - dt);
         if (me.strikeWarnLeft <= 0.0f) {
             for (int j = 0; j < count_; ++j) {
                 if (j == index || !fighters_[j].alive || fighters_[j].team == me.team) {
@@ -3844,6 +4101,356 @@ void Match::updateStrike(int index, float dt, Body* bodies[]) {
     me.strikeWarnLeft = me.strike.warnTime;
     log::info("judgment warn: fighter " + std::to_string(index) + " at " +
               std::to_string(static_cast<int>(elapsed_)) + "s");
+}
+
+// ---- 接力（车轮战）----
+
+Vec2 Match::pickEntryPos(float radius, Vec2 awayFrom) {
+    const Rect field = arena_.bounds();
+    if (field.w <= radius * 2.0f || field.h <= radius * 2.0f) {
+        return field.center();
+    }
+    const auto blocked = [this](Vec2 point, float r) {
+        for (const Obstacle& obstacle : arena_.obstacles()) {
+            if (obstacle.shape == ObstacleShape::Circle) {
+                if (lengthOf(point - obstacle.pos) < r + obstacle.radius) {
+                    return true;
+                }
+                continue;
+            }
+            const Rect rect = obstacle.rect();
+            const Vec2 closest{clampf(point.x, rect.left(), rect.right()),
+                               clampf(point.y, rect.top(), rect.bottom())};
+            if (lengthOf(point - closest) < r) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    Rng& rng = rngRef();
+    Vec2 best = field.center();
+    float bestDist = -1.0f;
+    // 拒绝采样 48 次，留「离对手最远」的那个合法点；全不合格就退回场地中心。
+    for (int attempt = 0; attempt < 48; ++attempt) {
+        const Vec2 point{rng.range(field.left() + radius, field.right() - radius),
+                         rng.range(field.top() + radius, field.bottom() - radius)};
+        if (!arena_.contains(point, radius) || blocked(point, radius)) {
+            continue;
+        }
+        const float dist = lengthSq(point - awayFrom);
+        if (dist > bestDist) {
+            bestDist = dist;
+            best = point;
+        }
+    }
+    return best;
+}
+
+void Match::relayBeginEntry(int index) {
+    if (!relay_.enabled || index < 0 || index >= count_ || pack_ == nullptr) {
+        return;
+    }
+    Fighter& fighter = fighters_[index];
+    const CharacterDef* def = fighter.def;
+    if (def == nullptr) {
+        return;
+    }
+    Body* body = world_.body(fighter.bodyId);
+    if (body == nullptr) {
+        return;
+    }
+    const int team = fighter.team;
+    if (team < 0 || team >= relay_.teamCount) {
+        return;
+    }
+
+    // 入场点：离对手最远的合法位置。对手不在场（过场 / 双方同时换人）就按场地中心找。
+    Vec2 awayFrom = arena_.bounds().center();
+    for (int other = 0; other < relay_.teamCount; ++other) {
+        if (other == team || !relayOnFieldAlive(other)) {
+            continue;
+        }
+        const Body* foeBody = world_.body(fighters_[relayOnField(other)].bodyId);
+        if (foeBody != nullptr) {
+            awayFrom = foeBody->pos;
+        }
+    }
+    const Vec2 spawn = pickEntryPos(def->hitbox.radius, awayFrom);
+
+    // 完整重置：上一场留下的护盾/毒/标记/冰冻/冷却/连击都不带进来（HP 由调用方决定）。
+    const int bodyId = fighter.bodyId;
+    fighter = Fighter{};
+    fighter.bodyId = bodyId;
+    fighter.team = team;
+    fighter.def = def;
+    fighter.hp = def->stats.maxHp;
+    fighter.maxHp = def->stats.maxHp;
+    fighter.alive = true;
+    fighter.baseRadius = def->hitbox.radius;
+    fighter.testTarget = def->testTarget;
+    fighter.homePos = spawn;
+    fighter.stepHpStart = fighter.hp;
+    bindSkills(index, *def, *pack_, false);
+    // 入场是从存档位瞬移过来的：铺痕来源必须忘掉旧位置，否则这一步会被当成走了 ~10000 px。
+    trails_.reseed(index);
+
+    const Vec2 center = arena_.bounds().center();
+    Vec2 direction = normalized(center - spawn);
+    if (lengthSq(direction) < 0.5f) {
+        direction = Vec2{1.0f, 0.0f};
+    }
+
+    body->pos = spawn;
+    body->vel = def->testTarget ? Vec2{0.0f, 0.0f} : direction * def->stats.startSpeed;
+    body->force = Vec2{0.0f, 0.0f};
+    body->radius = def->hitbox.radius;
+    body->mass = def->stats.mass;
+    body->invMass = body->mass > 0.0f ? 1.0f / body->mass : 0.0f;
+    body->restitution = def->stats.restitution;
+    body->ghost = def->hitbox.ghost;
+    body->wallBounceBoost = 0.0f;
+    body->wallGain = 0.0f;
+    body->speedCap = def->stats.speedCap;
+    body->speedScale = 1.0f;
+    body->phasePush = 0.0f;
+    body->active = true;
+
+    entryGuard_[index] = kRelayEntryGuard;
+    relay_.onField[static_cast<std::size_t>(team)] = index;
+    relay_.entryLeft[static_cast<std::size_t>(team)] = 0.0f;
+    log::info("relay: fighter " + std::to_string(index) + " enters (team " +
+              std::to_string(team) + ", round " + std::to_string(relay_.round) + ")");
+}
+
+void Match::relayOnDeath(int index) {
+    if (!relay_.enabled || index < 0 || index >= count_ || eliminated_[index]) {
+        return;
+    }
+    eliminated_[index] = true;
+    const int team = fighters_[index].team;
+    if (team < 0 || team >= relay_.teamCount) {
+        return;
+    }
+    if (relay_.remaining[static_cast<std::size_t>(team)] > 0) {
+        relay_.remaining[static_cast<std::size_t>(team)] -= 1;
+    }
+    if (relay_.remaining[static_cast<std::size_t>(team)] > 0 &&
+        relay_.next[static_cast<std::size_t>(team)] <
+            static_cast<int>(relay_.rosters[static_cast<std::size_t>(team)].size())) {
+        relay_.entryLeft[static_cast<std::size_t>(team)] = kRelayEntryDelay;
+    }
+    log::info("relay: fighter " + std::to_string(index) + " eliminated, team " +
+              std::to_string(team) + " has " +
+              std::to_string(relay_.remaining[static_cast<std::size_t>(team)]) + " left");
+}
+
+void Match::relayUpdate(float dt) {
+    if (!relay_.enabled || phase_ != MatchPhase::Fighting) {
+        return;
+    }
+
+    const bool alive0 = relayOnFieldAlive(0);
+    const bool alive1 = relayOnFieldAlive(1);
+    const bool both = alive0 && alive1;
+
+    if (both) {
+        if (!relay_.duelLive) {
+            // 新的一场：场次 +1，90s 倒计时和突发伤害都重置。
+            relay_.duelLive = true;
+            relay_.round += 1;
+            relay_.duelElapsed = 0.0f;
+            relay_.suddenDps = 0.0f;
+        }
+        relay_.duelElapsed += dt;
+        if (relay_.duelElapsed > kRelaySuddenDeathAt) {
+            const float steps =
+                std::floor((relay_.duelElapsed - kRelaySuddenDeathAt) / kRelaySuddenDpsEvery);
+            const float nextDps =
+                std::min(kRelaySuddenDpsMax, kRelaySuddenDpsStart + steps * kRelaySuddenDpsStep);
+            if (relay_.suddenDps <= 0.0f) {
+                log::info("relay: sudden death on (round " + std::to_string(relay_.round) + ", " +
+                          std::to_string(static_cast<int>(nextDps)) + " dps)");
+            }
+            relay_.suddenDps = nextDps;
+            for (int team = 0; team < relay_.teamCount; ++team) {
+                const int index = relayOnField(team);
+                if (index < 0) {
+                    continue;
+                }
+                applyDamage(fighters_[index].bodyId, relay_.suddenDps * dt, false,
+                            DamageSource::Environment);
+            }
+        }
+    } else if (relay_.duelLive) {
+        // 本场结束：只结算一次 —— 唯一存活者回 12%，然后清掉上一场双方技能留下的东西。
+        relay_.duelLive = false;
+        relay_.suddenDps = 0.0f;  // 过场里别继续报 SUDDEN DEATH
+        int survivor = -1;
+        int survivors = 0;
+        for (int team = 0; team < relay_.teamCount; ++team) {
+            if (relayOnFieldAlive(team)) {
+                survivor = team;
+                ++survivors;
+            }
+        }
+        if (survivors == 1 && survivor >= 0) {
+            const int index = relayOnField(survivor);
+            Fighter& fighter = fighters_[index];
+            const float heal = fighter.maxHp * kRelayHealRatio;
+            fighter.hp = std::min(fighter.maxHp, fighter.hp + heal);
+            log::info("relay: fighter " + std::to_string(index) + " survives with " +
+                      std::to_string(static_cast<int>(fighter.hp)) + " hp (+" +
+                      std::to_string(static_cast<int>(heal)) + ")");
+        }
+        relayClearField();
+        for (int team = 0; team < relay_.teamCount; ++team) {
+            const int dead = relayOnField(team);
+            if (dead >= 0 && !fighters_[dead].alive) {
+                relayClearDebuffsFrom(dead);
+            }
+        }
+    }
+
+    // 过场倒计时：到点把该队下一个放上场。
+    for (int team = 0; team < relay_.teamCount; ++team) {
+        float& left = relay_.entryLeft[static_cast<std::size_t>(team)];
+        if (left <= 0.0f) {
+            continue;
+        }
+        left -= dt;
+        if (left > 0.0f) {
+            continue;
+        }
+        left = 0.0f;
+        if (relay_.next[static_cast<std::size_t>(team)] >=
+            static_cast<int>(relay_.rosters[static_cast<std::size_t>(team)].size())) {
+            continue;
+        }
+        const int index =
+            relay_.rosters[static_cast<std::size_t>(team)]
+                          [static_cast<std::size_t>(relay_.next[static_cast<std::size_t>(team)])];
+        relay_.next[static_cast<std::size_t>(team)] += 1;
+        relayBeginEntry(index);
+    }
+
+    // 判负：名单耗尽就算败。剩两队以上（正常只有两队）继续打。
+    int liveTeams = 0;
+    int winner = -1;
+    for (int team = 0; team < relay_.teamCount; ++team) {
+        if (relay_.remaining[static_cast<std::size_t>(team)] > 0) {
+            ++liveTeams;
+            winner = team;
+        }
+    }
+    if (liveTeams <= 1) {
+        relayFinish(liveTeams == 1 ? winner : -1);
+    }
+}
+
+void Match::relayClearField() {
+    // 石柱是 arena 里的动态障碍，要逐条拆（不能 clearObstacles，那会把地图障碍一起清了）。
+    for (const Pillar& pillar : pillars_) {
+        arena_.removeObstacle(pillar.obstacleId);
+    }
+    pillars_.clear();
+    fields_.clear();
+    patches_.clear();
+    mines_.clear();
+    packs_.clear();
+    plateShots_.clear();
+    missileZones_.clear();
+    meteors_.clear();
+    trails_.reset();  // 保留铺痕来源，只清掉地上的痕迹
+    pendingHits_.clear();
+    pendingHeals_.clear();
+
+    // 还在飞的技能：钩锁 / 血管 / 回旋镖 / 落雷预警 / 光束。血管和钩锁可能给两个球
+    // 开过「互相透明」，拆之前先恢复，否则下一场这两个 body 会直接穿过去。
+    for (int i = 0; i < count_; ++i) {
+        Fighter& fighter = fighters_[i];
+        if (fighter.hookTethered && fighter.hookTarget >= 0 && fighter.hookTarget < count_ &&
+            fighters_[fighter.hookTarget].bodyId >= 0) {
+            world_.ignorePair(fighter.bodyId, fighters_[fighter.hookTarget].bodyId, false);
+        }
+        if (fighter.vesselLinked && fighter.vesselTarget >= 0 && fighter.vesselTarget < count_ &&
+            fighters_[fighter.vesselTarget].bodyId >= 0) {
+            world_.ignorePair(fighter.bodyId, fighters_[fighter.vesselTarget].bodyId, false);
+        }
+        fighter.hookFlying = false;
+        fighter.hookTethered = false;
+        fighter.hookTarget = -1;
+        fighter.hookFlightLeft = 0.0f;
+        fighter.vesselFlying = false;
+        fighter.vesselLinked = false;
+        fighter.vesselTarget = -1;
+        fighter.vesselFlightLeft = 0.0f;
+        fighter.boomerangActive = false;
+        fighter.strikeWarnLeft = 0.0f;
+        fighter.beamLeft = 0.0f;
+        fighter.beamPointCount = 0;
+    }
+}
+
+void Match::relayClearDebuffsFrom(int deadIndex) {
+    if (deadIndex < 0) {
+        return;
+    }
+    for (int i = 0; i < count_; ++i) {
+        if (i == deadIndex) {
+            continue;
+        }
+        Fighter& fighter = fighters_[i];
+        if (fighter.poisonBy == deadIndex) {
+            fighter.poisonStacks = 0;
+            fighter.poisonBy = -1;
+            fighter.poisonRegrow = 0.0f;
+        }
+        if (fighter.markBy == deadIndex) {
+            fighter.markLeft = 0.0f;
+            fighter.markBy = -1;
+            fighter.markScale = 1.0f;
+            fighter.markSlowScale = 1.0f;
+            fighter.markDealtScale = 1.0f;
+        }
+        fighter.statusSlowLeft = 0.0f;
+        fighter.statusSlowScale = 1.0f;
+    }
+}
+
+void Match::relayFinish(int winnerTeam) {
+    if (phase_ != MatchPhase::Fighting) {
+        return;
+    }
+    MatchResult result;
+    result.finished = true;
+    result.reason = winnerTeam < 0 ? "relay_draw" : "relay";
+    if (winnerTeam >= 0 && winnerTeam < relay_.teamCount) {
+        int index = relay_.onField[static_cast<std::size_t>(winnerTeam)];
+        if (index < 0) {
+            const std::vector<int>& roster = relay_.rosters[static_cast<std::size_t>(winnerTeam)];
+            index = roster.empty() ? -1 : roster.back();
+        }
+        if (index >= 0) {
+            result.winnerId = fighters_[index].bodyId;
+        }
+    }
+    result_ = result;
+    phase_ = MatchPhase::Finished;
+    logTestSummary();
+
+    Event event;
+    event.type = EventType::RoundEnd;
+    event.a = result.winnerId;
+    event.value = elapsed_;
+    events_.publish(event);
+
+    if (winnerTeam < 0) {
+        log::info("relay: match over, draw, rounds " + std::to_string(relay_.round));
+    } else {
+        log::info("relay: match over, winner team " + std::to_string(winnerTeam) +
+                  ", rounds " + std::to_string(relay_.round));
+    }
 }
 
 } // namespace orbduel

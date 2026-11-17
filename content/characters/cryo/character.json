@@ -4,6 +4,6 @@
   "name": { "en": "Cryo", "zh": "冰冰冰" },
   "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
   "hitbox": { "shape": "circle", "radius": 26.0, "offset": [0, 0] },
-  "stats": { "mass": 2.2, "restitution": 0.9, "maxHp": 112.0, "startSpeed": 300.0 },
-  "skills": ["cryo-trail", "glacier", "ice-burst"]
+  "stats": { "mass": 2.2, "restitution": 0.9, "maxHp": 126.0, "startSpeed": 300.0 },
+  "skills": ["cryo-trail", "glacier", "ice-burst", "frost-shell"]
 }

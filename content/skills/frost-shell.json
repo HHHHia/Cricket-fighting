@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "frost-shell",
+  "name": { "en": "Frost Shell", "zh": "霜壳" },
+  "desc": { "en": "When rammed, an ice shell absorbs 20 damage for 2 s and shoves foes within 140 px by 200.", "zh": "被撞时结一层冰壳：吸收 20 伤、持续 2 秒，并把 140 px 内的对手推开 200。" },
+  "trigger": { "kind": "on_hit_by", "cooldown": 8.0 },
+  "slam": {
+    "windup": 0.0,
+    "radius": 140.0,
+    "damage": 6.0,
+    "push": 200.0,
+    "selfScale": 1.0,
+    "selfScaleSeconds": 0.0
+  },
+  "modifiers": [
+    { "op": "shield", "value": 20.0, "duration": 2.0 }
+  ],
+  "vfx": [],
+  "priority": 40
+}

@@ -94,8 +94,12 @@ void World::step(float dt) {
         b.vel += b.force * dt;
         b.force = Vec2{};
         const float speed = lengthOf(b.vel);
-        if (speed > maxSpeed && speed > 0.0f) {
-            b.vel *= maxSpeed / speed;
+        float cap = maxSpeed;
+        if (b.speedCap > 0.0f && b.speedCap < cap) {
+            cap = b.speedCap;
+        }
+        if (speed > cap && speed > 0.0f) {
+            b.vel *= cap / speed;
         }
         b.pos += b.vel * b.speedScale * dt;
     }
@@ -237,10 +241,11 @@ void World::step(float dt) {
         }
 
         if (bounced) {
-            // 撞墙增值（光系被动）：反射之后再把整体速度放大，方向保持不变。
+            // 撞墙增益 / 撞墙掉速：反射之后再把整体速度乘 (1 + wallGain)，
+            // 正数是「撞墙加速」（光系被动），负数是「撞墙掉速」（巨像的硬壁）。
             // 上限靠每步开头那次 maxSpeed 夹紧兜住，所以这里不另做钳制。
-            if (b.wallGain > 0.0f) {
-                b.vel = b.vel * (1.0f + b.wallGain);
+            if (b.wallGain != 0.0f) {
+                b.vel = b.vel * std::max(0.05f, 1.0f + b.wallGain);
             }
             b.vel = applyJitter(b.vel, jitterDeg_, rng_);
             Event event;

@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "lumen-dash",
+  "name": { "en": "Glide Dash", "zh": "滑行冲刺" },
+  "desc": {"en": "Charges up to 3 s while still gliding at full speed, then dashes at the foe at 500 px/s. The first contact adds 0.12 x closing speed as damage (about 60 at full speed). Charge time and aim error shrink with every cast.", "zh": "蓄力最多 3 秒，蓄力期间不停下、继续保持原速度滑行，之后朝对手冲出 500 px/s；撞上的第一下额外造成 0.12 × 相对速度 的伤害（满速约 60）。蓄力时长和瞄准误差随施放次数递减。"},
+  "trigger": { "kind": "cooldown", "cooldown": 6.0 },
+  "charge": {
+    "duration": 3.0,
+    "durationMin": 0.5,
+    "durationLearningCasts": 10,
+    "releaseSpeed": 500.0,
+    "aimLag": 0.3,
+    "aimJitterDeg": 6.0,
+    "aimLagMin": 0.05,
+    "aimJitterMinDeg": 0.5,
+    "aimLearningCasts": 5,
+    "interruptImmuneCasts": 15,
+    "ramDamageScale": 0.12,
+    "turnSpeed": 240.0,
+    "mobile": true
+  },
+  "modifiers": [],
+  "vfx": [
+    { "on": "cast", "type": "trail", "color": [255, 180, 60, 255], "duration": 1.2 },
+    { "on": "cast", "type": "ring", "color": [255, 220, 120, 255], "value": 90.0 }
+  ],
+  "stack": "refresh",
+  "priority": 10
+}

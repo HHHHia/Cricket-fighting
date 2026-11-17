@@ -31,6 +31,9 @@ struct Options {
     float speed = 1.0f;         // 起始倍速（1/2/4/8 档；对局中还可点按钮切）
     bool fullscreen = false;    // 启动即全屏（--fullscreen；对局中 F11 也能切）
     int fighters = 2;           // 一局几个球（--ffa N；2 = 传统 1v1）
+    // --relay "a,b|c,d"：接力（车轮战）名单。竖线分队、逗号是入场顺序，元素是角色 id。
+    // 非空 = 启动直接开接力，跳过主菜单。空 = 普通流程。
+    std::string relaySpec;
     bool noAudio = false;       // 不初始化音频（--no-audio；headless / 截图模式本来就不开）
     bool audioLog = false;      // 每放一次音效打一行日志（--audio-log，回归用）
     // --dummy：把 hidden 角色也装进内容包（测试木人桩用；玩家侧仍然看不到）。

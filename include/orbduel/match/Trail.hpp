@@ -49,6 +49,10 @@ public:
     // 同一个角色最多 kMaxSources 个，超了忽略并打日志。
     void attachSource(int owner, const SkillDef* skill);
 
+    // 让这个 owner 的铺痕来源忘掉上一帧位置（接力入场用）：否则从存档位瞬移到
+    // 出生点的位移会被当成「走了一万像素」，一次铺出几百块痕迹。
+    void reseed(int owner);
+
     // 每步：寿命递减、按移动距离铺被动痕迹（spacing > 0 的来源）。
     // bodies 按 [0, bodyCount) 对齐 Match 的球序号；多余的表项不看。
     void update(float dt, float elapsed, const Body* const* bodies, int bodyCount);

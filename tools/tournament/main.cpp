@@ -56,6 +56,7 @@ struct Options {
     std::string content = "content";
     std::string mode = "both";        // 1v1 / ffa / both
     std::string chars;                // 逗号分隔；空 = 内容包全部角色
+    std::string only;                 // 只跑「阵容里含这个角色」的格（增量调参用）
     std::string map = "duel-basic";   // 地图 id；all = 全部地图
     std::string sizes;                // 逗号分隔的 FFA 人数；空 = 3..角色数
     std::string out;                  // 空 = build/winrate/<hash>/rows.jsonl
@@ -80,6 +81,7 @@ void printHelp() {
         "\n"
         "  --mode 1v1|ffa|both      默认 both\n"
         "  --chars a,b,c            默认内容包里全部已加载角色（hidden 的不算）\n"
+        "  --only <id>              只跑阵容里含这个角色的格（改了一个角色时增量重测用）\n"
         "  --sizes 3,4,5,6          FFA 每局人数，默认 3..角色数\n"
         "  --map <id>|all           默认 duel-basic；all = 内容包里每张图\n"
         "  --seeds N                每格局数，默认 96\n"
@@ -131,6 +133,12 @@ bool parseArgs(int argc, char** argv, Options& opt, std::string& error) {
                 return false;
             }
             opt.chars = v;
+        } else if (arg == "--only") {
+            const char* v = needValue(i, "--only");
+            if (v == nullptr) {
+                return false;
+            }
+            opt.only = v;
         } else if (arg == "--sizes") {
             const char* v = needValue(i, "--sizes");
             if (v == nullptr) {
@@ -440,6 +448,10 @@ Trial runTrial(const Cell& cell, const orbduel::ContentPack& pack, std::uint32_t
                      [&match](const orbduel::Event& event) { match.onEvent(event); });
     events.subscribe(orbduel::EventType::ObstacleCrushed,
                      [&match](const orbduel::Event& event) { match.onEvent(event); });
+    // 墙反弹 → 混沌碰撞（ADR-044）与巨像的硬壁石柱（ADR-048）。Game::run 也订阅了这一条；
+    // 少了它，采集器里巨像永远不掉石柱，同一颗种子会和 --headless 打出两场不同的球。
+    events.subscribe(orbduel::EventType::WallBounce,
+                     [&match](const orbduel::Event& event) { match.onEvent(event); });
 
     // 必须在 setup() 之前：名额是在 reset 时排出来的。
     match.hazards().setSettings(hazards);
@@ -454,6 +466,10 @@ Trial runTrial(const Cell& cell, const orbduel::ContentPack& pack, std::uint32_t
 
         const std::vector<orbduel::Obstacle> crushed = arena.update(kStep);
         for (const orbduel::Obstacle& obstacle : crushed) {
+            // 与 Game::run 一致：运行时障碍（ADR-048 的石柱）被缩圈吞掉只是消失，不发压碎爆伤
+            if (obstacle.dynamic) {
+                continue;
+            }
             orbduel::Event event;
             event.type = orbduel::EventType::ObstacleCrushed;
             event.a = obstacle.id;
@@ -657,6 +673,29 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    // 增量：只跑阵容里含这一个角色的格（改了一个角色的数值时，其余格子的结果是确定的，
+    // 上一轮的 rows 可以直接复用）。必须在分片之前过滤，否则分片编号会对不上。
+    if (!options.only.empty()) {
+        std::vector<Cell> kept;
+        for (const Cell& cell : cells) {
+            bool contains = false;
+            for (const orbduel::CharacterDef* def : cell.base) {
+                if (def != nullptr && def->id == options.only) {
+                    contains = true;
+                    break;
+                }
+            }
+            if (contains) {
+                kept.push_back(cell);
+            }
+        }
+        if (kept.empty()) {
+            std::fprintf(stderr, "--only 找不到角色 %s\n", options.only.c_str());
+            return 2;
+        }
+        cells = kept;
+    }
+
     // 分片
     int shardIndex = 0;
     int shardCount = 1;
@@ -806,7 +845,8 @@ int main(int argc, char** argv) {
     }
 
     // 跑之前把 info 静音：一局几百行 spawn / escape 日志会把进度刷没。
-    orbduel::log::setQuiet(true);
+    // 排查「采集器和游戏对不上」时设 ORBDUEL_T_LOG=1，只跑一格 + 1 seed 再和 --headless 的日志逐行比。
+    orbduel::log::setQuiet(std::getenv("ORBDUEL_T_LOG") == nullptr);
 
     const auto startTime = std::chrono::steady_clock::now();
     long long ran = 0;

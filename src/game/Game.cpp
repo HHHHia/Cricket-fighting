@@ -1336,12 +1336,47 @@ int Game::run(const Options& options) {
     // lineupTeams 和 lineup 一一对应，交给 Match::setup；空 = 每个球自成一队。
     std::vector<std::pair<int, int>> teamPicks;
     std::vector<int> lineupTeams;
+    // 接力（车轮战）：relayPicks 是每队按入场顺序排的角色下标；relayFighterRosters 是
+    // 同一份顺序翻译成 lineup 里的球序号（buildLineup 填），交给 Match::setRelayPlan。
+    std::vector<std::vector<int>> relayPicks;
+    std::vector<std::vector<int>> relayFighterRosters;
+    bool relayMode = false;
     std::array<std::string, kMaxFighters> texturePaths{};
 
     auto buildLineup = [&]() {
         lineup.clear();
         lineupTeams.clear();
-        if (!teamPicks.empty()) {
+        relayFighterRosters.clear();
+        if (relayMode && relayPicks.size() != 2) {
+            // 名单不完整（CLI 写错 / 菜单状态坏了）：退回普通对局，别把空 lineup 交给 Match。
+            relayMode = false;
+            relayPicks.clear();
+        }
+        if (relayMode && relayPicks.size() == 2) {
+            // 接力：球序号按「队 0 全部 → 队 1 全部」排，每队内部保持入场顺序。
+            int nextIndex = 0;
+            for (int team = 0; team < 2; ++team) {
+                std::vector<int> roster;
+                for (int pick : relayPicks[static_cast<std::size_t>(team)]) {
+                    if (pick < 0 || pick >= static_cast<int>(pack.characters.size())) {
+                        continue;
+                    }
+                    lineup.push_back(&pack.characters[static_cast<std::size_t>(pick)]);
+                    lineupTeams.push_back(team);
+                    roster.push_back(nextIndex);
+                    ++nextIndex;
+                }
+                relayFighterRosters.push_back(roster);
+            }
+            if (relayFighterRosters[0].empty() || relayFighterRosters[1].empty()) {
+                // 名单不完整就别硬开：退回普通 1v1，别把半套名单塞给 Match。
+                relayMode = false;
+                relayFighterRosters.clear();
+                lineup.clear();
+                lineupTeams.clear();
+            }
+        }
+        if (!relayMode && !teamPicks.empty()) {
             // 团队作战页：按队号顺序排，球序号 = P1..Pn，队号 0..3 就是红/蓝/绿/黄
             for (const std::pair<int, int>& pick : teamPicks) {
                 if (pick.second >= 0 && pick.second < static_cast<int>(pack.characters.size())) {
@@ -1349,14 +1384,14 @@ int Game::run(const Options& options) {
                     lineupTeams.push_back(pick.first);
                 }
             }
-        } else if (!ffaPicks.empty()) {
+        } else if (!relayMode && !ffaPicks.empty()) {
             // 多球混战页选的球：顺序就是球序号 P1..Pn
             for (int pick : ffaPicks) {
                 if (pick >= 0 && pick < static_cast<int>(pack.characters.size())) {
                     lineup.push_back(&pack.characters[static_cast<std::size_t>(pick)]);
                 }
             }
-        } else {
+        } else if (!relayMode) {
             lineup.push_back(left);
             lineup.push_back(right);
             for (int i = 2; i < desiredFighters; ++i) {
@@ -1376,7 +1411,7 @@ int Game::run(const Options& options) {
     auto emitIntroFlash = [&]() {
         for (int i = 0; i < match.fighterCount(); ++i) {
             const Body* body = world.body(match.fighter(i).bodyId);
-            if (body == nullptr) {
+            if (body == nullptr || !body->active) {
                 continue;
             }
             const Rgba base = fighterColor(i);
@@ -1450,6 +1485,13 @@ int Game::run(const Options& options) {
         match.setTestDummyMode(options.dummyMode == 1   ? TestDummyMode::Circle
                                : options.dummyMode == 2 ? TestDummyMode::Chase
                                                         : TestDummyMode::Still);
+        // 接力名单要在 setup() 之前交进去：setup 会按它决定谁先上场、谁先停在场外。
+        // 关掉接力时传空，把上一局的名单清掉。
+        if (relayMode) {
+            match.setRelayPlan(relayFighterRosters);
+        } else {
+            match.setRelayPlan({});
+        }
         match.setup(lineup, *map, pack, rng, lineupTeams);
         match.start();
         fx.clear();
@@ -1471,6 +1513,51 @@ int Game::run(const Options& options) {
             emitIntroFlash();
         }
     };
+    // --relay "a,b|c,d"：把角色 id 解析成内容包下标，启动直接开接力（跳过菜单）。
+    // 写错 id 直接退出（和 --char 同一口径）：静默退回普通对局会让回归跑成另一场球。
+    if (!options.relaySpec.empty()) {
+        relayPicks.clear();
+        std::vector<int> current;
+        std::string token;
+        bool unknownId = false;
+        const auto flushToken = [&]() {
+            if (token.empty()) {
+                return;
+            }
+            const CharacterDef* def = pack.findCharacter(token);
+            if (def == nullptr) {
+                // hidden 角色不在包里（要 --dummy 才装），和真写错一样当错误报
+                log::error("--relay: 找不到角色 '" + token +
+                           "'（hidden 角色要加 --dummy，可用 --list 看 id）");
+                unknownId = true;
+            } else {
+                current.push_back(static_cast<int>(def - pack.characters.data()));
+            }
+            token.clear();
+        };
+        for (char ch : options.relaySpec) {
+            if (ch == ',') {
+                flushToken();
+            } else if (ch == '|') {
+                flushToken();
+                relayPicks.push_back(current);
+                current.clear();
+            } else if (ch != ' ' && ch != '\t') {
+                token.push_back(ch);
+            }
+        }
+        flushToken();
+        relayPicks.push_back(current);
+        relayMode = relayPicks.size() == 2 && !relayPicks[0].empty() && !relayPicks[1].empty();
+        if (unknownId) {
+            return 3;
+        }
+        if (!relayMode) {
+            log::error("--relay 格式应为 \"a,b|c,d\"（两队、每队至少 1 个）");
+            return 3;
+        }
+    }
+
     setupMatch();
 
     Menu menu;
@@ -1509,6 +1596,8 @@ int Game::run(const Options& options) {
     auto startChosenMatch = [&]() -> bool {
         ffaPicks.clear();
         teamPicks.clear();
+        relayPicks.clear();
+        relayMode = false;
         const CharacterDef* chosenLeft = pack.findCharacter(menu.leftId());
         const CharacterDef* chosenRight = pack.findCharacter(menu.rightId());
         const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
@@ -1531,6 +1620,8 @@ int Game::run(const Options& options) {
     auto startFfaMatch = [&]() -> bool {
         ffaPicks.clear();
         teamPicks.clear();
+        relayPicks.clear();
+        relayMode = false;
         const std::vector<char>& picked = menu.ffaSelected();
         for (std::size_t i = 0; i < picked.size(); ++i) {
             if (picked[i] != 0) {
@@ -1552,31 +1643,46 @@ int Game::run(const Options& options) {
         return true;
     };
 
-    // 团队作战页点了 FIGHT：阵容 = 每个队框里点中的角色（队号 0..3），同一个角色可以出现在多队。
+    // 团队作战页点了 FIGHT：阵容 = 每个队框里的有序名单（队号 0..3），同一个角色可以出现在多队。
+    // 接力（RELAY）打开时只取 2 队，顺序就是换人顺序。
     auto startTeamsMatch = [&]() -> bool {
         teamPicks.clear();
         ffaPicks.clear();
-        const int teams = menu.teamCount();
+        relayPicks.clear();
+        relayMode = menu.relayEnabled();
+        const int teams = relayMode ? 2 : menu.teamCount();
         for (int team = 0; team < teams; ++team) {
-            const std::vector<char>& picked = menu.teamPicks(team);
-            for (std::size_t i = 0; i < picked.size(); ++i) {
-                if (picked[i] != 0) {
-                    teamPicks.push_back(std::make_pair(team, static_cast<int>(i)));
-                }
+            const std::vector<int>& order = menu.teamOrder(team);
+            if (order.empty()) {
+                continue;
+            }
+            relayPicks.push_back(order);
+            for (int pick : order) {
+                teamPicks.push_back(std::make_pair(team, pick));
             }
         }
+        if (!relayMode) {
+            relayPicks.clear();
+        }
         // 每个队至少 1 人、总数 2~kMaxFighters：菜单那边 FIGHT 已经灰掉了，这里再兜一次
-        if (teamPicks.size() < 2 || teamPicks.size() > static_cast<std::size_t>(kMaxFighters)) {
+        if (teamPicks.size() < 2 || teamPicks.size() > static_cast<std::size_t>(kMaxFighters) ||
+            (relayMode && relayPicks.size() != 2)) {
+            relayMode = false;
             return false;
         }
         const MapDef* chosenMap = pack.findMap(menu.selectedMapId());
         if (chosenMap == nullptr) {
+            relayMode = false;
             return false;
         }
         map = chosenMap;
         renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
-        log::info("teams match: " + std::to_string(teamPicks.size()) + " orbs / " +
-                  std::to_string(teams) + " teams on " + map->id);
+        if (relayMode) {
+            log::info("relay match: " + std::to_string(teamPicks.size()) + " orbs on " + map->id);
+        } else {
+            log::info("teams match: " + std::to_string(teamPicks.size()) + " orbs / " +
+                      std::to_string(teams) + " teams on " + map->id);
+        }
         setupMatch();
         return true;
     };
@@ -2621,8 +2727,17 @@ int Game::run(const Options& options) {
             const float margin = 20.0f;
             const float skillBarHeight = 4.0f;
             const int fighterCount = match.fighterCount();
+            // 接力：场上永远每队 1 个，所以强制走 1v1 布局；left/right 取两队的 on-field，
+            // 不是固定的 0/1 号球（0/1 号球可能在名单里更靠前，也可能已经退场）。
+            const bool relay = match.relayEnabled();
+            const int leftIndex = relay ? match.relayOnField(0) : 0;
+            const int rightIndex = relay ? match.relayOnField(1) : 1;
+            const Fighter* leftFighter =
+                (leftIndex >= 0 && leftIndex < fighterCount) ? &match.fighter(leftIndex) : nullptr;
+            const Fighter* rightFighter =
+                (rightIndex >= 0 && rightIndex < fighterCount) ? &match.fighter(rightIndex) : nullptr;
 
-            if (fighterCount > 2) {
+            if (fighterCount > 2 && !relay) {
                 // 多球：顶部一排等宽血条。名字在血条上方，血量画在条内右端。
                 // 技能冷却/脱困点这些 1v1 才看得清的细节不画（N 栏会挤成一团）。
                 const float gap = 10.0f;
@@ -2650,14 +2765,18 @@ int Game::run(const Options& options) {
                                                bar.y + 2.0f},
                                       8, kHudText);
                 }
-            } else {
+            } else if (leftFighter != nullptr && rightFighter != nullptr) {
                 Rect leftBar{margin, margin, barWidth, barHeight};
                 Rect rightBar{kHudWidth - margin - barWidth, margin, barWidth, barHeight};
+                const Rgba leftColor = relay ? teamColor(0) : Rgba{255, 130, 60, 255};
+                const Rgba rightColor = relay ? teamColor(1) : Rgba{90, 160, 255, 255};
 
-                drawBar(renderer, leftBar, match.fighter(0).hp / match.fighter(0).maxHp,
-                          Rgba{255, 130, 60, 255}, false);
-                drawBar(renderer, rightBar, match.fighter(1).hp / match.fighter(1).maxHp,
-                          Rgba{90, 160, 255, 255}, true);
+                drawBar(renderer, leftBar,
+                        leftFighter->maxHp > 0.0f ? leftFighter->hp / leftFighter->maxHp : 0.0f,
+                        leftColor, false);
+                drawBar(renderer, rightBar,
+                        rightFighter->maxHp > 0.0f ? rightFighter->hp / rightFighter->maxHp : 0.0f,
+                        rightColor, true);
 
                 // 低速脱困指示：血条右端（右侧镜像到左端）一个小白点。
                 // 亮 = 随时可用，暗 = 冷却中。位置固定，不跟血条长度走。
@@ -2666,7 +2785,7 @@ int Game::run(const Options& options) {
                     const Rect& bar = i == 0 ? leftBar : rightBar;
                     const float dotX = i == 0 ? bar.right() + 8.0f : bar.x - 8.0f;
                     const Vec2 dot{dotX, bar.y + bar.h * 0.5f};
-                    const bool ready = match.escapeReady(i);
+                    const bool ready = match.escapeReady(i == 0 ? leftIndex : rightIndex);
                     if (ready) {
                         renderer.drawCircle(dot, dotRadius, Rgba{255, 255, 255, 235});
                         renderer.drawCircle(dot, dotRadius + 2.0f, Rgba{255, 255, 255, 45});
@@ -2680,23 +2799,134 @@ int Game::run(const Options& options) {
                 const float skillBarY = leftBar.bottom() + 3.0f;
                 Rect leftSkill{leftBar.x, skillBarY, barWidth, skillBarHeight};
                 Rect rightSkill{rightBar.x, skillBarY, barWidth, skillBarHeight};
-                drawSkillBar(renderer, leftSkill, skillBarInfo(match, 0), false);
-                drawSkillBar(renderer, rightSkill, skillBarInfo(match, 1), true);
+                drawSkillBar(renderer, leftSkill, skillBarInfo(match, leftIndex), false);
+                drawSkillBar(renderer, rightSkill, skillBarInfo(match, rightIndex), true);
 
                 const int nameSize = chinese ? 14 : 8;
-                renderer.drawText(characterLabel(*left, chinese),
-                                  Vec2{leftBar.x, leftSkill.bottom() + 6.0f}, nameSize, kHudText);
-                renderer.drawText(characterLabel(*right, chinese),
-                                  Vec2{rightBar.x, rightSkill.bottom() + 6.0f}, nameSize, kHudText);
+                if (leftFighter->def != nullptr) {
+                    renderer.drawText(characterLabel(*leftFighter->def, chinese),
+                                      Vec2{leftBar.x, leftSkill.bottom() + 6.0f}, nameSize,
+                                      kHudText);
+                }
+                if (rightFighter->def != nullptr) {
+                    renderer.drawText(characterLabel(*rightFighter->def, chinese),
+                                      Vec2{rightBar.x, rightSkill.bottom() + 6.0f}, nameSize,
+                                      kHudText);
+                }
 
-                renderer.drawText(hpText(match.fighter(0)), Vec2{leftBar.x + 6.0f, leftBar.y + 3.0f}, 8, kHudText);
-                renderer.drawText(hpText(match.fighter(1)),
-                                  Vec2{rightBar.x + rightBar.w - 6.0f - 60.0f, rightBar.y + 3.0f}, 8, kHudText);
+                renderer.drawText(hpText(*leftFighter),
+                                  Vec2{leftBar.x + 6.0f, leftBar.y + 3.0f}, 8, kHudText);
+                renderer.drawText(hpText(*rightFighter),
+                                  Vec2{rightBar.x + rightBar.w - 6.0f - 60.0f, rightBar.y + 3.0f},
+                                  8, kHudText);
             }
 
+            // 顶部中间：接力先画 ROUND n，再往下挪一格画对局计时；普通对局只有计时。
+            float hudTopText = margin;
+            if (relay) {
+                const std::string roundLabel = std::string(ui(UiKey::Round, chinese)) + " " +
+                                               std::to_string(match.relayRound());
+                const int roundSize = chinese ? 14 : 8;
+                const int roundWidth = renderer.measureText(roundLabel, roundSize);
+                renderer.drawText(roundLabel,
+                                  Vec2{kHudWidth * 0.5f - static_cast<float>(roundWidth) * 0.5f,
+                                       margin},
+                                  roundSize, kHudText);
+                hudTopText = margin + 20.0f;
+            } else if (fighterCount > 2) {
+                hudTopText = margin + 26.0f;
+            }
             renderer.drawText("T " + std::to_string(static_cast<int>(match.elapsed())),
-                              Vec2{kHudWidth * 0.5f - 18.0f, margin + (fighterCount > 2 ? 26.0f : 0.0f)},
-                              8, kHudDim);
+                              Vec2{kHudWidth * 0.5f - 18.0f, hudTopText}, 8, kHudDim);
+
+            if (relay) {
+                // 两队各一排 20px 头像：亮 = 在场、半透明 = 待命、灰度 + 红叉 = 已退场。
+                const float badgeSize = 20.0f;
+                const float badgeGap = 4.0f;
+                for (int team = 0; team < 2; ++team) {
+                    const std::vector<int>& roster =
+                        relayFighterRosters[static_cast<std::size_t>(team)];
+                    for (std::size_t slot = 0; slot < roster.size(); ++slot) {
+                        const int index = roster[slot];
+                        if (index < 0 || index >= fighterCount) {
+                            continue;
+                        }
+                        const float bx =
+                            team == 0
+                                ? margin + (badgeSize + badgeGap) * static_cast<float>(slot)
+                                : kHudWidth - margin - badgeSize -
+                                      (badgeSize + badgeGap) * static_cast<float>(slot);
+                        const Rect box{bx, margin + barHeight + 30.0f, badgeSize, badgeSize};
+                        const Fighter& fighter = match.fighter(index);
+                        const bool eliminated = match.relayEliminated(index);
+                        const unsigned char alpha =
+                            eliminated ? 90 : (fighter.alive ? 255 : 90);
+                        if (SDL_Texture* tex =
+                                assets.get(texturePaths[static_cast<std::size_t>(index)])) {
+                            int texWidth = 1;
+                            int texHeight = 1;
+                            SDL_QueryTexture(tex, nullptr, nullptr, &texWidth, &texHeight);
+                            const float scale =
+                                badgeSize / static_cast<float>(std::max(1, texWidth));
+                            renderer.drawSprite(tex, box.center(), 0.0f, scale,
+                                                Rgba{255, 255, 255, alpha});
+                        } else {
+                            renderer.drawCircle(box.center(), badgeSize * 0.45f,
+                                                fighterColor(index));
+                        }
+                        if (eliminated) {
+                            renderer.drawLine(Vec2{box.x + 3.0f, box.y + 3.0f},
+                                              Vec2{box.right() - 3.0f, box.bottom() - 3.0f}, 1.5f,
+                                              Rgba{255, 90, 80, 220});
+                            renderer.drawLine(Vec2{box.right() - 3.0f, box.y + 3.0f},
+                                              Vec2{box.x + 3.0f, box.bottom() - 3.0f}, 1.5f,
+                                              Rgba{255, 90, 80, 220});
+                        }
+                        if (index == leftIndex || index == rightIndex) {
+                            renderer.drawRectLines(box, 1.5f, teamColor(fighter.team));
+                        }
+                    }
+                }
+
+                // 过场：NEXT 名字 + 倒计时（哪队在等就画哪队，颜色跟队伍走）。
+                for (int team = 0; team < 2; ++team) {
+                    const float left = match.relayEntryCountdown(team);
+                    if (left <= 0.0f) {
+                        continue;
+                    }
+                    const int next = match.relayNext(team);
+                    std::string nextName = "?";
+                    if (next >= 0 && next < fighterCount && match.fighter(next).def != nullptr) {
+                        nextName = characterLabel(*match.fighter(next).def, chinese);
+                    }
+                    char seconds[16];
+                    std::snprintf(seconds, sizeof(seconds), " %.1fs",
+                                  static_cast<double>(left));
+                    const std::string line =
+                        std::string(ui(UiKey::Next, chinese)) + ": " + nextName + seconds;
+                    const int lineSize = chinese ? 14 : 8;
+                    const int lineWidth = renderer.measureText(line, lineSize);
+                    renderer.drawText(
+                        line,
+                        Vec2{kHudWidth * 0.5f - static_cast<float>(lineWidth) * 0.5f,
+                             margin + 44.0f},
+                        lineSize, teamColor(team));
+                }
+
+                // 90s 后的环境伤害：观众得知道血为什么自己在掉。
+                if (match.relaySuddenDps() > 0.0f) {
+                    const std::string line =
+                        std::string(ui(UiKey::SuddenDeath, chinese)) + "  -" +
+                        std::to_string(static_cast<int>(match.relaySuddenDps())) + "/s";
+                    const int lineSize = chinese ? 14 : 8;
+                    const int lineWidth = renderer.measureText(line, lineSize);
+                    renderer.drawText(
+                        line,
+                        Vec2{kHudWidth * 0.5f - static_cast<float>(lineWidth) * 0.5f,
+                             margin + 62.0f},
+                        lineSize, kZoneWarn);
+                }
+            }
 
             // 测试靶面板（ADR-043）：只有场上真有 testTarget 时才画，正式对局永远不出现。
             // 数字和 Match::logTestSummary() 是同一份统计，截图就能读到，不用去翻日志。
@@ -2829,12 +3059,44 @@ int Game::run(const Options& options) {
                             winsSize, kSkillFill);
                     }
 
+                    // 接力：报「还剩几个 / 报名几个」，一眼看出这队是怎么熬下来的。
+                    if (relayMode && !winnerName.empty()) {
+                        int remaining = 0;
+                        int total = 0;
+                        for (int i = 0; i < match.fighterCount(); ++i) {
+                            const Fighter& winner = match.fighter(i);
+                            if (winner.bodyId != result.winnerId) {
+                                continue;
+                            }
+                            remaining = match.relayRemaining(winner.team);
+                            if (winner.team >= 0 && winner.team < 2) {
+                                total = static_cast<int>(
+                                    relayFighterRosters[static_cast<std::size_t>(winner.team)]
+                                        .size());
+                            }
+                            break;
+                        }
+                        if (total > 0) {
+                            const std::string line = std::to_string(remaining) + " / " +
+                                                     std::to_string(total) + "  " +
+                                                     ui(UiKey::Remaining, chinese);
+                            const int lineSize = chinese ? 14 : 8;
+                            const int lineWidth = renderer.measureText(line, lineSize);
+                            renderer.drawText(
+                                line,
+                                Vec2{(kHudWidth - static_cast<float>(lineWidth)) * 0.5f,
+                                     nameY + static_cast<float>(nameSize) + 40.0f},
+                                lineSize, kHudText);
+                        }
+                    }
+
                     const int remaining = static_cast<int>(kReturnToSelectSeconds - finishedSeconds);
                     const std::string hint = returningText(remaining, chinese);
                     const int hintSize = chinese ? 14 : 8;
                     const int hintWidth = renderer.measureText(hint, hintSize);
                     const float hintY = nameY + static_cast<float>(nameSize) +
-                                        (winnerName.empty() ? 34.0f : 62.0f);
+                                        (winnerName.empty() ? 34.0f
+                                                            : (relayMode ? 84.0f : 62.0f));
                     renderer.drawText(hint,
                                       Vec2{(kHudWidth - static_cast<float>(hintWidth)) * 0.5f,
                                            hintY},

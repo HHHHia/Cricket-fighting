@@ -2,13 +2,13 @@
   "format": 1,
   "id": "meteorfall",
   "name": { "en": "Meteorfall", "zh": "陨火天降" },
-  "desc": {"en": "Calls 5 meteors down around the foe (2.4 rad spread, 0.55 s fall): 16 damage and a 110 px blast each; you heal 4 per meteor.", "zh": "在对手周围召唤 5 颗陨石（散布 2.4 rad、下落 0.55 秒）：每颗 110 px 内 16 伤，自己每颗回 4 血。"},
+  "desc": {"en": "Calls 5 meteors down around the foe (2.4 rad spread, 0.55 s fall): 16 damage and a 150 px blast each; you heal 4 per meteor.", "zh": "在对手周围召唤 5 颗陨石（散布 2.4 rad、下落 0.55 秒）：每颗 150 px 内 16 伤，自己每颗回 4 血。"},
   "trigger": { "kind": "cooldown", "cooldown": 10.0 },
   "meteor": {
     "count": 5,
     "spread": 2.4,
     "fallTime": 0.55,
-    "radius": 110.0,
+    "radius": 150.0,
     "damage": 16.0,
     "selfHeal": 4.0
   },

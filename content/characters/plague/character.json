@@ -4,6 +4,6 @@
   "name": { "en": "Plague", "zh": "疫医" },
   "skin": { "texture": "skin.png", "scale": 1.0, "tint": [255, 255, 255, 255] },
   "hitbox": { "shape": "circle", "radius": 26.0, "offset": [0, 0] },
-  "stats": { "mass": 1.6, "restitution": 0.9, "maxHp": 220.0, "startSpeed": 380.0 },
+  "stats": { "mass": 1.6, "restitution": 0.9, "maxHp": 206.0, "startSpeed": 380.0 },
   "skills": ["corrosion-aura", "plague-burst"]
 }

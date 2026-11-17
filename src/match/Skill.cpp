@@ -79,6 +79,7 @@ void SkillSystem::update(float dt,
                          EventBus& events) {
     (void)hpRatio;
 
+    enemy_ = &enemy;
     elapsed_ += dt;
 
     for (std::size_t i = 0; i < states_.size(); ++i) {
@@ -226,7 +227,8 @@ void SkillSystem::update(float dt,
             continue;
         }
 
-        // 原地蓄力：只清一次速度，StallGuard 的吸力照样能把它推走（按设计保留）
+        // 原地蓄力：只清一次速度，StallGuard 的吸力照样能把它推走（按设计保留）。
+        // `mobile` 的蓄力不清速度：球带着惯性边滑边蓄，冲刺方向仍是释放那一帧的瞄准方向。
         const ChargeDef& charge = state.def->charge;
         state.charging = true;
         state.chargeLeft = charge.duration +
@@ -236,8 +238,11 @@ void SkillSystem::update(float dt,
         state.aimNoiseTarget = 0.0f;
         state.aimNoiseTimer = 0.0f;
         state.aimDir = aimAt(self, enemy, charge.aimLag);
-        self.vel = Vec2{0.0f, 0.0f};
-        log::info("charge start: " + state.def->id);
+        if (!charge.mobile) {
+            self.vel = Vec2{0.0f, 0.0f};
+        }
+        log::info("charge start: " + state.def->id +
+                  " speed=" + std::to_string(static_cast<int>(lengthOf(self.vel))));
 
         // 蓄力时间已经缩到 0：当帧就冲出去，不再等
         if (state.chargeLeft <= 0.0f) {
@@ -449,6 +454,15 @@ void SkillSystem::cast(int slot, Body& self, EventBus& events) {
     SkillState& state = states_[slot];
     if (state.def == nullptr) {
         return;
+    }
+
+    // 事件触发的光束（on_hit_by 的「反射」）没有前摇流程，没人给它算过方向；
+    // Event 里只有自己的身体，所以用 update() 记下的对手补一次。
+    if (state.def->beam.enabled &&
+        (state.def->trigger.kind == TriggerKind::OnHit ||
+         state.def->trigger.kind == TriggerKind::OnHitBy) &&
+        enemy_ != nullptr) {
+        state.aimDir = aimAt(self, *enemy_, 0.0f);
     }
 
     bool appliedAny = false;

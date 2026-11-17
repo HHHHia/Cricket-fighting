@@ -2,20 +2,20 @@
   "format": 1,
   "id": "ground-slam",
   "name": { "en": "Ground Slam", "zh": "崩地" },
-  "desc": {"en": "Winds up 0.5 s, then slams: 46 damage and a 280 shove inside 215 px. Leaves a stone pillar at the center and a debris field around it. You swell to 1.5x size for 2 s.", "zh": "前摇 0.5 秒后砸地：215 px 内 46 伤并击退 280；中心留下一根石柱、外圈铺一片碎石带。之后自己膨胀到 1.5 倍，持续 2 秒。"},
+  "desc": {"en": "Winds up 0.5 s, then slams: 24 damage and a 280 shove inside 215 px. Leaves a stone pillar at the center (3 contact damage) and a debris field around it (3 dps). You swell to 1.5x size for 2 s.", "zh": "前摇 0.5 秒后砸地：215 px 内 24 伤并击退 280；中心留下一根石柱（接触 3 伤）、外圈铺一片碎石带（3 伤/秒）。之后自己膨胀到 1.5 倍，持续 2 秒。"},
   "trigger": { "kind": "cooldown", "cooldown": 5.0 },
   "slam": {
-    "windup": 0.5, "radius": 215.0, "damage": 46.0, "push": 280.0,
+    "windup": 0.5, "radius": 215.0, "damage": 24.0, "push": 280.0,
     "selfScale": 1.5, "selfScaleSeconds": 2.0
   },
   "hazardOnCast": [
     {
       "solid": true, "count": 1, "radius": 22.0, "life": 8.0, "maxAlive": 3,
-      "contactDamage": 6.0, "hitsToBreak": 3, "group": 1
+      "contactDamage": 3.0, "hitsToBreak": 3, "group": 1
     },
     {
       "solid": false, "radius": 215.0, "life": 6.0, "maxAlive": 4,
-      "dps": 5.0, "slowScale": 0.85, "group": 2
+      "dps": 3.0, "slowScale": 0.85, "group": 2
     }
   ],
   "modifiers": [],

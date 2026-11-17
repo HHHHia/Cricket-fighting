@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, speedScale, phasePush, ghost, active }` |
+| `physics/Body.hpp` | `Body{ id, pos, vel, force, radius, mass, invMass, restitution, wallBounceBoost, wallGain, speedScale, speedCap, phasePush, ghost, active }` |
 | `physics/Collision.hpp` | `Contact`、`collideCircles`、`resolveCircles`、`collideCircleRect`、`resolveCircleRect`、`collideCircleStatic`、`resolveCircleStatic` |
 | `physics/Arena.hpp` | `Arena::bounds()`、`setShrinkTarget()`、`update()`（返回被压碎障碍的**副本**）、`resolveOverlaps()`、`obstacles()`、`addDynamicObstacle()` / `removeObstacle(id)` / `hasObstacle(id)`（运行时障碍，ADR-048）、`raycast()`（射线查询，返回 `RayHit{ hit, point, normal, dist, obstacleId }`）；`Obstacle{ shape, pos, size, radius, restitution, dynamic }`、`Obstacle::rect()`（仅 Rect，中心展开成轴对齐矩形） |
 | `physics/World.hpp` | `World(EventBus&, Arena&)`、`addBody`、`step(dt)`、`bodies()`、`ignorePair(a, b, ignore)` |
@@ -28,7 +28,8 @@
 
 1. `step()` 只做物理，**不**派发事件；事件入队，由外层 `dispatch()`。
 2. 一次 `step(dt)` 内，每个 `Body` 的位置变化只由该步的速度与加速度决定（无隐式多步）。
-3. 球速上限 `Arena::maxSpeed()`（默认 1800 px/s），超出即夹紧。
+3. 球速上限 = `min(Arena::maxSpeed(), Body.speedCap)`（`speedCap > 0` 时才参与，默认 0 = 只受地图限制；
+   地图默认 1800 px/s），超出即夹紧。`speedCap` 由 `match` 每步按角色数值写入（ADR-054 的巨像限速）。
 4. 越界夹回由 `World::step` **每步**做（缩圈期间 `bounds` 每步都变）；`Arena::resolveOverlaps()` 是同一套逻辑的备用实现，**当前没有调用点**。
 5. 球被推出场地时，**只推回 + 反射，不加能量**。
 6. `Body.mass > 0`；`invMass = 1/mass` 由 `addBody` 计算，外部不要手改。
@@ -40,8 +41,9 @@
     `Hit` 事件照发（只算刚接触那一步），所以穿透不是「隐身」，撞击伤害对双方都成立。
 11. 墙反弹的恢复系数 = `min(1, 全局 wallRestitution + Body.wallBounceBoost)`；
     只作用于**场地边界**，不影响障碍与球-球碰撞。`wallBounceBoost` 由 `match` 每步写入。
-    反弹之后再乘 `(1 + Body.wallGain)`（`> 0` 时撞墙不衰减反而加速，方向不变），
-    超出的速度由每步开头的 `maxSpeed` 夹紧兜住。`wallGain` 同样由 `match` 写入。
+    反弹之后再乘 `max(0.05, 1 + Body.wallGain)`（正数撞墙不衰减反而加速，负数撞墙掉速，
+    方向都保持不变；5% 是地板，防止一路乘到停住），
+    超出的速度由每步开头的速度上限夹紧兜住。`wallGain` 同样由 `match` 写入（ADR-055）。
 12. `Arena::update(dt)` 返回本步被缩圈压出边界的障碍**副本**（已经从场地移除），
     副本带 `id` 与实际位置 —— 调用方要用它发 `ObstacleCrushed`，压碎爆伤靠这个位置当圆心。
     返回 id 是不够的：障碍那一刻已经被 erase 了。

@@ -60,6 +60,7 @@ content/
 | `stats.restitution` | float | ✔ | 0–1 | 恢复系数（弹性） |
 | `stats.maxHp` | float | ✔ | 10–10000 | 最大生命 |
 | `stats.startSpeed` | float | ✔ | 0–1800 | 开局速度大小 |
+| `stats.speedCap` | float | ✘ | 0–1800，默认 0 | 这只球的速度上限（px/s）；`0` = 只受地图 `physics.maxSpeed` 限制。每步钳一次，撞墙增值/爆炸推力都会被它压住（巨像用 400） |
 | `skills` | string[] | ✔ | 必须是已存在的技能 id；**主动技能最多 1 个，被动不限** | 技能槽，见下方规则 |
 | `hidden` | bool | ✘ | 默认 `false` | `true` = 数据仍参与校验，但**不加载进内容包**：主菜单、`--char`、随机补位都看不到它。用于让旧角色退役（不必删目录） |
 | `testTarget` | bool | ✘ | 默认 `false` | 测试靶（ADR-043）：真打不动（钉在出生点）、不吃环境伤害、不会死（打空就回满，只记 `saves`），只统计「挨了多少 / 回了多少」。只给手工内容开（`wooden-dummy`），正常角色不要写 |
@@ -144,7 +145,7 @@ content/
 | `heal` | `value` HP | 直接回血 | 兜底原语 |
 | `pierce` | `value` HP, `minSpeed` px/s, `push` px/s | 撞到对手**不弹开、直接穿过**；速度 ≥ `minSpeed` 时每次穿过扣对手 `value` 血，并沿法线给对方加 `push` 速度 | 只有 `passive` 用；速度不够就退回普通碰撞 |
 | `cooldown_reset` | — | 把主动技能的冷却清零 | 目前只有地图拾取物在用；写进技能的 `modifiers` 里**不生效** |
-| `wall_gain` | `value` 0–0.5 | 墙反弹后把整体速度乘 `(1 + value)`：撞墙不减反增 | 目前只有 `passive` 用；`Match::setup` 读一次写进 `Body.wallGain`，物理每次墙反弹读它 |
+| `wall_gain` | `value` −0.5–0.5 | 墙反弹后把整体速度乘 `(1 + value)`：正数 = 撞墙不减反增，负数 = 撞墙掉速 | 目前只有 `passive` 用；`Match::setup` 读一次写进 `Body.wallGain`，物理每次墙反弹读它 |
 
 `curve`：`linear`（默认）/ `ease_out` / `ease_in_out`。只影响数值随时间的变化曲线。
 
@@ -183,12 +184,13 @@ content/
 
 ### 2.5 charge（蓄力冲刺）
 
-有 `charge` 块的技能不再「冷却好立刻放」，而是先原地蓄力再冲出去。
+有 `charge` 块的技能不再「冷却好立刻放」，而是先蓄力再冲出去；默认蓄力期间站定不动，
+`mobile: true` 的变体（光球的 `lumen-dash`）则继续保持原速度滑行。
 带 `charge` 的技能 `modifiers` 可以为空（位移与伤害由 `charge` 负责）。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `duration` | float 0.2–10 | 蓄力时长（第一次放的时候用）；这期间速度被清零，球定在原地 |
+| `duration` | float 0.2–10 | 蓄力时长（第一次放的时候用）；默认这期间速度被清零、球定在原地（`mobile` 为 `true` 时不清零） |
 | `durationMin` | float 0–10 | 放熟之后的蓄力时长下限；`0` = 瞬发（不能大于 `duration`） |
 | `durationLearningCasts` | int 1–50 | 放几次把蓄力时间压到 `durationMin` |
 | `releaseSpeed` | float 50–2000 | 蓄满瞬间把速度设成这个值，方向 = 虚线方向 |
@@ -200,8 +202,10 @@ content/
 | `interruptImmuneCasts` | int 0–100 | 本局放够几次之后蓄力不再被撞击打断 |
 | `ramDamageScale` | float 0–5 | 冲出后第一次撞到对手的额外伤害 = 该值 × 接触相对速度 |
 | `turnSpeed` | float 30–1440 | 蓄力时身体转向瞄准方向的角速度（度/秒），只影响外观；虚线跟着身体朝向走 |
+| `mobile` | bool | 默认 `false`：蓄力时速度清零、球定在原地。`true`：不清速度，球带着惯性边滑边蓄力；冲刺方向仍是释放那一帧的瞄准方向。打断规则不变（撞击 / 眩晕照样取消蓄力） |
 
 不变量：蓄力被任何撞击打断就作废并进 CD（放够 `interruptImmuneCasts` 次之后不再被打断）；一次冲刺只结算一次额外伤害。
+`mobile` 只决定蓄力开始时要不要把速度清零，其余（打断、转向、成长、释放速度）全走同一套。
 三个「越放越强」的量都按本局释放次数线性插值，各自独立：蓄力时长（`durationLearningCasts`）、锁定延迟与抖动（`aimLearningCasts`）、打断免疫（`interruptImmuneCasts`）。
 转向只改朝向动画：蓄力时按 `turnSpeed` 慢慢转，按剩余蓄力时间算不够就自动提速，释放那一帧一定已经对准（冲刺方向始终是瞄准方向，不受转向影响）。
 
@@ -511,8 +515,8 @@ content/
 | 块 | 触发 | 一句话 |
 |---|---|---|
 | `siphon` | 主动 | 范围内每个对手掉血，自己按目标数回血 |
-| `slam` | 主动 | 原地前摇 → 以自己为圆心 AoE + 击退 + 自己放大一段时间 |
-| `beam` | 主动 | 前摇 → 沿瞄准方向一条长光束；路径上的灼烧带复用 `trail` |
+| `slam` | 主动 / 反打 | 原地前摇 → 以自己为圆心 AoE + 击退 + 自己放大一段时间；配 `on_hit` / `on_hit_by` 时无前摇、立刻炸（ADR-053） |
+| `beam` | 主动 / 反打 | 前摇 → 沿瞄准方向一条长光束；路径上的灼烧带复用 `trail`；配 `on_hit` / `on_hit_by` 时无前摇、方向由引擎补（ADR-053） |
 | `mine` | 主动 | 脚下埋雷；对手踩进来才点火，爆炸可连锁 |
 | `boomerang` | 主动 | 飞出去再飞回来，去程/回程各结算一次 |
 | `detonate` | 主动 | 引爆对手身上的毒层（毒层来自 `aura`） |
@@ -561,6 +565,7 @@ content/
 | `aura` | 被动：每秒 `dps` 磨血；每 `stackInterval` 秒叠 1 层毒（上限 `stackMax`）；离开光环 `stackClear` 秒后毒层清零 |
 | `detonate` | 每个对手按 `min(毒层, maxStacks) × damagePerStack` 结算，引爆后清空 |
 | `strike.follow` | `true` = 预警圈跟着对手走（跑不掉）；`false` = 钉在亮圈的位置（能躲） |
+| `strike.followSeconds` | `> 0` 时只跟这么多秒，之后预警圈钉在最后位置，对手可以在剩下的时间里跑出去（`0` = 整段预警都跟着，必砸在落脚点）。审判用 0.7 秒 |
 | `strike.interval` | **只有被动款用**：自己按它循环；主动款由 `trigger.cooldown` 限频 |
 | `mark.seconds` | 标记持续秒数；**`0` = 不过期**（被动款：每步重挑最近的目标，倒下自动补位） |
 | `mark.targets` | 同时标几个人（1~8，默认 1）：每步取最近的 N 个存活对手，被换掉的自动摘标记 |
@@ -580,10 +585,14 @@ content/
 - 主动块（`siphon` / `slam` / `beam` / `mine` / `boomerang` / `detonate` / `missile`，
   以及 §2.15 的 `vessel`）算「主动技能」，占「每个角色最多 1 个主动」的名额；
   `aura` / `strike` / `pack` / `chaos` 是常驻被动，不占名额。
+  例外：配 `on_hit` / `on_hit_by` 的 `slam` / `beam` 按触发方式算**被动**，不占名额（ADR-053）。
 - **`mine` 和 `mark` 是例外**：两者都能配 `cooldown`，也能配 `passive`
   （`mine` = 定时自动埋，ADR-044；`mark` = 常驻标人、每步重挑最近 N 个，ADR-045）。
   `strike` 反过来也能做成主动（配 `cooldown`）：`judgment` 就是这么用的。
   `chaos` 只能配 `passive`，`missile` 只能配 `cooldown`。
+- **`slam` / `beam` 也能配 `on_hit` / `on_hit_by`**（ADR-053，做「挨打反打」）：
+  事件触发没有前摇流程，所以这两种必须 `windup = 0`，会被校验器拦下。
+  光束在这种写法下由引擎按当前对手位置补方向（`Event` 里没有对手）。
 - **伤害归属**：`applyDamage(..., sourceBodyId)` 多了一个可选的「谁打的」。吸血只认带归属的伤害；
   撞击 / 缩圈 / 随机事件没有归属，不会给吸血供血。
 - 毒层挂在**受害者**身上，不区分来源：两个疫医同时贴脸会各叠各的，层数共享同一个上限。

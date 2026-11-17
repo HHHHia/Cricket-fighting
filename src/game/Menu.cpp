@@ -477,6 +477,7 @@ FfaLayout ffaLayoutFor(float width, float height, int itemCount) {
 // 底部 BACK + 地图条 + FIGHT。框宽按队伍数均分：2 队时一框五列，3~4 队时一框三列。
 struct TeamsLayout {
     Rect countButton[kTeamCount - 1];   // 2 / 3 / 4
+    Rect relayButton;                   // RELAY 开关（打开后锁 2 队）
     Rect box[kTeamCount];
     Rect back;
     Rect fight;
@@ -510,6 +511,8 @@ TeamsLayout teamsLayoutFor(float width, float height, int teamCount, int charact
         l.countButton[i] = Rect{countX + static_cast<float>(i) * (countWidth + countGap), 12.0f,
                                 countWidth, countHeight};
     }
+    // RELAY 开关放在队伍数左边：比「TEAMS」标签再往左一个按钮位。
+    l.relayButton = Rect{countX - 12.0f - 110.0f, 12.0f, 110.0f, countHeight};
 
     // 底部：BACK / 地图条 / FIGHT
     const float buttonHeight = 44.0f;
@@ -568,6 +571,14 @@ Rect teamTileRect(const TeamsLayout& layout, int team, int index) {
                 box.y + layout.tileTop +
                     static_cast<float>(row) * (layout.tileHeight + layout.tileGap),
                 layout.tileWidth, layout.tileHeight};
+}
+
+// 已选角色卡面右上角的两个小按钮：0 = 上场顺序往前挪，1 = 往后挪。
+// 放右上角而不是左下角：卡面底部是角色名，压上去看不清。
+Rect teamOrderArrowRect(Rect tile, int which) {
+    const float size = 16.0f;
+    return Rect{tile.right() - 3.0f - (size + 2.0f) * static_cast<float>(2 - which),
+                tile.y + 3.0f, size, size};
 }
 
 // 地图页右下角：常驻「新建地图」；选中的是自建图时它左边多出「编辑」。
@@ -1277,10 +1288,15 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     if (ffaSelected_.size() != pack.characters.size()) {
         ffaSelected_.assign(pack.characters.size(), 0);
     }
-    // 团队作战页同理：每队一份名单，下标和角色对齐
-    for (std::vector<char>& picks : teamPicks_) {
-        if (picks.size() != pack.characters.size()) {
-            picks.assign(pack.characters.size(), 0);
+    // 团队作战页同理：每队一份有序名单。角色表变了只丢掉越界的下标，剩下的顺序保留
+    // （内容包换了角色也不该把玩家排好的顺序打乱）。
+    for (std::vector<int>& order : teamOrder_) {
+        for (std::size_t i = 0; i < order.size();) {
+            if (order[i] < 0 || order[i] >= count) {
+                order.erase(order.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
         }
     }
     rightIndex_ = count > 1 ? 1 : 0;
@@ -1494,16 +1510,31 @@ void Menu::update(Renderer& renderer, Page page) {
             }
             return;
         }
-        // 队伍数 2 / 3 / 4：减队时把砍掉那几队的名单清空（那些角色退回未分配）
+        // RELAY 开关：打开后锁 2 队（接力本来就只有两队轮流）。
+        if (inside(layout.relayButton, mouse)) {
+            relay_ = !relay_;
+            if (relay_ && teamCount_ != 2) {
+                for (int team = 2; team < kTeamCount; ++team) {
+                    teamOrder_[team].clear();
+                }
+                teamCount_ = 2;
+            }
+            return;
+        }
+        // 队伍数 2 / 3 / 4：减队时把砍掉那几队的名单清空（那些角色退回未分配）；
+        // 选 3/4 队等于退出接力。
         for (int i = 0; i < kTeamCount - 1; ++i) {
             if (!inside(layout.countButton[i], mouse)) {
                 continue;
             }
             const int next = i + 2;
             for (int team = next; team < kTeamCount; ++team) {
-                teamPicks_[team].assign(static_cast<std::size_t>(count), 0);
+                teamOrder_[team].clear();
             }
             teamCount_ = next;
+            if (next != 2) {
+                relay_ = false;
+            }
             return;
         }
         // 地图条和选角页 / 混战页共用 mapIndex_
@@ -1523,17 +1554,39 @@ void Menu::update(Renderer& renderer, Page page) {
                 return;
             }
         }
-        // 点角色 = 加入 / 移出该队；同一个角色可以同时在多个队（镜像对战）
+        // 已选角色卡面左下角的 ↑↓：只在接力模式下显示，但也只在接力模式下有意义。
+        if (relay_) {
+            for (int team = 0; team < teamCount_; ++team) {
+                std::vector<int>& order = teamOrder_[team];
+                for (std::size_t slot = 0; slot < order.size(); ++slot) {
+                    const Rect tile = teamTileRect(layout, team, order[slot]);
+                    if (inside(teamOrderArrowRect(tile, 0), mouse)) {
+                        if (slot > 0) {
+                            std::swap(order[slot], order[slot - 1]);
+                        }
+                        return;
+                    }
+                    if (inside(teamOrderArrowRect(tile, 1), mouse)) {
+                        if (slot + 1 < order.size()) {
+                            std::swap(order[slot], order[slot + 1]);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        // 点角色 = 加入队尾 / 移出该队；同一个角色可以同时在多个队（镜像对战）
         for (int team = 0; team < teamCount_; ++team) {
+            std::vector<int>& order = teamOrder_[team];
             for (int i = 0; i < count; ++i) {
                 if (!inside(teamTileRect(layout, team, i), mouse)) {
                     continue;
                 }
-                char& pick = teamPicks_[team][static_cast<std::size_t>(i)];
-                if (pick != 0) {
-                    pick = 0;
+                const std::vector<int>::iterator it = std::find(order.begin(), order.end(), i);
+                if (it != order.end()) {
+                    order.erase(it);
                 } else if (teamTotalCount() < kMaxFighters) {
-                    pick = 1;
+                    order.push_back(i);
                 }
                 selectChanged_ = true;
                 return;
@@ -1932,12 +1985,24 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         renderer.drawText(ui(UiKey::TeamsHint, cjk),
                           Vec2{24.0f, 24.0f}, cjk ? 14 : 8, kDim);
 
-        // 顶部右边：队伍数 2 / 3 / 4，当前那颗点亮
+        // 顶部右边：RELAY 开关 + 队伍数 2 / 3 / 4，当前那颗点亮
+        {
+            const bool hot = inside(layout.relayButton, mouse);
+            Rgba fill = kButtonIdle;
+            if (relay_) {
+                fill = kActive;
+            } else if (hot) {
+                fill = kButtonHot;
+            }
+            widgets::buttonCard(renderer, layout.relayButton, fill, hot, false);
+            widgets::textIn(renderer, layout.relayButton, ui(UiKey::Relay, cjk),
+                            cjk ? 14 : 8, relay_ ? kText : kDim);
+        }
         const Rect first = layout.countButton[0];
         const std::string countLabel = ui(UiKey::TeamCount, cjk);
         const int countLabelSize = cjk ? 14 : 8;
         renderer.drawText(countLabel,
-                          Vec2{first.x - 10.0f -
+                          Vec2{layout.relayButton.x - 10.0f -
                                    static_cast<float>(renderer.measureText(countLabel, countLabelSize)),
                                first.center().y - (cjk ? 7.0f : 4.0f)},
                           countLabelSize, kDim);
@@ -1954,8 +2019,13 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
             widgets::textIn(renderer, layout.countButton[i], std::to_string(i + 2), 16,
                             active ? kText : kDim);
         }
+        if (relay_) {
+            // 接力模式下顶栏再加一句顺序提示，否则「卡面数字」容易被当成人数
+            renderer.drawText(ui(UiKey::RelayHint, cjk), Vec2{400.0f, 24.0f},
+                              cjk ? 14 : 8, kDim);
+        }
 
-        // 每个队一个框：框里列出全部角色，点一下 = 加入 / 移出这个队
+        // 每个队一个框：框里列出全部角色，点一下 = 加入队尾 / 移出这个队
         for (int team = 0; team < teamCount_; ++team) {
             const Rect box = layout.box[team];
             const Rgba color = teamColor(team);
@@ -1965,13 +2035,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
             const std::string name = teamName(team, cjk);
             renderer.drawText(name, Vec2{box.x + layout.pad, box.y + 8.0f}, cjk ? 16 : 8, color);
-            int members = 0;
-            for (int i = 0; i < count; ++i) {
-                if (teamPicks_[team][static_cast<std::size_t>(i)] != 0) {
-                    ++members;
-                }
-            }
-            const std::string memberText = std::to_string(members);
+            const std::vector<int>& order = teamOrder_[team];
+            const std::string memberText = std::to_string(order.size());
             const int memberSize = cjk ? 16 : 8;
             renderer.drawText(memberText,
                               Vec2{box.right() - layout.pad -
@@ -1982,9 +2047,36 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
             for (int i = 0; i < count; ++i) {
                 const Rect tile = teamTileRect(layout, team, i);
+                const std::vector<int>::const_iterator it =
+                    std::find(order.begin(), order.end(), i);
+                const bool selected = it != order.end();
                 drawTile(renderer, assets, pack_->characters[static_cast<std::size_t>(i)], tile,
-                         color, teamPicks_[team][static_cast<std::size_t>(i)] != 0,
-                         inside(tile, mouse), contentRoot, cjk);
+                         color, selected, inside(tile, mouse), contentRoot, cjk);
+                if (!selected) {
+                    continue;
+                }
+                // 左上角序号 = 入场顺序；接力模式下再加一组 ↑↓ 调序。
+                const std::string badge = std::to_string(
+                    static_cast<int>(it - order.begin()) + 1);
+                const Rect badgeRect{tile.x + 3.0f, tile.y + 3.0f, 16.0f, 16.0f};
+                renderer.drawRect(badgeRect, glass::tint(color, 225));
+                renderer.drawText(badge, Vec2{badgeRect.x + 5.0f, badgeRect.y + 2.0f}, 8, kText);
+                if (!relay_) {
+                    continue;
+                }
+                for (int which = 0; which < 2; ++which) {
+                    const Rect arrow = teamOrderArrowRect(tile, which);
+                    const bool arrowHot = inside(arrow, mouse);
+                    renderer.drawRect(arrow, arrowHot ? kButtonHot : kButtonIdle);
+                    renderer.drawRectLines(arrow, 1.0f, glass::tint(color, 160));
+                    const Vec2 c = arrow.center();
+                    const float half = 4.0f;
+                    const float lift = which == 0 ? 2.5f : -2.5f;
+                    const Vec2 tri[3] = {Vec2{c.x - half, c.y + lift},
+                                         Vec2{c.x + half, c.y + lift},
+                                         Vec2{c.x, c.y - lift}};
+                    renderer.drawConvexPoly(tri, 3, kText);
+                }
             }
         }
 
@@ -2245,17 +2337,14 @@ bool Menu::wantsMaps() const { return mapsRequested_; }
 bool Menu::wantsFfa() const { return ffaRequested_; }
 bool Menu::wantsTeams() const { return teamsRequested_; }
 int Menu::teamCount() const { return teamCount_; }
-const std::vector<char>& Menu::teamPicks(int team) const {
-    return teamPicks_[team < 0 ? 0 : (team >= kTeamCount ? kTeamCount - 1 : team)];
+const std::vector<int>& Menu::teamOrder(int team) const {
+    return teamOrder_[team < 0 ? 0 : (team >= kTeamCount ? kTeamCount - 1 : team)];
 }
+bool Menu::relayEnabled() const { return relay_; }
 int Menu::teamTotalCount() const {
     int total = 0;
     for (int team = 0; team < teamCount_; ++team) {
-        for (char pick : teamPicks_[team]) {
-            if (pick != 0) {
-                ++total;
-            }
-        }
+        total += static_cast<int>(teamOrder_[team].size());
     }
     return total;
 }
@@ -2265,14 +2354,7 @@ bool Menu::teamsReady() const {
     }
     // 每个启用中的队都要至少 1 人：空队开打等于那队直接不存在
     for (int team = 0; team < teamCount_; ++team) {
-        bool any = false;
-        for (char pick : teamPicks_[team]) {
-            if (pick != 0) {
-                any = true;
-                break;
-            }
-        }
-        if (!any) {
+        if (teamOrder_[team].empty()) {
             return false;
         }
     }

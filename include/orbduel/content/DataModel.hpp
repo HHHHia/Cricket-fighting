@@ -41,6 +41,7 @@ struct StatsDef {
     float restitution = 0.95f;
     float maxHp = 100.0f;
     float startSpeed = 420.0f;
+    float speedCap = 0.0f;        // >0 = 这只球的速度上限（px/s，每步钳一次）；0 = 只受地图上限
 };
 
 struct CharacterDef {
@@ -132,7 +133,8 @@ struct VfxDef {
     int count = 12;
 };
 
-// 蓄力冲刺：冷却到点后先原地蓄力，再沿「延迟锁定的敌人位置」冲出，撞到对手算一次重击。
+// 蓄力冲刺：冷却到点后先蓄力，再沿「延迟锁定的敌人位置」冲出，撞到对手算一次重击。
+// 默认蓄力时原地站住（速度清零）；`mobile` 打开后带着惯性边滑边蓄力。
 struct ChargeDef {
     bool enabled = false;
     float duration = 3.0f;         // 蓄力时长（秒，第一次放的时候用）
@@ -147,6 +149,7 @@ struct ChargeDef {
     int interruptImmuneCasts = 15; // 放够几次之后蓄力打不断
     float ramDamageScale = 0.12f;  // 撞击额外伤害 = scale × 接触瞬间相对速度
     float turnSpeed = 240.0f;      // 蓄力时身体转向瞄准方向的角速度（度/秒；只影响外观）
+    bool mobile = false;           // 蓄力时保持当前速度继续滑行（false = 原地站住，光球用 true）
 };
 
 // 引力井（被动）：把范围内的敌人往自己中心拉；敌人进到核心圈就掉血、并被随机传送走。
@@ -505,6 +508,7 @@ struct StrikeDef {
     float radius = 90.0f;
     float damage = 28.0f;
     bool follow = true;
+    float followSeconds = 0.0f;   // >0 = 预警圈只跟这么多秒就钉住（0 = 全程跟着，必定砸在落脚点）
 };
 
 // 定罪（ADR-045）：标记最近的 targets 个对手（主动款一秒一个，被动款常驻）。

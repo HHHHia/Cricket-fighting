@@ -160,6 +160,10 @@ int main(int argc, char** argv) {
             options.fullscreen = true;
         } else if (arg == "--ffa" && i + 1 < argc) {
             options.fighters = std::atoi(argv[++i]);
+        } else if (arg == "--relay" && i + 1 < argc) {
+            // "lancer,medic|colossus,hunter"：竖线分队，逗号是入场顺序
+            options.relaySpec = argv[++i];
+            options.startInMenu = false;
         } else if (arg == "--no-audio") {
             options.noAudio = true;
         } else if (arg == "--audio-log") {
@@ -190,6 +194,7 @@ int main(int argc, char** argv) {
             std::printf("  orbduel --speed 4               4 倍速开局（对局中可点底部按钮切档）\n");
             std::printf("  orbduel --fullscreen            启动即全屏（游戏内 F11 也能切）\n");
             std::printf("  orbduel --ffa 4                 4 个球自由混战（2~8，默认 2）\n");
+            std::printf("  orbduel --relay \"a,b|c,d\"       接力（车轮战）：竖线分队、逗号是入场顺序\n");
             std::printf("  orbduel --seconds 5             游戏时间跑满 5 秒后自动退出\n");
             std::printf("  orbduel --screenshot a.png --shot-at 11   游戏时间第 11 秒存图后退出\n");
             std::printf("  orbduel --no-audio              静音启动（录屏 / 排查用）\n");

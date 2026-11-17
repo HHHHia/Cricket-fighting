@@ -1439,3 +1439,207 @@ FFA 从 85.5% 掉到 27.2%、1v1 从 55.3% 掉到 44.7%，两项都在中游。�
 - `tools/probes/stance_probe.cpp`（新）：**10 项全过** —— 200 px 进形态、300 px 不进、
   贴住立刻 9 伤、tick 未到不重复、0.5 s 再结算、范围里没贴住不掉血、拉开立即退出且不再掉血。
 - `--headless --seconds 60 --char hunter --enemy colossus --seed 3`：`phase=2 elapsed=32s hp0=126 hp1=0`。
+
+---
+
+## ADR-051 接力（车轮战）：2 队各出 1 个，死了换下一个，胜者带血留场
+
+**背景。** 用户要一个新模式：分两队、每队可以选任意数量的球，两队轮流各派 1 个交战；
+没血的退场、还有血的留在场中继续打，按这个判胜负。做法上先试过「每场重开一局 Match、
+只把 HP 带过去」，但用户明确要求**不缩圈**、而且「留在场中」要真的留在原地，于是改成
+一个 Match 从头打到尾：替补球 setup 时建好 Body 但停用、放在场外，轮到才激活。
+
+**决定。**
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 架构 | 一个 Match 打到尾；`Match::setRelayPlan()` 在 setup 前交名单 | 不每场重建：位置/护盾/毒/冷却全都自然延续，`--seconds`、结算、BGM 都不用改。代价是 Match 里多一层状态机 |
+| 替补球 | setup 时建 Body、`Body.active=false` 停在 `(-10000,-10000)`；死球同样只停用、**不删** | `World` 不支持中途删 Body（id == 下标），而且 `Match::update()` 遇到空 Body 会直接 return；停用 + 不画 = 和删掉等价 |
+| 胜负 | `Fighter::alive` = 在场上；`eliminated_[]` = 永久退场。一队 `remaining == 0` 即败，两队同时耗尽 = 平局 | 不走 `HpRule`：它只看「场上几个活的」，会把「场上只剩一个但替补还在等」误判成整局结束 |
+| 不缩圈 | 接力时整个跳过 `zone_.update()` 与 `finishByHp()` | 缩圈会让第二场一开局就在压缩场地里，且 `finishByHp()` 会按 HP 判掉整局 |
+| 防拖死 | 每场（换人重置）超过 90 s 无死亡 → 双方每步吃环境伤害：2 dps 起、每 10 s +2、上限 20 | 仍是「被打死才算」，不引入缩圈；90 s 内正常打，超时才加压 |
+| 退场结算 | 死亡确认后：清上一场双方技能留下的地面/飞行物；清死者施加的毒/标记/减速；存活者回 12% 最大生命（封顶）；1.0 s 过场 | 清场只清技能产物，随机事件继续；身上的护盾/毒/标记/冰冻/冷却保留（`relayClearField` 只动世界对象） |
+| 入场 | 下一个球落在**离对手最远**的合法点（48 次拒绝采样），0.5 s 无敌，满血、状态全新 | 无敌是为了不被落雷/导弹一落地秒杀；`entryGuard_[]` 在 `applyDamage` 最前面拦 |
+| 队伍与顺序 | 固定 2 队，每队 1–4（总数仍受 `kMaxFighters = 8`）；Teams 页 `RELAY` 开关 + 点选即入队尾、卡面 ↑↓ 调顺序、左上角标序号 | 顺序是玩法的一半：4 个以内不做拖拽，↑↓ 够了 |
+| 观感 | 顶部两排 20 px 头像（在场亮 / 待命半透明 / 阵亡灰度 + 红叉）、`ROUND n`、`NEXT: 名字 0.8s`、`SUDDEN DEATH -N/s`；结算报「剩 2 / 3」 | 接力强制走 1v1 左右布局（`fighterCount > 2` 的多条血条分支要排除接力） |
+| 入口 | 菜单：Teams 页 `RELAY`（只在本次运行内保留）；CLI：`--relay "a,b\|c,d"` | 没有 CLI 就没法 headless 回归/批量跑 |
+
+**已知取舍。**
+
+- 替补球也占 `count_`，所以 `Game` 里所有按球序号开的定长表仍按「报名总数」算；
+  渲染靠 `body->active` / `fighter.alive` 过滤，停用的球不会被画。
+- 换人时 `relayClearField()` 会清掉存活者刚铺的冰面/地雷 —— 用户选的是「只清上一场双方
+  技能留下的东西」，所以胜者没有主场优势。
+- 90 s 的钟**按场重置**（换人重新数）；过场 1.0 s 期间不计时。
+- 缩圈相关的 HUD（`ZONE CLOSING`）在接力里永远不会出现。
+- 清场时如果血管/钩锁正连着，会先恢复 `ignorePair` 再断，否则下一场这两个 body 会互相穿。
+
+**验证。**（2026-11-17，未跑胜率矩阵）
+
+- `build.ps1 -SkipRun`：0 警告；`--selftest` OK。
+- `--headless --relay "bastion,judge,cryo|colossus,hunter,prism" --seconds 400 --seed 11`：
+  6 球 3v3 打满 5 场、283 s，日志顺序正确：`fighter 0 eliminated → fighter 3 survives
+  with 170 hp (+36) → fighter 1 enters (team 0, round 1)` … `match over, winner team 0`。
+- `--headless --relay "bastion,judge,cryo,hunter|colossus,prism,magma,plague" --seconds 600
+  --seed 7`：4v4（满 8 球）打满 7 场、318 s。
+- `--headless --relay "bastion|bastion" --seconds 400 --seed 1/2/3`：每局都在 90 s 后打出
+  `relay: sudden death on (round 1, 2 dps)`，约 100 s 内分出胜负（不缩圈也能收场）。
+- `--headless --relay "bastion,judge|colossus,hunter" --seconds 60 --seed 5`：60 s 内
+  无死亡，双方照常打到结束，没有崩。
+## ADR-052 蓄力可移动：光球边滑边蓄力，其它蓄力不变
+
+**背景。** 用户要光球（lumen）蓄力时「可以边移动边进行蓄力，不用停下」，并明确棱镜
+不要受影响。查代码：光球的蓄力是 `dash` 技能的 `charge` 块，蓄力开始那一帧
+`self.vel = 0`（`SkillSystem::update`），之后物理没有阻尼，所以整段蓄力都定在原地；
+棱镜走的是 `pierce-beam` 的 `beam.windup` 分支，那段**每帧**都清速度（`state.winding`），
+两条分支互不相干。`dash` 同时被隐藏角色 lancer 使用。
+
+**决定。**
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 开关 | `ChargeDef::mobile`（内容字段 `charge.mobile`，默认 `false`） | 默认值保持旧行为：所有已有蓄力技能不受影响；只有显式打开才变 |
+| 光球 | 新建 `content/skills/lumen-dash.json`（数值照抄 `dash`，`mobile: true`），lumen 改用它 | 不直接改 `dash.json`：lancer 的冲刺手感保持原样，两个角色各留一份 |
+| 棱镜 | 完全没动：`beam.windup` 的每帧清零与打断规则原样保留 | 用户明确要求不影响棱镜；两套前摇本来就分开实现 |
+| 语义 | `mobile` 只跳过「蓄力开始清速度」这一下；打断（撞击 / 眩晕）、转向、成长、释放速度全不变 | 冲刺方向仍是释放那一帧的瞄准方向，所以「边滑边蓄」不会变成加速冲刺 |
+
+**已知取舍。**
+
+- `mobile` 的蓄力仍然会被球-球撞击打断（放够 `interruptImmuneCasts` 次才免疫）——
+  它会主动跑到对手身上，打断率比站定蓄力更高，这是规则一致的代价，不是 bug。
+- 蓄力期间保留的是**当时的速度**，之后没有任何推力；撞墙照常反弹（光球还吃
+  `photon-recoil` 的 +12%），所以速度可能越滑越快。
+- 日志 `charge start:` 现在多带一个 `speed=`，用来一眼看出这次是站定（`speed=0`）
+  还是滑行蓄力。
+
+**验证。**（2026-11-17）
+
+- `.\build.ps1 -SkipRun` 通过，`tools/validate_content.ps1`：`15 characters, 36 skills, 3 maps`。
+- `--headless --char lumen --enemy bastion --seed 3 --seconds 12`：`charge start: lumen-dash speed=711`、
+  下一发 `speed=1339` —— 蓄力开始时球在动。
+- `--headless --dummy --char lancer --enemy bastion --seed 3 --seconds 12`：`charge start: dash speed=0`
+  —— 旧蓄力仍是原地。
+- `--headless --char prism --enemy bastion --seed 5 --seconds 20`：`windup start: pierce-beam` 与
+  `beam: ... hits=` 照常，棱镜未受影响。
+- `--headless --seconds 60 --seed 9`：`run finished: phase=1 elapsed=60s`，无崩。
+- 没有跑胜率矩阵（用户口径：矩阵后面统一跑）。
+
+## ADR-053 挨打反打：slam / beam 可以挂在 on_hit / on_hit_by 上
+
+**背景。** 上一轮 1v1 全矩阵（内容哈希 `59479c1e`）里，岩浆 / 刺球 / 冰球 / 棱镜 的胜率是
+30.6 / 47.1 / 38.4 / 39.9%，但对「四强」（巨像 / 猎手 / 法官 / 疫医）只有 2.7 / 8.9 / 11.9 / 13.0%，
+对其他球却有 44~66% —— 它们不是整体弱，是被**冲撞型**结构克制。用户选了「先补被四强压死的」
+这一档，所以这一轮加的是「挨打就反打」，不是加血加伤。
+
+**决定。**
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 触发 | `slam` / `beam` 允许配 `on_hit` / `on_hit_by`（校验器同步放行） | 不改 `cast()` 的施放流程：事件触发走 `onEvent → cast → castPending → Match`，本来就是「立刻生效」，正好等于 windup = 0 |
+| 前摇 | 这两种事件触发**必须** `windup = 0`，否则校验器报错 | 没有前摇流程就没有「站定挨打」的窗口，也不会出现前摇被打断的语义 |
+| 方向 | `SkillSystem` 每步记 `enemy_`；`cast()` 里对事件触发的 `beam` 用 `aimAt(..., 0)` 补方向 | `Event` 里只有自己的身体，算不出该朝谁放；这一改对所有「事件触发的定向技能」通用 |
+| 名额 | 按触发方式算**被动**（`isActiveSkill()` 只看 cooldown / manual），不占「最多 1 个主动」 | 四个角色都已各有 1 个主动，反打只能做成被动 |
+| 数值 | `molten-retort` / `spike-retort` / `frost-shell` / `prism-reflect` 四个新技能 | 第一版反打偏强（棱镜 1v1 到 64.4%），统一收了一轮：冷却 5.5~6 → 7~8，伤害 28/12/10 → 16/10/6 |
+
+| 角色 | 新技能 | 效果 | 1v1 修前 → 修后 | 对四强 修前 → 修后 |
+|---|---|---|---|---|
+| magma | `molten-retort` 熔火回震 | 被撞：170 px 内 24 伤、推 250（CD 6） | 30.6% → **47.5%** | 2.7% → 23.2% |
+| cryo | `frost-shell` 霜壳 | 被撞：吸收 20 伤 2 s、140 px 推 200、6 伤（CD 8） | 38.4% → **47.4%** | 11.9% → 21.0% |
+| prism | `prism-reflect` 棱镜反射 | 被撞：贴身光束 16 伤、推 170（CD 7） | 39.9% → **52.4%** | 13.0% → 28.5% |
+| urchin | `spike-retort` 刺环回弹 | 被撞：150 px 内 10 伤、推 300（CD 7） | 47.1% → **52.9%** | 8.9% → 18.7% |
+
+**已知取舍。**
+
+- 反打只认**球-球撞击**（物理层保证一次相撞只发一次 `Hit`）。撞墙、落雷、导弹、刀的判定都
+  不算「挨打」，所以它对法官的落雷 / 猎手的刀几乎没帮助（刺球对法官仍是 1%）。
+- `on_hit` 与 `on_hit_by` 在运行时是同一个口径（`SkillSystem::onEvent` 只判「我在不在这次相撞里」），
+  这是 2026-11-16 修镜像局时定下的：不然 1 号位永远不触发 `on_hit_by`。
+- 反打的伤害走 `deferDamage`，同一步内和撞击伤害一起结算，不会抢在撞击之前。
+
+**验证。**（2026-11-17）
+
+- `tools/validate_content.ps1`：`15 characters, 40 skills, 3 maps`（并放行 slam/beam 的 on_hit 写法）。
+- `--headless --char magma --enemy colossus --seed 3 --seconds 40`：10 次 slam，其中 3 次 `r=170`
+  （反打）与巨像的 `r=215` 交替出现。
+- `--headless --char prism --enemy colossus --seed 3 --seconds 40`：6 次 beam，反射的那几次是
+  `pieces=1`（贯穿光束本体是 `segments=3`）。
+- `--headless --seconds 60 --seed 9`：`run finished: phase=1 elapsed=60s`，无崩。
+- 单格探针（`--mode 1v1 --chars <全 13 球> --seeds 96`，每球 n=2304）：上表的「修后」数字。
+  完整矩阵没跑（用户口径：矩阵后面统一跑）。
+
+## ADR-054 五个旋钮：巨像限速 / 猎手降伤 / 审判落雷不再必中 / 堡垒加值 / 岩浆火雨加大
+
+**背景。** 上一轮把四个被四强压死的球补起来之后，用户直接点了五个旋钮（原话：巨像速度上限 400、
+猎手伤害降低、judge 落雷没那么准、堡垒增加数值、岩浆火雨范围提升）。其中两个现有内容表达不了：
+「角色速度上限」和「预警圈不要全程跟着」。
+
+**决定。**
+
+| 项 | 内容改法 | 引擎改法 | 单因子效果（1v1 总胜率，96 seed） |
+|---|---|---|---|
+| 巨像 | `colossus.stats.speedCap = 400` | 新字段 `StatsDef::speedCap` → `Body::speedCap`，`World::step` 每步钳一次 | 设 400 vs 不设：81.0% vs 79.8%（≈噪声） |
+| 猎手 | 回旋镖 33→26、双刀 9→7 | 无 | 79.3% → **68.7%**（−10.6pp） |
+| 审判 | `judgment.strike.followSeconds = 0.7` | 新字段 `StrikeDef::followSeconds`；`Match::updateStrike` 只跟这么多秒就钉住 | 0.0 vs 0.7：61.2% → **50.2%**（−11.0pp） |
+| 堡垒 | HP 280→320、装甲板 1.5→2.5、齐射 4→6 | 无 | 旧值 → 新值：19.0% → **41.0%**（+22.0pp） |
+| 岩浆 | 陨石半径 110→150 | 无 | 110 vs 150：47.1% → **59.4%**（+12.3pp） |
+
+> 单因子效果的分母都是「其它改动全部在位」时的同一批 96 seed，不是旧矩阵；旧矩阵（哈希
+> `59479c1e`）还早于光球滑行蓄力和四个反打技能。
+
+**已知取舍。**
+
+- **巨像的 400 上限几乎没效果**：它开局 375，平时就撞不到 400；硬壁的 +30% 只在撞墙那一步
+  冒个头（日志里见过撞后 509 px/s，下一步就被钳回 400）。所以旧矩阵 85.0 → 现在 81.0 里，
+  只有约 1pp 是限速带来的，其余是别人变强。要真削巨像得压到 330~350，或者动崩地。
+- **审判的落雷从「必中」变成「0.7 s 后钉住」**：半径 110 + 体型修正下，慢球仍然躲不开
+  （实测每 6 s 一发照常命中），快球和弹跳球开始能跑出去。这是 −11pp 的来源。
+- **岩浆 59.4% 已经是这批里最强的**：半径是极陡的旋钮（110→150 值 +12pp）。
+  想收回来一档就用 140（预期 ~53~55%），但这次按用户原话先给 150。
+- 堡垒 41.0% 仍是偏下档；这轮只加数值没机制。
+- 猎手 68.7%（原 82.3%）仍高于中位：它靠回旋镖对空 + 双刀贴身双路输出，降数值能压下来，但
+  它跟巨像一样属于「打谁都 80%」的那类，真要压到 50 需要动机制。
+- **本轮是所有改动共用一次 `speedCap` / `followSeconds` 读档**：两个字段默认值都是 0，
+  没写的角色行为完全不变（`--headless --seconds 60` 回归与 `--selftest` 均通过）。
+
+**验证。**（2026-11-17）
+
+- `cmake --build build`：无 error / 无 warning；`tools/validate_content.ps1`：`15 characters, 40 skills, 3 maps`。
+- 限速行为：临时把巨像 `speedCap` 改成 50，`--headless --char colossus --enemy hunter --seed 3
+  --seconds 20` 的撞墙日志最大速度 4.2 px/s、总 hits=1；改回 400 后同一局 hits=27。
+- 审判：同一批 96 seed，`followSeconds` 0.0 时审判 61.2%，0.7 时 50.2%。
+- 60 s 回归：`run finished: phase=1 elapsed=60s hits=10 hp0=62 hp1=139`；`--selftest`: `status OK`。
+- 当前 1v1 全表（96 seed，13 球；括号里是旧矩阵）：巨像 81.0（85.0）/ 猎手 68.7（82.3）/
+  岩浆 59.4（30.6）/ 疫医 59.0（68.3）/ 棱镜 53.1（39.9）/ 审判 50.2（68.9）/ 刺球 47.5（47.1）/
+  黑洞 43.6（51.4）/ 冰球 43.0（38.4）/ 工兵 41.1（49.4）/ 堡垒 41.0（25.6）/ 光球 33.9（29.4）/
+  血蛭 28.5（33.6）。
+
+## ADR-055 硬壁改成撞墙掉速（wall_gain 支持负数）
+
+**背景。** 用户要「设置巨像撞墙掉速」。原来 `hard-wall` 是 `wall_gain: 0.3`（撞墙速度 ×1.3，
+ADR-048 的「撞墙增值」），而 `wall_gain` 的值域被卡在 0~0.5，负数根本表达不了「掉速」。
+
+**决定。**
+
+| 项 | 决定 | 关键取舍 |
+|---|---|---|
+| 值域 | `wall_gain` 从 0~0.5 放到 −0.5~0.5 | 正数还是「撞墙加速」（光球的 photon-recoil 0.12 不变），负数 = 撞墙掉速 |
+| 物理 | `World` 里把 `if (wallGain > 0)` 改成 `if (wallGain != 0)`，乘 `max(0.05, 1 + gain)` | 保留 5% 的地板，防止一路撞成 0 速；地面上限仍由每步开头的 `maxSpeed` 兜 |
+| 巨像 | `hard-wall` 的 `wall_gain` 0.3 → **−0.2**（每次撞墙只剩 80%，还要再乘墙弹性 0.98） | 石柱照旧剥落，所以硬壁现在＝「撞墙掉速 + 撞落石柱」，不再是加速被动 |
+| 文档 | `CONTENT_FORMAT` 的 op 表、`Body.hpp` 注释同步 | — |
+
+**已知取舍。**
+
+- 掉速是**每次反弹乘一次**，会跟墙弹性 0.98 叠乘，连续撞墙会越撞越慢：实测 −20% 时墙反弹日志
+  的速度均值 66 px/s（无加成时 118，+30% 时能到 509）。低俗脱困（2 s 低于 120 px/s 就弹 500）
+  会兜住，所以不会真的卡死。
+- **胜率几乎没动**：+30% / −5% / −20% 三档分别 81.0% / 81.8% / 81.5%（96 seed，n=2304），
+  比赛平均时长都是 58.8 s、0 超时。也就是说巨像的强度来自崩地 46 伤 + 石柱 + 300 血，
+  **不是**撞墙手感；这次是手感改动，不是平衡改动。
+
+**验证。**（2026-11-17）
+
+- `cmake --build build`：无 error / 无 warning；`tools/validate_content.ps1`：`15 characters, 40 skills, 3 maps`。
+- `--headless --char colossus --enemy hunter --seed 7 --seconds 90`：墙面反弹速度均值 66 px/s
+  （无加成 118、旧 +30% 能到 509）；`escape burst` 照常触发，没有卡死。
+- A/B（96 seed，1v1 总胜率）：+30% → 81.0%，−5% → 81.8%，−20% → 81.5%；平均时长 58.8 s，超时 0。
+- `--headless --seconds 60 --seed 9`：`run finished: phase=1 elapsed=60s hits=22`；`--selftest`: `status OK`。

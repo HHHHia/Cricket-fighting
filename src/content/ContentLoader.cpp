@@ -319,6 +319,7 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.charge.interruptImmuneCasts = readInt(charge, "interruptImmuneCasts", 15);
             def.charge.ramDamageScale = readFloat(charge, "ramDamageScale", 0.12f);
             def.charge.turnSpeed = readFloat(charge, "turnSpeed", 240.0f);
+            def.charge.mobile = readBool(charge, "mobile", false);
         }
 
         if (root.contains("gravity") && root["gravity"].is_object()) {
@@ -628,6 +629,7 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
             def.strike.radius = readFloat(block, "radius", 90.0f);
             def.strike.damage = readFloat(block, "damage", 28.0f);
             def.strike.follow = readBool(block, "follow", true);
+            def.strike.followSeconds = readFloat(block, "followSeconds", 0.0f);
         }
 
         if (root.contains("mark") && root["mark"].is_object()) {
@@ -742,12 +744,25 @@ void loadSkills(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& 
         // 地雷是例外：既可主动施放（cooldown），也可做成常驻被动（ADR-044）。
         // 定罪也是例外：被动款常驻标人（ADR-045，审判的定罪）。
         // 混沌碰撞是纯被动：只认 passive（它是「碰撞之后改速度」，没有施放动作）。
-        if ((def.siphon.enabled || def.vessel.enabled || def.slam.enabled || def.beam.enabled ||
+        // 崩地 / 光束也是例外：可以挂在 on_hit / on_hit_by 上做「挨打反打」（ADR-053）——
+        // 事件触发没有前摇流程，所以这两种必须 windup = 0。
+        const bool hitTriggered = def.trigger.kind == TriggerKind::OnHit ||
+                                  def.trigger.kind == TriggerKind::OnHitBy;
+        const bool counterBlock = hitTriggered && (def.slam.enabled || def.beam.enabled);
+        if ((def.siphon.enabled || def.vessel.enabled ||
+             (!counterBlock && (def.slam.enabled || def.beam.enabled)) ||
              def.boomerang.enabled || def.detonate.enabled || def.missile.enabled) &&
             def.trigger.kind != TriggerKind::Cooldown) {
             addIssue(issues, IssueSeverity::Error, def.sourceFile,
                      "siphon / vessel / slam / beam / boomerang / detonate / missile "
-                     "只能配 trigger.kind = cooldown");
+                     "只能配 trigger.kind = cooldown（slam / beam 例外，可配 on_hit / on_hit_by）");
+        }
+        if (counterBlock) {
+            const float windup = def.slam.enabled ? def.slam.windup : def.beam.windup;
+            if (windup > 0.0f) {
+                addIssue(issues, IssueSeverity::Error, def.sourceFile,
+                         "on_hit / on_hit_by 的 slam / beam 没有前摇，windup 必须为 0");
+            }
         }
         if (def.mark.enabled && def.trigger.kind != TriggerKind::Cooldown &&
             def.trigger.kind != TriggerKind::Passive) {
@@ -1153,6 +1168,7 @@ void loadCharacters(const fs::path& dir, ContentPack& pack, std::vector<LoadIssu
             def.stats.restitution = readFloat(stats, "restitution", 0.95f);
             def.stats.maxHp = readFloat(stats, "maxHp", 100.0f);
             def.stats.startSpeed = readFloat(stats, "startSpeed", 400.0f);
+            def.stats.speedCap = readFloat(stats, "speedCap", 0.0f);
         }
 
         if (root.contains("skills") && root["skills"].is_array()) {

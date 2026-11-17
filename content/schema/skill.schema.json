@@ -97,7 +97,8 @@
         "aimLearningCasts": { "type": "integer", "minimum": 1, "maximum": 50 },
         "interruptImmuneCasts": { "type": "integer", "minimum": 0, "maximum": 100 },
         "ramDamageScale": { "type": "number", "minimum": 0, "maximum": 5 },
-        "turnSpeed": { "type": "number", "minimum": 30, "maximum": 1440 }
+        "turnSpeed": { "type": "number", "minimum": 30, "maximum": 1440 },
+        "mobile": { "type": "boolean" }
       }
     },
     "gravity": {
@@ -419,7 +420,8 @@
         "warnTime": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
         "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
         "damage": { "type": "number", "minimum": 0, "maximum": 500 },
-        "follow": { "type": "boolean" }
+        "follow": { "type": "boolean" },
+        "followSeconds": { "type": "number", "minimum": 0, "maximum": 10 }
       }
     },
     "mark": {

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "spike-retort",
+  "name": { "en": "Spike Retort", "zh": "刺环回弹" },
+  "desc": { "en": "When rammed, the spikes flare out: 10 damage and a 300 shove inside 150 px.", "zh": "被撞时尖刺炸开：150 px 内 10 伤、推开 300。" },
+  "trigger": { "kind": "on_hit_by", "cooldown": 7.0 },
+  "slam": {
+    "windup": 0.0,
+    "radius": 150.0,
+    "damage": 10.0,
+    "push": 300.0,
+    "selfScale": 1.0,
+    "selfScaleSeconds": 0.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 45
+}

@@ -146,11 +146,14 @@ public:
     const std::vector<char>& ffaSelected() const;
 
     // ---- 团队作战页 ----
-    // 当前队伍数（2 ~ kTeamCount）。teamPicks(k) 的下标和 pack.characters 对齐，
-    // 值非 0 = 该角色在 k 队；同一个角色可以同时出现在多个队里（镜像对战）。
-    // 参赛名单 = 依次遍历 0..teamCount()-1 队、每队按角色顺序，球序号就是遍历顺序。
+    // 当前队伍数（2 ~ kTeamCount）。teamOrder(k) 是该队按「入场顺序」排好的角色下标
+    // （下标和 pack.characters 对齐）；同一个角色可以同时出现在多个队里（镜像对战）。
+    // 普通团队战：球序号 = 依次遍历各队、每队按这个顺序；接力模式：这个顺序就是换人顺序。
     int teamCount() const;
-    const std::vector<char>& teamPicks(int team) const;
+    const std::vector<int>& teamOrder(int team) const;
+    // 接力（车轮战）开关：打开时锁 2 队，每队同时只上 1 个，死了按 teamOrder 换下一个。
+    // 状态只在本次运行内保留（进菜单不会重置，重启回到关）。
+    bool relayEnabled() const;
     // 保存完新图后让地图页直接停在那张图上（找不到就忽略）。
     void selectMap(const std::string& id);
 
@@ -189,7 +192,8 @@ private:
     std::vector<char> ffaSelected_;   // 多球混战页的勾选状态，下标和 pack.characters 对齐
     bool teamsRequested_ = false;
     int teamCount_ = 2;                              // 团队作战页当前几队
-    std::vector<char> teamPicks_[kTeamCount];        // [队][角色下标] = 该角色在这个队
+    std::vector<int> teamOrder_[kTeamCount];         // [队] = 按入场顺序排的角色下标
+    bool relay_ = false;                             // 接力（车轮战）开关
     bool hazardChanged_ = false;
     HazardSettings hazardSettings_{};
     bool cjkFontAvailable_ = true;

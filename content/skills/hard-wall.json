@@ -2,10 +2,10 @@
   "format": 1,
   "id": "hard-wall",
   "name": { "en": "Hard Wall", "zh": "硬壁" },
-  "desc": {"en": "Wall bumps stop draining speed and instead add 30%, and knock a stone pillar loose at the impact point.", "zh": "撞墙不再掉速，反而加 30%；并撞落一根石柱，留在撞击点挡路。"},
+  "desc": {"en": "Wall bumps keep only 80% of the speed after the bounce, and knock a stone pillar loose at the impact point.", "zh": "撞墙只保留 80% 速度（其余球按墙弹性反弹），并撞落一根石柱留在撞击点挡路。"},
   "trigger": { "kind": "passive" },
   "modifiers": [
-    { "op": "wall_gain", "value": 0.3 }
+    { "op": "wall_gain", "value": -0.2 }
   ],
   "hazardOnWall": [
     {

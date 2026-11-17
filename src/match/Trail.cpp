@@ -52,6 +52,17 @@ void TrailField::attachSource(int owner, const SkillDef* skill) {
     list.push_back(source);
 }
 
+void TrailField::reseed(int owner) {
+    if (owner < 0 || owner >= kMaxFighters) {
+        return;
+    }
+    for (Source& source : sources_[owner]) {
+        source.seeded = false;
+        source.accum = 0.0f;
+        source.last = Vec2{};
+    }
+}
+
 void TrailField::update(float dt, float elapsed, const Body* const* bodies, int bodyCount) {
     // 1. 寿命：永久痕迹（life = 0）不减
     for (TrailPatch& patch : patches_) {

@@ -298,8 +298,8 @@ if (Test-Path $SkillDir) {
             if ($op -eq 'pierce' -and [double](Prop $m 'value') -le 0) {
                 Fail $src "pierce 的 value（每次穿过的伤害）必须大于 0"
             }
-            if ($op -eq 'wall_gain' -and ([double](Prop $m 'value') -lt 0 -or [double](Prop $m 'value') -gt 0.5)) {
-                Fail $src "wall_gain 的 value（撞墙增速比例）必须落在 0~0.5"
+            if ($op -eq 'wall_gain' -and ([double](Prop $m 'value') -lt -0.5 -or [double](Prop $m 'value') -gt 0.5)) {
+                Fail $src "wall_gain 的 value（撞墙速度比例）必须落在 -0.5~0.5（负数 = 掉速）"
             }
             InRange $m 'cap' 0.0 1.0 $src
             InRange $m 'capWindow' 0.0 60 $src
@@ -458,11 +458,26 @@ if (Test-Path $SkillDir) {
         }
 
         # ---- ADR-040 的九个新块 + ADR-042 的血管 / 血包 + ADR-044 的导弹 / 混沌 ----
-        if (($null -ne $siphon -or $null -ne $vessel -or $null -ne $slam -or $null -ne $beam -or
-             $null -ne $boomerang -or $null -ne $detonate -or
-             $null -ne $missile) -and
+        # 崩地 / 光束例外：可以挂在 on_hit / on_hit_by 上做「挨打反打」（ADR-053）。
+        # 事件触发没有前摇流程，所以这两种必须 windup = 0。
+        $HitTriggered = $SkillTriggerKinds[$id] -eq 'on_hit' -or $SkillTriggerKinds[$id] -eq 'on_hit_by'
+        $CounterBlock = $HitTriggered -and ($null -ne $slam -or $null -ne $beam)
+        if ((($null -ne $siphon -or $null -ne $vessel -or
+              $null -ne $boomerang -or $null -ne $detonate -or $null -ne $missile) -or
+             ((-not $CounterBlock) -and ($null -ne $slam -or $null -ne $beam))) -and
             $SkillTriggerKinds[$id] -ne 'cooldown') {
-            Fail $src "siphon/vessel/slam/beam/boomerang/detonate/missile 只能配 trigger.kind = cooldown"
+            Fail $src "siphon/vessel/slam/beam/boomerang/detonate/missile 只能配 trigger.kind = cooldown（slam / beam 例外，可配 on_hit / on_hit_by）"
+        }
+        if ($CounterBlock) {
+            $windupValue = 0.0
+            if ($null -ne $slam) {
+                $windupValue = [double](Prop $slam 'windup')
+            } elseif ($null -ne $beam) {
+                $windupValue = [double](Prop $beam 'windup')
+            }
+            if ($windupValue -gt 0.0) {
+                Fail $src "on_hit / on_hit_by 的 slam / beam 没有前摇，windup 必须为 0"
+            }
         }
         # 定罪也能做常驻被动（ADR-045：审判的定罪永久标最近的 3 个对手）
         if ($null -ne $mark -and $SkillTriggerKinds[$id] -ne 'cooldown' -and
@@ -565,6 +580,7 @@ if (Test-Path $SkillDir) {
             InRange $strike 'warnTime' 0.05 10 $src
             InRange $strike 'radius' 1 600 $src
             InRange $strike 'damage' 0 500 $src
+            InRange $strike 'followSeconds' 0 10 $src
         }
         if ($null -ne $mark) {
             # ADR-045：seconds = 0 表示「不过期」（被动款每步重刷目标），所以下限是 0 不是 0.1
@@ -641,6 +657,7 @@ if (Test-Path $CharDir) {
             InRange $stats 'restitution' 0.0 1.0 $src
             InRange $stats 'maxHp' 10 10000 $src
             InRange $stats 'startSpeed' 0 1800 $src
+            InRange $stats 'speedCap' 0 1800 $src
             $massMax = Prop $stats 'massMax'
             $mass = Prop $stats 'mass'
             if ($null -ne $massMax -and $null -ne $mass -and [double]$massMax -gt 0 -and [double]$massMax -lt [double]$mass) {

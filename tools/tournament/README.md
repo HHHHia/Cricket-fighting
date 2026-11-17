@@ -31,6 +31,31 @@
 单局上限 180 s、1v1 两个顺序都跑 + 同角色镜像、FFA 每局按种子洗牌球序。
 `--hazards 0` / `--hazard-kinds none` 可以关掉随机事件单独看角色强度。
 
+## 调平衡：`tools/tune.py`
+
+一条命令 = 一轮「改数值 → 分片并行跑 1v1 → 打印每角色边际」，也可以让它自己找数值：
+
+```powershell
+python tools\tune.py --baseline                        # 只测当前内容
+python tools\tune.py --hp "colossus=316,hunter=-5%"    # 绝对值 / 相对值都行
+python tools\tune.py --set "skills\vessel.json:damage=30"
+python tools\tune.py --auto                            # 坐标下降，自己调 maxHp 到 50% 附近
+```
+
+默认 96 seed、按 CPU 核数分片（本机 12 核 → 6 片，全量约 8.6 秒；单进程约 35 秒）。
+**只改 `maxHp` 时走增量**：只重跑「阵容里含这个角色」的 25 个格（2 400 局，约 1.8 秒），
+其余格复用上一轮结果；判据是「内容指纹」（`character.json` 去掉 `maxHp` 后的哈希），
+改了技能 / 地图就自动回全量。表里给胜率 / 与上轮差 / 镜像胜率 / 局数 / 当前 `maxHp`，
+历史写 `build/winrate/tune/history.csv`。收尾复核用 `--seeds 384 --shard 8`（约 29 秒）。
+
+`--auto` 的判据是「边际胜率与 50% 的平方偏差和」，一次只动一个角色、±6% 起、整轮无进展就减半；
+`PROTECTED` 里列的克制（猎手→血蛭、堡垒→黑洞…）一旦跌破 60% 的候选直接丢弃。
+**它只调血量**，技能数值仍要人定。
+
+**改 `match` / `physics` / 本采集器之后先跑 `.\tools\winrate.ps1 -Verify`**：
+这条对账会逐局比「采集器 vs `orbduel --headless`」，2026-11-18 就是它抓出采集器漏订阅
+`WallBounce`（巨像的石柱在采集器里永远不生成）。
+
 ## 产物
 
 `build/winrate/<内容哈希>/rows.jsonl`，第一行 meta，之后每局一行：

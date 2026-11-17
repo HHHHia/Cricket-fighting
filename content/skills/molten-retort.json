@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "molten-retort",
+  "name": { "en": "Molten Retort", "zh": "熔火回震" },
+  "desc": { "en": "When rammed, the ground under you erupts: 24 damage and a 250 shove inside 170 px.", "zh": "被撞时脚下炸开：170 px 内 24 伤、推开 250。" },
+  "trigger": { "kind": "on_hit_by", "cooldown": 6.0 },
+  "slam": {
+    "windup": 0.0,
+    "radius": 170.0,
+    "damage": 24.0,
+    "push": 250.0,
+    "selfScale": 1.0,
+    "selfScaleSeconds": 0.0
+  },
+  "modifiers": [],
+  "vfx": [],
+  "priority": 45
+}

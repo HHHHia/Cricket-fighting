@@ -22,8 +22,9 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, speedCap, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
+| `match/Match.hpp`（接力 / 车轮战） | `setRelayPlan(rosters)`（`setup()` 之前调用；`rosters[t]` = 第 t 队按入场顺序的球序号，空 = 普通对局；失败会打日志并退回普通对局）、`relayEnabled()`、`relayRemaining(team)`、`relayOnField(team)`、`relayNext(team)`、`relayEliminated(i)`、`relayRound()`、`relayEntryCountdown()` / `relayEntryCountdown(team)`、`relayDuelSeconds()`、`relaySuddenDps()` |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
@@ -317,8 +318,22 @@
     的目标 `deferDamage(damage, true, Skill)`；超出范围立即 `stanceActive = false` 且节拍清零。
     **无冷却、无代价**，`Fighter.stanceActive` 只给渲染画双刀；没有形态被压制 / 消耗的机制。
 
-## 禁止
+85. 接力（`setRelayPlan()` 非空，ADR-051）：`Fighter::alive` 的含义变成「在场上」，不是「还在这局里」；
+    永久退场看 `relayEliminated(i)`。同一时间每队至多 1 个 `alive`；没上场的球 Body 停用并停在
+    `(-10000,-10000)`，**不参与物理、不画**。`count_` 仍是报名总数。
+86. 接力不缩圈：`update()` 跳过 `zone_.update()` 和 `finishByHp()`；胜负只由「该队 `remaining == 0`」
+    决定，`HpRule` 不参与（它只看场上活球，会把「场上只剩 1 个、替补还在等入场」误判成整局结束）。
+87. 接力换人分两段：死亡时 `relayOnDeath()` 只记账 + 排 1.0 s 过场；清场 / 存活者回 12% /
+    判负都在步末 `relayUpdate()` 里做一次。同一步两球互死时双方都换人、都不回血。
+88. 接力入场：新球满血、状态全新（`Fighter{}` 后重挂技能，但不重复注册铺痕来源）、
+    落在离对手最远的合法点、0.5 s 无敌（`entryGuard_[]` 在 `applyDamage()` 最前面拦，环境伤害也拦）。
+89. 接力每场超过 90 s 无死亡 → 双方每步 `applyDamage(dps × dt, false, Environment)`：
+    2 dps 起、每 10 s +2、上限 20；换人时计时与 dps 都清零。
+90. 接力清场只清技能产物（地雷 / 痕迹 / 区域 / 石柱 / 铺场 / 血包 / 飞行中的板与导弹 / 钩锁血管
+    回旋镖落雷预警）和死者施加给存活者的毒 / 标记 / 减速；随机事件与存活者身上的状态保留。
+    血管 / 钩锁连着时先 `ignorePair(false)` 再断。
 
+## 禁止
 - 直接 `#include <SDL.h>`
 - 在 `Match` 里做 IO / 读文件
 - 把缩圈伤害塞进 `applyDamage` 的连击路径
