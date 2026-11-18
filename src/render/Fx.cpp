@@ -1,6 +1,7 @@
 #include "orbduel/render/Fx.hpp"
 
 #include <cmath>
+#include <cstdio>
 
 #include "orbduel/core/Event.hpp"
 #include "orbduel/render/Renderer.hpp"
@@ -25,9 +26,25 @@ Fx::Fx() = default;
 void Fx::bind(EventBus& events) {
     events.subscribe(EventType::Hit, [this](const Event& event) {
         const float speed = event.value;
-        spawnBurst(event.pos, 16, 90.0f + speed * 0.35f, Rgba{255, 190, 110, 255});
+        const Vec2 dir = lengthOf(event.normal) > 0.001f ? normalized(event.normal)
+                                                         : Vec2{1.0f, 0.0f};
+        // 扇形火花（ADR-060）：主要沿法线方向喷，反向回溅几颗慢的。
+        // 撞得越快弧越窄、颗数越多，看着像「撞出一条缝」而不是「炸成一团」。
+        const bool heavy = speed > 150.0f;
+        const float spread = clampf(0.95f - speed * 0.0011f, 0.32f, 0.95f);
+        spawnBurstDir(event.pos, heavy ? 12 : 6, 150.0f + speed * 0.45f, Rgba{255, 208, 140, 255},
+                      dir, spread, heavy ? 5 : 3);
+        // 白芯：短命、贴脸、比外圈快一半，读起来像「撞出一点白热」
+        spawnBurstDir(event.pos, heavy ? 4 : 2, 220.0f + speed * 0.5f,
+                      Rgba{255, 255, 240, 235}, dir, spread * 0.35f, 0);
         spawnRing(event.pos, 22.0f + speed * 0.06f, Rgba{255, 240, 200, 200});
-        addShake(1.5f + speed * 0.008f);
+        addShakeDir(1.5f + speed * 0.008f, dir);
+        // 分级顿帧：轻碰不顿（观战会一直在卡帧），越快越久，上限 0.07 s。
+        // 冷却 0.16 s：一次接触会连着发好几条 Hit（同一帧多个固定步），别叠加成慢动作。
+        if (speed > 120.0f && hitStopCd_ <= 0.0f) {
+            addHitStop(clampf(0.02f + (speed - 120.0f) * 0.00012f, 0.02f, 0.07f));
+            hitStopCd_ = 0.16f;
+        }
     });
 
     events.subscribe(EventType::WallBounce, [this](const Event& event) {
@@ -104,6 +121,9 @@ void Fx::update(float dt) {
 
     if (hitStop_ > 0.0f) {
         hitStop_ = std::max(0.0f, hitStop_ - dt);
+    }
+    if (hitStopCd_ > 0.0f) {
+        hitStopCd_ = std::max(0.0f, hitStopCd_ - dt);
     }
 }
 
@@ -186,8 +206,57 @@ void Fx::spawnTrail(Vec2 pos, float size, Rgba color) {
     trails_.push_back(trail);
 }
 
+void Fx::spawnBurstDir(Vec2 pos, int count, float speed, Rgba color, Vec2 dir, float spreadRad,
+                       int backCount) {
+    Vec2 unit{1.0f, 0.0f};
+    if (lengthOf(dir) > 0.001f) {
+        unit = normalized(dir);
+    }
+    const float base = angleOf(unit);
+    const auto push = [&](int index, int total, float angleBase, float spread, float speedMul,
+                          float lifeBase, Rgba tint) {
+        if (particles_.size() >= static_cast<std::size_t>(kMaxParticles)) {
+            return;
+        }
+        // 扇形内按序号均分，再叠一点固定扰动 —— 不消耗全局 RNG，画面仍然可复现
+        const float t = total > 1 ? static_cast<float>(index) / static_cast<float>(total - 1)
+                                  : 0.5f;
+        const float angle = angleBase + (t * 2.0f - 1.0f) * spread +
+                            static_cast<float>((index * 37) % 11) * 0.012f;
+        const float speedScale = 0.78f + 0.22f * static_cast<float>((index * 53) % 100) / 100.0f;
+        Particle p;
+        p.pos = pos;
+        p.vel = Vec2{std::cos(angle), std::sin(angle)} * (speed * speedMul * speedScale);
+        p.maxLife = lifeBase + 0.02f * static_cast<float>(index % 3);
+        p.life = p.maxLife;
+        p.size = 2.0f + static_cast<float>(index % 2);
+        p.color = tint;
+        particles_.push_back(p);
+    };
+    for (int i = 0; i < count; ++i) {
+        push(i, count, base, spreadRad, 1.0f, 0.16f, color);
+    }
+    // 反向回溅：更慢、更暗、活得更久，读起来像被撞碎的碎屑往回飞
+    const Rgba back{color.r, color.g, color.b, static_cast<std::uint8_t>(color.a * 0.55f)};
+    for (int i = 0; i < backCount; ++i) {
+        push(i, backCount, base + kPi, spreadRad * 0.9f, 0.42f, 0.26f, back);
+    }
+}
+
+void Fx::addShakeDir(float amount, Vec2 dir) {
+    // 先走普通 addShake（它会清掉方向标记），再把这个方向贴上 —— 顺序别反。
+    addShake(amount);
+    if (lengthOf(dir) > 0.001f) {
+        shakeDir_ = normalized(dir);
+        shakeDirected_ = true;
+    }
+}
+
 void Fx::addShake(float amount) {
     shake_ = std::min(14.0f, shake_ + amount);
+    // 爆炸 / 地形碎这类没有方向的冲击会把上一次撞击的方向覆盖掉，
+    // 否则「先撞一下再炸一下」会变成一直沿旧轴抖。
+    shakeDirected_ = false;
 }
 
 void Fx::addHitStop(float seconds) {
@@ -205,14 +274,25 @@ float Fx::shakeOffsetX() const {
     if (shake_ <= 0.0f) {
         return 0.0f;
     }
-    return std::sin(shakeTime_ * 71.0f) * shake_;
+    const float along = std::sin(shakeTime_ * 71.0f) * shake_;
+    if (!shakeDirected_) {
+        return along;
+    }
+    // 主抖沿撞击轴；垂直方向只抖三成，方向感才不会被横向抖动冲掉
+    const float across = std::cos(shakeTime_ * 57.0f) * shake_ * 0.3f;
+    return shakeDir_.x * along - shakeDir_.y * across;
 }
 
 float Fx::shakeOffsetY() const {
     if (shake_ <= 0.0f) {
         return 0.0f;
     }
-    return std::cos(shakeTime_ * 57.0f) * shake_;
+    const float along = std::cos(shakeTime_ * 57.0f) * shake_;
+    if (!shakeDirected_) {
+        return along;
+    }
+    const float across = std::sin(shakeTime_ * 71.0f) * shake_ * 0.3f;
+    return shakeDir_.y * along + shakeDir_.x * across;
 }
 
 } // namespace orbduel

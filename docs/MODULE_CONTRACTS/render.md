@@ -21,7 +21,7 @@
 |---|---|
 | `render/Renderer.hpp` | `init/shutdown/beginFrame/endFrame`、`pumpEvents`、`wasKeyPressed`、`mousePosition`、`wasMouseClicked`、`isMouseDown/wasMousePressed/wasMouseReleased(SDL_BUTTON_*)`、`shouldClose`、`setFullscreen/isFullscreen`、`setPixelDivisor/pixelDivisor`、`setPixelWorld/flushPixelWorld`（像素画布，ADR-056）、`drawSprite`、`drawCircle`、`drawRing`、`drawLine`、`drawConvexPoly`、`loadFont/loadFallbackFont/hasFallbackFont`、`drawText`、`measureText`、`saveScreenshot`、`width/height` |
 | `render/AssetCache.hpp` | `get(path)`、`reload(path)`、`reloadAll()`、`clear()`、`errors()` |
-| `render/Fx.hpp` | `bind(EventBus&)`、`update(dt)`、`draw(Renderer&)`、`spawnBurst/spawnRing/spawnTrail`、`addShake/addHitStop`、`hitStopActive()`、`consumeHitStop()`（返回剩余秒数） |
+| `render/Fx.hpp` | `bind(EventBus&)`、`update(dt)`、`draw(Renderer&)`、`spawnBurst/spawnBurstDir/spawnRing/spawnTrail`、`addShake/addShakeDir/addHitStop`、`hitStopActive()`、`consumeHitStop()`（返回剩余秒数） |
 | `render/DebugDraw.hpp` | **未实现**：只有头文件，没有 `.cpp` 也没有调用点（见 `STATUS.md`） |
 | `render/ui/GlassCard.hpp` | 私有头（`src/render/ui/`，不进 `include/orbduel`）：`glass::drawCard(renderer, box, fill, Style)` / `Style` / `tint` / `lift` / `roundedRectPoints`；圆角 + 顶部高光 + 亮边 + 阴影的玻璃观感（ADR-021） |
 | `render/ui/UiText.hpp` | 私有头：`ui(UiKey, chinese)` 返回界面固定文案；`speedButtonText` / `returningText` 拼带数字的句子。角色名 / 技能名不在这里（走 content 的 `name.zh`，由 `game/Names.hpp` 选） |
