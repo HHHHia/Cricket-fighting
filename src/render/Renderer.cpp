@@ -665,7 +665,13 @@ void Renderer::drawConvexPoly(const Vec2* points, int count, Rgba color) {
 }
 
 void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, float spriteScale, Rgba tint) {
-    if (drawingSuppressed_ || texture == nullptr || spriteScale <= 0.0f) {
+    drawSpriteEx(texture, center, rotationDeg, Vec2{spriteScale, spriteScale}, tint);
+}
+
+void Renderer::drawSpriteEx(SDL_Texture* texture, Vec2 center, float rotationDeg,
+                            Vec2 spriteScale, Rgba tint) {
+    if (drawingSuppressed_ || texture == nullptr || spriteScale.x <= 0.0f ||
+        spriteScale.y <= 0.0f) {
         return;
     }
 
@@ -677,8 +683,8 @@ void Renderer::drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, 
     }
 
     const float scale = canvasActive_ ? canvasScale_ : 1.0f;
-    const float w = static_cast<float>(texWidth) * spriteScale * scale;
-    const float h = static_cast<float>(texHeight) * spriteScale * scale;
+    const float w = static_cast<float>(texWidth) * spriteScale.x * scale;
+    const float h = static_cast<float>(texHeight) * spriteScale.y * scale;
     const Vec2 at = device(center);
     SDL_FRect dst{at.x - w * 0.5f, at.y - h * 0.5f, w, h};
     if (canvasActive_) {

@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `render/Renderer.hpp` | `init/shutdown/beginFrame/endFrame`、`pumpEvents`、`wasKeyPressed`、`mousePosition`、`wasMouseClicked`、`isMouseDown/wasMousePressed/wasMouseReleased(SDL_BUTTON_*)`、`shouldClose`、`setFullscreen/isFullscreen`、`setPixelDivisor/pixelDivisor`、`setPixelWorld/flushPixelWorld`（像素画布，ADR-056）、`drawSprite`、`drawCircle`、`drawRing`、`drawLine`、`drawConvexPoly`、`loadFont/loadFallbackFont/hasFallbackFont`、`drawText`、`measureText`、`saveScreenshot`、`width/height` |
+| `render/Renderer.hpp` | `init/shutdown/beginFrame/endFrame`、`pumpEvents`、`wasKeyPressed`、`mousePosition`、`wasMouseClicked`、`isMouseDown/wasMousePressed/wasMouseReleased(SDL_BUTTON_*)`、`shouldClose`、`setFullscreen/isFullscreen`、`setPixelDivisor/pixelDivisor`、`setPixelWorld/flushPixelWorld`（像素画布，ADR-056）、`drawSprite/drawSpriteEx`（等比 / 非等比缩放，后者给挤压形变，ADR-061）、`drawCircle`、`drawRing`、`drawLine`、`drawConvexPoly`、`loadFont/loadFallbackFont/hasFallbackFont`、`drawText`、`measureText`、`saveScreenshot`、`width/height` |
 | `render/AssetCache.hpp` | `get(path)`、`reload(path)`、`reloadAll()`、`clear()`、`errors()` |
 | `render/Fx.hpp` | `bind(EventBus&)`、`update(dt)`、`draw(Renderer&)`、`spawnBurst/spawnBurstDir/spawnRing/spawnTrail`、`addShake/addShakeDir/addHitStop`、`hitStopActive()`、`consumeHitStop()`（返回剩余秒数） |
 | `render/DebugDraw.hpp` | **未实现**：只有头文件，没有 `.cpp` 也没有调用点（见 `STATUS.md`） |

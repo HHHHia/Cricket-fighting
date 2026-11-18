@@ -101,6 +101,11 @@ public:
     // rotationDeg 顺时针为正；scale 只影响绘制尺寸，不影响碰撞。
     void drawSprite(SDL_Texture* texture, Vec2 center, float rotationDeg, float scale, Rgba tint);
 
+    // 非等比缩放版（ADR-061）：spriteScale.x/y 分别是横向 / 纵向的缩放，旋转仍然绕中心。
+    // 挤压形变要「沿撞击轴压扁」，等比缩放做不到。x 或 y <= 0 时直接跳过。
+    void drawSpriteEx(SDL_Texture* texture, Vec2 center, float rotationDeg, Vec2 spriteScale,
+                      Rgba tint);
+
     // SDL2_ttf 需要外部字体文件；baseSize 是常用字号，其他字号按需缓存。
     bool loadFont(const std::string& ttfPath, int baseSize);
     // 主字体没有的字（例如中文）用这个字体；没加载成功就继续用主字体（会显示成方框）。

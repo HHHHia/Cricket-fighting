@@ -240,6 +240,22 @@ struct CastText {
 
 constexpr float kCastTextSeconds = 0.9f;
 
+// 挤压形变（ADR-061）：受击后 0.13 s 内沿撞击轴压扁、垂直方向拉长。
+// 只影响贴图绘制，不碰 Body —— 碰撞仍然是正圆。
+constexpr float kSquashSeconds = 0.13f;
+
+// 伤害飘字（ADR-061）：一条数字活 0.75 s；同一颗球 0.12 s 内只弹一条，
+// 否则冰面 / 毒这类逐跳伤害会把画面刷成数字墙。
+constexpr float kDamagePopupSeconds = 0.75f;
+constexpr float kDamagePopupCooldown = 0.12f;
+
+// 伤害飘字的一条：世界坐标 + 数值 + 年龄。画在 1:1 的 HUD 层，像素模式下才清晰。
+struct DamagePopup {
+    Vec2 pos{};
+    float value = 0.0f;
+    float age = 0.0f;
+};
+
 // 拾取物被吃掉时冒一下的粒子（纯渲染，不参与逻辑）
 struct HazardPop {
     Vec2 pos{};
@@ -1239,6 +1255,13 @@ int Game::run(const Options& options) {
     // 受击红闪：剩余真实秒 + 这一下的强度（0~1），纯表现，不进 Match
     std::array<float, kMaxFighters> hitFlashLeft{};
     std::array<float, kMaxFighters> hitFlashStrength{};
+    // 挤压形变（ADR-061）：剩余秒数 / 幅度 / 受压轴。纯表现，不改 Body。
+    std::array<float, kMaxFighters> squashLeft{};
+    std::array<float, kMaxFighters> squashAmp{};
+    std::array<Vec2, kMaxFighters> squashNormal{};
+    // 伤害飘字（ADR-061）：世界坐标存下来，绘制时再换算到 HUD 层
+    std::vector<DamagePopup> damagePopups;
+    std::array<float, kMaxFighters> damagePopupCd{};
     events.subscribe(EventType::SkillCast, [&match, &castTexts, &chinese, &audio](const Event& event) {
         const int slot = static_cast<int>(event.value);
         for (int i = 0; i < match.fighterCount(); ++i) {
@@ -1297,6 +1320,16 @@ int Game::run(const Options& options) {
         }
         log::info(eventLine("ball.hit " + fighterTag(a) + " x " + fighterTag(b) + " closing=" +
                             fmt1(event.value) + "px/s"));
+
+        // 挤压形变（ADR-061）：两个球都沿撞击轴压扁。a 用 normal，b 用反向 ——
+        // 方向只决定轴，压扁是对称的，所以两边看着是「被夹了一下」。
+        const float amount = clampf(0.10f + event.value / 2600.0f, 0.10f, 0.26f);
+        squashLeft[static_cast<std::size_t>(a)] = kSquashSeconds;
+        squashAmp[static_cast<std::size_t>(a)] = amount;
+        squashNormal[static_cast<std::size_t>(a)] = event.normal;
+        squashLeft[static_cast<std::size_t>(b)] = kSquashSeconds;
+        squashAmp[static_cast<std::size_t>(b)] = amount;
+        squashNormal[static_cast<std::size_t>(b)] = Vec2{-event.normal.x, -event.normal.y};
     });
 
     // 持续伤害（冰面、引力井）是每步零点几点的，逐条打会把日志刷爆：单次够痛就立刻报，
@@ -1318,6 +1351,22 @@ int Game::run(const Options& options) {
         hitFlashLeft[slot] = kHitFlashSeconds;
         // 0.03 点是冰面的一步，30 点是技能一发：按伤害给亮度，别让持续伤害常亮整块红
         hitFlashStrength[slot] = clampf(0.4f + event.value / 25.0f, 0.4f, 1.0f);
+
+        // 伤害飘字（ADR-061）：只弹够看的伤害，并且按球限流。
+        // 位置取受害球当前中心，所以数字就压在它头上，不会飘到别处。
+        if (event.value >= 3.0f && damagePopupCd[slot] <= 0.0f) {
+            const Body* body = world.body(event.a);
+            if (body != nullptr) {
+                if (damagePopups.size() >= 32) {
+                    damagePopups.erase(damagePopups.begin());
+                }
+                DamagePopup popup;
+                popup.pos = body->pos;
+                popup.value = event.value;
+                damagePopups.push_back(popup);
+                damagePopupCd[slot] = kDamagePopupCooldown;
+            }
+        }
     });
 
     events.subscribe(EventType::Damage, [&](const Event& event) {
@@ -2199,6 +2248,22 @@ int Game::run(const Options& options) {
             for (float& left : hitFlashLeft) {
                 left = std::max(0.0f, left - frameSeconds);
             }
+            // 挤压形变与飘字冷却按真实秒走（和红闪一致），倍速不影响手感
+            for (float& left : squashLeft) {
+                left = std::max(0.0f, left - frameSeconds);
+            }
+            for (float& cd : damagePopupCd) {
+                cd = std::max(0.0f, cd - frameSeconds);
+            }
+            for (DamagePopup& popup : damagePopups) {
+                popup.age += frameSeconds;
+            }
+            damagePopups.erase(
+                std::remove_if(damagePopups.begin(), damagePopups.end(),
+                               [](const DamagePopup& popup) {
+                                   return popup.age >= kDamagePopupSeconds;
+                               }),
+                damagePopups.end());
 
             // 上一帧还在、这一帧没了的拾取物 → 冒一圈粒子。
             // 过期和被吃掉都算「没了」，观感一致，不用区分。
@@ -2661,6 +2726,21 @@ int Game::run(const Options& options) {
                 // 和 ADR-026 同一个思路 —— SDL_Renderer 没有 shader / 模糊，只能靠半透明叠加。
                 // 像素模式下只留一层：两层放大在 640×360 画布里会糊成一团雾，像素画要的是硬边。
                 const float angleDeg = radToDeg(bodyAngle[slot]);
+                // 挤压形变（ADR-061）：受击后的 0.13 s 里沿撞击轴压扁、垂直方向拉长。
+                // 用 drawSpriteEx 的非等比缩放 + 把旋转临时对到撞击轴 —— 球的皮肤本来就是
+                // 圆的，短暂换轴几乎看不出来，但「被夹扁」一眼就能看出来。
+                Vec2 spriteScale{scale, scale};
+                float spriteAngle = angleDeg;
+                if (squashLeft[slot] > 0.0f) {
+                    const float k = squashLeft[slot] / kSquashSeconds;
+                    const float amount = squashAmp[slot] * k;
+                    const Vec2& normal = squashNormal[slot];
+                    if (lengthOf(normal) > 0.001f) {
+                        spriteAngle = radToDeg(angleOf(normal));
+                    }
+                    spriteScale.x = scale * (1.0f - amount);
+                    spriteScale.y = scale * (1.0f + amount * 0.55f);
+                }
                 if (renderer.pixelDivisor() > 1) {
                     renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.22f,
                                         Rgba{tint.r, tint.g, tint.b, 60});
@@ -2670,7 +2750,7 @@ int Game::run(const Options& options) {
                     renderer.drawSprite(texture, body->pos, angleDeg, scale * 1.18f,
                                         Rgba{tint.r, tint.g, tint.b, 86});
                 }
-                renderer.drawSprite(texture, body->pos, angleDeg, scale, tint);
+                renderer.drawSpriteEx(texture, body->pos, spriteAngle, spriteScale, tint);
             }
 
             // 贯穿光束：出手那一瞬的折线，画在球之后（光压在身上，不该被身体挡住）
@@ -2819,6 +2899,36 @@ int Game::run(const Options& options) {
             renderer.flushPixelWorld();
             // HUD 固定按 1280×720 屏幕像素画，不跟地图缩放：1920 的图上 8px 字只剩 5px。
             renderer.setLogicalSize(static_cast<int>(kHudWidth), static_cast<int>(kHudHeight));
+
+            // 伤害飘字（ADR-061）：画在 1:1 的 HUD 层，像素模式下数字才是硬的。
+            // 世界坐标 → HUD 坐标按地图尺寸等比换算；字号随伤害长，大数字变金色。
+            const float hudScaleX = kHudWidth / std::max(1.0f, map->size.x);
+            const float hudScaleY = kHudHeight / std::max(1.0f, map->size.y);
+            for (const DamagePopup& popup : damagePopups) {
+                const float k = clampf(popup.age / kDamagePopupSeconds, 0.0f, 1.0f);
+                // 前 60% 全不透明，后 40% 淡出：数字先看清，再消失
+                const float fadeK = k > 0.6f ? (1.0f - k) / 0.4f : 1.0f;
+                char text[16];
+                if (popup.value >= 10.0f) {
+                    std::snprintf(text, sizeof(text), "%.0f", static_cast<double>(popup.value));
+                } else {
+                    std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(popup.value));
+                }
+                int size = 18;
+                Rgba color{235, 240, 255, 255};
+                if (popup.value >= 22.0f) {
+                    size = 30;
+                    color = Rgba{255, 208, 88, 255};
+                } else if (popup.value >= 10.0f) {
+                    size = 24;
+                    color = Rgba{255, 240, 176, 255};
+                }
+                color.a = static_cast<unsigned char>(clampf(fadeK, 0.0f, 1.0f) * 255.0f);
+                const int width = renderer.measureText(text, size);
+                const Vec2 at{popup.pos.x * hudScaleX - static_cast<float>(width) * 0.5f,
+                              popup.pos.y * hudScaleY - 46.0f - k * 34.0f};
+                renderer.drawText(text, at, size, color);
+            }
 
             const float barWidth = 340.0f;
             const float barHeight = 16.0f;
