@@ -126,27 +126,30 @@ MainLayout mainLayoutFor(float width, float height) {
     return l;
 }
 
-// 设置页顶部两个页签（随机事件 / 音效）：内容直接复用 Events 与 SoundLab 两页，只换标题。
+// 设置页顶部三个页签（随机事件 / 对局 / 音效）：内容直接复用 Events / MatchRules /
+// SoundLab 三页，只换标题。
 struct SettingsTabs {
     Rect events;
+    Rect match;
     Rect sound;
 };
 
 SettingsTabs settingsTabsFor(float width) {
     SettingsTabs t;
-    const float tabWidth = 180.0f;
+    const float tabWidth = 160.0f;
     const float tabHeight = 34.0f;
     const float y = 8.0f;
-    t.events = Rect{width * 0.5f - tabWidth - 6.0f, y, tabWidth, tabHeight};
-    t.sound = Rect{width * 0.5f + 6.0f, y, tabWidth, tabHeight};
+    t.events = Rect{width * 0.5f - tabWidth * 1.5f - 12.0f, y, tabWidth, tabHeight};
+    t.match = Rect{width * 0.5f - tabWidth * 0.5f, y, tabWidth, tabHeight};
+    t.sound = Rect{width * 0.5f + tabWidth * 0.5f + 12.0f, y, tabWidth, tabHeight};
     return t;
 }
 
 void drawSettingsTabs(Renderer& renderer, float width, int activeTab, Vec2 mouse, bool cjk) {
     const SettingsTabs tabs = settingsTabsFor(width);
-    const Rect rects[2] = {tabs.events, tabs.sound};
-    const UiKey labels[2] = {UiKey::ViewEvents, UiKey::Sound};
-    for (int i = 0; i < 2; ++i) {
+    const Rect rects[3] = {tabs.events, tabs.match, tabs.sound};
+    const UiKey labels[3] = {UiKey::ViewEvents, UiKey::Match, UiKey::Sound};
+    for (int i = 0; i < 3; ++i) {
         const bool hot = inside(rects[i], mouse);
         const bool active = i == activeTab;
         Rgba fill = kButtonIdle;
@@ -158,6 +161,46 @@ void drawSettingsTabs(Renderer& renderer, float width, int activeTab, Vec2 mouse
         widgets::buttonCard(renderer, rects[i], fill, hot, false);
         widgets::textIn(renderer, rects[i], ui(labels[i], cjk), 16, active ? kText : kDim);
     }
+}
+
+// 对局规则页（设置页的 MATCH 页签）：终结方式二选一 —— 地图缩圈 / 全图毒物。
+struct MatchRulesLayout {
+    Rect panel;
+    Rect shrink;
+    Rect toxic;
+    Rect back;
+};
+
+MatchRulesLayout matchRulesLayoutFor(float width, float height) {
+    MatchRulesLayout l;
+    const float panelWidth = 640.0f;
+    l.panel = Rect{width * 0.5f - panelWidth * 0.5f, 150.0f, panelWidth, 250.0f};
+    l.shrink = Rect{l.panel.x + 40.0f, l.panel.y + 110.0f, 250.0f, 56.0f};
+    l.toxic = Rect{l.panel.right() - 290.0f, l.panel.y + 110.0f, 250.0f, 56.0f};
+    l.back = Rect{40.0f, height - 24.0f - 48.0f, 170.0f, 48.0f};
+    return l;
+}
+
+void drawMatchRules(Renderer& renderer, float width, float height, bool poison, Vec2 mouse,
+                    bool cjk) {
+    const MatchRulesLayout layout = matchRulesLayoutFor(width, height);
+    glass::Style panelStyle;
+    panelStyle.radius = 12.0f;
+    panelStyle.edgeThickness = 2.0f;
+    panelStyle.edge = glass::tint(kPanelEdge, 160);
+    glass::drawCard(renderer, layout.panel, glass::tint(kPanel, 200), panelStyle);
+    widgets::textAtCenterX(renderer, ui(UiKey::Match, cjk), width * 0.5f,
+                           layout.panel.y + 30.0f, cjk ? 20 : 16, kText);
+    const Rect rects[2] = {layout.shrink, layout.toxic};
+    const UiKey keys[2] = {UiKey::Shrink, UiKey::Toxic};
+    for (int i = 0; i < 2; ++i) {
+        const bool active = (i == 1) == poison;
+        const bool hot = inside(rects[i], mouse);
+        widgets::buttonCard(renderer, rects[i], active ? kActive : (hot ? kButtonHot : kButtonIdle),
+                            hot, false);
+        widgets::textIn(renderer, rects[i], ui(keys[i], cjk), 18, active ? kText : kDim);
+    }
+    widgets::button(renderer, layout.back, ui(UiKey::Back, cjk), inside(layout.back, mouse));
 }
 
 SelectLayout selectLayoutFor(float width, float height, int characterCount) {
@@ -1333,7 +1376,7 @@ void Menu::update(Renderer& renderer, Page page) {
     const float height = static_cast<float>(renderer.height());
     const int count = static_cast<int>(pack_->characters.size());
 
-    // 设置页：先处理顶部页签，再按页签复用下面 Events / SoundLab 两块逻辑
+    // 设置页：先处理顶部页签，再按页签复用下面 Events / MatchRules / SoundLab 三块逻辑
     Page content = page;
     if (content == Page::Settings) {
         const SettingsTabs tabs = settingsTabsFor(width);
@@ -1342,12 +1385,22 @@ void Menu::update(Renderer& renderer, Page page) {
                 settingsTab_ = 0;
                 return;
             }
-            if (inside(tabs.sound, mouse)) {
+            if (inside(tabs.match, mouse)) {
                 settingsTab_ = 1;
                 return;
             }
+            if (inside(tabs.sound, mouse)) {
+                settingsTab_ = 2;
+                return;
+            }
         }
-        content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+        if (settingsTab_ == 1) {
+            content = Page::MatchRules;
+        } else if (settingsTab_ == 2) {
+            content = Page::SoundLab;
+        } else {
+            content = Page::Events;
+        }
     }
 
     if (content == Page::Betting) {
@@ -1357,12 +1410,30 @@ void Menu::update(Renderer& renderer, Page page) {
         const betui::SetupLayout layout = betui::setupLayoutFor(width, height);
         for (int i = 0; i < 4; ++i) {
             if (inside(layout.stakeButton[i], mouse)) {
-                if (betStakeIndex_ != i) {
-                    betStakeIndex_ = i;
+                if (betStakePreset_ != i || betAllIn_) {
+                    betStakePreset_ = i;
+                    betStakeAmount_ = kBetStakeSteps[i];
+                    betAllIn_ = false;
                     selectChanged_ = true;
                 }
                 return;
             }
+        }
+        if (inside(layout.stakeAllIn, mouse)) {
+            betAllIn_ = true;
+            betStakePreset_ = -1;
+            selectChanged_ = true;
+            return;
+        }
+        if (inside(layout.stakeHalf, mouse)) {
+            const float half = std::floor(bettingBalance_ * 0.5f / 10.0f) * 10.0f;
+            if (half >= pack_->betting.minStake) {
+                betStakeAmount_ = half;
+                betStakePreset_ = -1;
+                betAllIn_ = false;
+                selectChanged_ = true;
+            }
+            return;
         }
         if (inside(layout.sideA, mouse)) {
             if (betSide_ != 0) {
@@ -1386,6 +1457,33 @@ void Menu::update(Renderer& renderer, Page page) {
         if (inside(layout.start, mouse)) {
             if (bettingCanStart()) {
                 bettingStartRequested_ = true;
+            }
+            return;
+        }
+        if (inside(layout.back, mouse)) {
+            backRequested_ = true;
+        }
+        return;
+    }
+
+    if (content == Page::MatchRules) {
+        if (!clicked) {
+            return;
+        }
+        const MatchRulesLayout layout = matchRulesLayoutFor(width, height);
+        if (inside(layout.shrink, mouse)) {
+            if (hazardSettings_.poisonEndgame) {
+                hazardSettings_.poisonEndgame = false;
+                hazardChanged_ = true;
+                selectChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.toxic, mouse)) {
+            if (!hazardSettings_.poisonEndgame) {
+                hazardSettings_.poisonEndgame = true;
+                hazardChanged_ = true;
+                selectChanged_ = true;
             }
             return;
         }
@@ -1910,7 +2008,13 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
     Page content = page;
     if (page == Page::Settings) {
         drawSettingsTabs(renderer, width, settingsTab_, mouse, cjk);
-        content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+        if (settingsTab_ == 1) {
+            content = Page::MatchRules;
+        } else if (settingsTab_ == 2) {
+            content = Page::SoundLab;
+        } else {
+            content = Page::Events;
+        }
     }
 
     if (content == Page::Betting) {
@@ -1924,8 +2028,9 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
             view.right = &pack_->characters[static_cast<std::size_t>(bettingRightIndex_)];
         }
         view.contentRoot = contentRoot;
-        view.stakeIndex = betStakeIndex_;
+        view.stakeIndex = betAllIn_ ? -1 : betStakePreset_;
         view.stake = bettingStake();
+        view.allIn = betAllIn_;
         view.side = betSide_;
         view.insured = betInsured_;
         view.premium = bettingPremium();
@@ -1933,6 +2038,11 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
         view.balance = bettingBalance_;
         view.canStart = bettingCanStart();
         betui::drawSetup(renderer, assets, layout, view, cjk);
+        return;
+    }
+
+    if (content == Page::MatchRules) {
+        drawMatchRules(renderer, width, height, hazardSettings_.poisonEndgame, mouse, cjk);
         return;
     }
 
@@ -2463,7 +2573,9 @@ bool Menu::wantsBettingStart() const { return bettingStartRequested_; }
 
 void Menu::openBetting(const std::string& leftId, const std::string& rightId, float balance) {
     bettingBalance_ = balance < 0.0f ? 0.0f : balance;
-    betStakeIndex_ = 0;
+    betStakePreset_ = 0;
+    betStakeAmount_ = kBetStakeSteps[0];
+    betAllIn_ = false;
     betSide_ = -1;
     betInsured_ = false;
     bettingRequested_ = false;
@@ -2489,14 +2601,11 @@ void Menu::openBetting(const std::string& leftId, const std::string& rightId, fl
 }
 
 float Menu::bettingStake() const {
-    int index = betStakeIndex_;
-    if (index < 0) {
-        index = 0;
+    if (betAllIn_ && pack_ != nullptr) {
+        // 全押：先付保费，剩下的当注金；取整到 1 币（零头留在余额里）。
+        return std::floor(allInStake(bettingBalance_, 0.5f, pack_->betting.vig, betInsured_));
     }
-    if (index > 3) {
-        index = 3;
-    }
-    return kBetStakeSteps[index];
+    return betStakeAmount_;
 }
 
 bool Menu::bettingInsured() const { return betInsured_; }
@@ -2515,7 +2624,8 @@ bool Menu::bettingCanStart() const {
         return false;
     }
     const float stake = bettingStake();
-    if (stake < pack_->betting.minStake || stake > pack_->betting.maxStake) {
+    // 上限只约束四档注额；全押 / 半押是玩家显式选的金额，可以超过 maxStake。
+    if (stake < pack_->betting.minStake) {
         return false;
     }
     const float total = stake + (betInsured_ ? bettingPremium() : 0.0f);
@@ -2625,7 +2735,7 @@ void Menu::setSoundFiles(std::vector<std::string> files) {
 void Menu::setAudioAvailable(bool available) { audioAvailable_ = available; }
 
 bool Menu::wantsSettings() const { return settingsRequested_; }
-void Menu::setSettingsTab(int tab) { settingsTab_ = tab == 1 ? 1 : 0; }
+void Menu::setSettingsTab(int tab) { settingsTab_ = tab < 0 ? 0 : (tab > 2 ? 2 : tab); }
 int Menu::settingsTab() const { return settingsTab_; }
 void Menu::clearSettingsRequest() { settingsRequested_ = false; }
 bool Menu::wantsPreview() const { return previewRequested_; }

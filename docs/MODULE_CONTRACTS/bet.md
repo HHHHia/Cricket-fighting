@@ -21,8 +21,8 @@
 | 文件 | 内容 |
 |---|---|
 | `bet/Wallet.hpp` | `Wallet(startingCash)`、`cash()`、`startingCash()`、`canAfford(amount)`、`debit(amount)`、`credit(amount)`、`reset()` |
-| `bet/Odds.hpp` | `OddsParams{ vig, kHp, kTime, expectedSeconds, minProbability, maxProbability }`、`oddsFromProbability(p, vig)`、`impliedProbability(odds, vig)`、`liveProbability(hp0, maxHp0, hp1, maxHp1, elapsed, params)`、`insurancePremium(p, stake, vig)`、`winPayout(stake, odds)`、`winProfit(stake, odds)`、`insuranceRefund(stake)` |
-| `bet/BetBook.hpp` | `BetSide{ None, A, B }`、`BetSettlement{ settled, side, outcome, won, insured, staked, insuredStake, premium, returned, profit }`、`BetBook(minStake, maxStake)`、`placeMain(side, stake, odds, insured, premium, wallet)`、`addStake(side, stake, odds, wallet)`、`settle(outcome, wallet)`、`open()`、`settled()`、`side()`、`staked()`、`premiumPaid()`、`legCount()`、`reset()` |
+| `bet/Odds.hpp` | `OddsParams{ vig, kHp, kTime, expectedSeconds, minProbability, maxProbability }`、`oddsFromProbability(p, vig)`、`impliedProbability(odds, vig)`、`liveProbability(hp0, maxHp0, hp1, maxHp1, elapsed, params)`、`insurancePremium(p, stake, vig)`、`allInStake(cash, p, vig, insured)`、`winPayout(stake, odds)`、`winProfit(stake, odds)`、`insuranceRefund(stake)` |
+| `bet/BetBook.hpp` | `BetSide{ None, A, B }`、`BetSettlement{ settled, side, outcome, won, insured, staked, insuredStake, premium, returned, profit }`、`BetBook(minStake, maxStake)`、`placeMain(side, stake, odds, insured, premium, wallet, allowAboveMax = false)`、`addStake(side, stake, odds, wallet)`、`settle(outcome, wallet)`、`open()`、`settled()`、`side()`、`staked()`、`premiumPaid()`、`legCount()`、`reset()` |
 
 ## 不变量
 
@@ -34,6 +34,8 @@
 6. 结算幂等：`settle()` 第二次返回 `settled = false`，钱包不动。
 7. 平局（`outcome = None`）按 push 处理：本金全退、保费不退（保费保的是「输」）。
 8. 所有金额都是币（float）；被拒操作不扣钱、不改注单。
+9. 全押（`allInStake`）= 解 `注金 + 保费(注金) = 现金`，即 `cash / (1 + (1-p)·0.5·(1+vig))`；不买保险时就是全部现金。取整由调用方做（`game` 向下取整到 1 币）。
+10. `maxStake` 只约束四档注额和 `addStake()`；`placeMain(..., allowAboveMax = true)` 是全押 / 半押的显式放行，下限与余额照查。
 
 ## 禁止
 

@@ -24,7 +24,7 @@
 |---|---|
 | `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`setDemoMode(on)` / `demoMode()`（菜单背景演示，ADR-057）、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source = Skill, sourceBodyId = -1)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, damageBySource[3], ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, speedCap, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd, hp, hpMax, impactScale }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
-| `match/Match.hpp`（接力 / 车轮战） | `setRelayPlan(rosters)`（`setup()` 之前调用；`rosters[t]` = 第 t 队按入场顺序的球序号，空 = 普通对局；失败会打日志并退回普通对局）、`relayEnabled()`、`relayRemaining(team)`、`relayOnField(team)`、`relayNext(team)`、`relayEliminated(i)`、`relayRound()`、`relayEntryCountdown()` / `relayEntryCountdown(team)`、`relayDuelSeconds()`、`relaySuddenDps()` |
+| `match/Match.hpp`（接力 / 车轮战） | `setRelayPlan(rosters)`（`setup()` 之前调用；`rosters[t]` = 第 t 队按入场顺序的球序号，空 = 普通对局；失败会打日志并退回普通对局）、`relayEnabled()`、`relayRemaining(team)`、`relayOnField(team)`、`relayNext(team)`、`relayEliminated(i)`、`relayRound()`、`relayEntryCountdown()` / `relayEntryCountdown(team)`、`relayDuelSeconds()`、`relaySuddenDps()`、`setPoisonEndgame(on)` / `endgameDps()`（全图毒物，`setup()` 之前调用） |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
 | `match/StallGuard.hpp` | `StallParams`、`StallGuard::onHit/update/lullSeconds/attraction()` |
 | `match/Zone.hpp` | `ZoneController(Arena&, ShrinkDef)`、`update(dt, lull)`、`tier()` |
@@ -331,10 +331,14 @@
     落在离对手最远的合法点、0.5 s 无敌（`entryGuard_[]` 在 `applyDamage()` 最前面拦，环境伤害也拦）。
 89. 接力每场超过 90 s 无死亡 → 双方每步 `applyDamage(dps × dt, false, Environment)`：
     2 dps 起、每 10 s +2、上限 20；换人时计时与 dps 都清零。
-90. 接力清场只清技能产物（地雷 / 痕迹 / 区域 / 石柱 / 铺场 / 血包 / 飞行中的板与导弹 / 钩锁血管
+90. 全图毒物（`setPoisonEndgame(true)`，设置页 MATCH 页签）：**不缩圈**，整局第 30 s 起
+    每个活着的球每步吃 `applyDamage(dps × dt, false, Environment)`，曲线和接力同一套
+    （2 dps 起、每 10 s +2、上限 20，`suddenDpsAt()` 一处实现）；每升一档打一行
+    `poison: N dps at Ms`。`endgameDps()` 给 HUD 读当前 dps。和接力互斥：接力局仍只走第 89 条。
+91. 接力清场只清技能产物（地雷 / 痕迹 / 区域 / 石柱 / 铺场 / 血包 / 飞行中的板与导弹 / 钩锁血管
     回旋镖落雷预警）和死者施加给存活者的毒 / 标记 / 减速；随机事件与存活者身上的状态保留。
     血管 / 钩锁连着时先 `ignorePair(false)` 再断。
-91. 事件节奏（ADR-058）：每一拍的实际间隔 = 模板 `interval`（或设置里的 `intervalSec`）× `Rng.range(0.75, 1.25)`；
+92. 事件节奏（ADR-058）：每一拍的实际间隔 = 模板 `interval`（或设置里的 `intervalSec`）× `Rng.range(0.75, 1.25)`；
     抖动只吃 `HazardSystem` 自己的 `Rng`，所以 `--seed` 仍可复现，物理那条流不受影响。
 92. 每局随机禁用（ADR-058）：`reset()` 先 `rollKindsOff()` 决定 `liveKind_[]`（= 用户开关再随机关掉
     `randomOffKinds` 类，**至少留 2 类**），再从活着的模板排时间轴。生成判定只看 `defAllowed()`：

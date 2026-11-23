@@ -189,6 +189,11 @@ enum class UiKey {
     BetWin,              // WIN / 赢
     BetLose,             // LOSE / 输
     BetVoidConfirm,      // VOID BET? STAKE LOST / 作废注单？本金不退
+    AllIn,               // ALL IN / 全押
+    Half,                // HALF / 半押
+    Match,               // MATCH / 对局
+    Shrink,              // SHRINK / 缩圈
+    Toxic,               // TOXIC / 毒物
 };
 
 namespace detail {
@@ -356,6 +361,11 @@ constexpr UiEntry kUiEntries[] = {
     {"WIN", "赢"},
     {"LOSE", "输"},
     {"VOID BET? STAKE LOST", "作废注单？本金不退"},
+    {"ALL IN", "全押"},
+    {"HALF", "半押"},
+    {"MATCH", "对局"},
+    {"SHRINK", "缩圈"},
+    {"TOXIC", "毒物"},
 };
 
 } // namespace detail

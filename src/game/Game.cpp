@@ -1622,6 +1622,8 @@ int Game::run(const Options& options) {
         }
 
         match.hazards().setSettings(hazardSettings);
+        // 终结方式：缩圈（默认）或全图毒物，来自设置页的 MATCH 页签（events.json）。
+        match.setPoisonEndgame(hazardSettings.poisonEndgame);
         // 测试靶的运动方式（--dummy-mode）：只对 testTarget 的球生效
         match.setTestDummyMode(options.dummyMode == 1   ? TestDummyMode::Circle
                                : options.dummyMode == 2 ? TestDummyMode::Chase
@@ -1990,7 +1992,7 @@ int Game::run(const Options& options) {
         // 其余页面（含编辑器）放菜单曲。setBgm 幂等，同一首不会每帧重启。
         // 设置页的「音效」页签例外：那里点 BGM 试听要立刻换曲、允许打断菜单曲，不被每帧的菜单曲顶回去。
         // BGM 总开关关掉时一律推 None（音效页签仍然例外，试听是显式请求）。
-        const bool onSoundTab = screen == Screen::Settings && menu.settingsTab() == 1;
+        const bool onSoundTab = screen == Screen::Settings && menu.settingsTab() == 2;
         if (!onSoundTab) {
             if (!bgmEnabled) {
                 audio.setBgm(Bgm::None);
@@ -2243,8 +2245,10 @@ int Game::run(const Options& options) {
                 bool placed = false;
                 if (side >= 0 && bettingWallet.canAfford(stake + premium)) {
                     const BetSide betSide = side == 0 ? BetSide::A : BetSide::B;
+                    // 全押 / 半押算出来的注额可以超过 maxStake，四档注额仍受 BetBook 限制。
                     placed = bettingBook.placeMain(betSide, stake, odds, insured, premium,
-                                                   bettingWallet);
+                                                   bettingWallet,
+                                                   stake > bettingEconomy.maxStake);
                 }
                 if (placed && startBettingMatch()) {
                     screen = Screen::Match;
@@ -3086,6 +3090,14 @@ int Game::run(const Options& options) {
             // HUD 固定按 1280×720 屏幕像素画，不跟地图缩放：1920 的图上 8px 字只剩 5px。
             renderer.setLogicalSize(static_cast<int>(kHudWidth), static_cast<int>(kHudHeight));
 
+            // 全图毒物：世界层上盖一层很淡的紫，血自己在掉的时候观众能看出来。
+            if (!match.relayEnabled() && match.endgameDps() > 0.0f) {
+                const float k = clampf(match.endgameDps() / 20.0f, 0.0f, 1.0f);
+                renderer.drawRect(Rect{0.0f, 0.0f, kHudWidth, kHudHeight},
+                                  Rgba{120, 60, 160,
+                                       static_cast<unsigned char>(18.0f + 54.0f * k)});
+            }
+
             // 伤害飘字（ADR-061）：画在 1:1 的 HUD 层，像素模式下数字才是硬的。
             // 世界坐标 → HUD 坐标按地图尺寸等比换算；字号随伤害长，大数字变金色。
             const float hudScaleX = kHudWidth / std::max(1.0f, map->size.x);
@@ -3411,6 +3423,20 @@ int Game::run(const Options& options) {
                                   Vec2{kHudWidth * 0.5f - static_cast<float>(zoneWidth) * 0.5f,
                                        margin + 22.0f},
                                   zoneSize, kZoneWarn);
+            }
+
+            // 全图毒物：和接力的 SUDDEN DEATH 同一个提示位。
+            if (!match.relayEnabled() && match.endgameDps() > 0.0f) {
+                const std::string toxicLine =
+                    std::string(ui(UiKey::Toxic, chinese)) + "  -" +
+                    std::to_string(static_cast<int>(match.endgameDps())) + "/s";
+                const int toxicSize = chinese ? 14 : 8;
+                const int toxicWidth = renderer.measureText(toxicLine, toxicSize);
+                renderer.drawText(
+                    toxicLine,
+                    Vec2{kHudWidth * 0.5f - static_cast<float>(toxicWidth) * 0.5f,
+                         margin + 22.0f},
+                    toxicSize, kZoneWarn);
             }
 
             if (match.phase() == MatchPhase::Finished) {

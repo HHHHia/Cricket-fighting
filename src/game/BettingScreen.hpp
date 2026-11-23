@@ -25,6 +25,8 @@ struct SetupLayout {
     Rect rightCard;
     Rect oddsRow;
     Rect stakeButton[4];
+    Rect stakeAllIn;
+    Rect stakeHalf;
     Rect sideA;
     Rect sideB;
     Rect insurance;
@@ -41,8 +43,9 @@ struct SetupView {
     const CharacterDef* left = nullptr;
     const CharacterDef* right = nullptr;
     std::string contentRoot;
-    int stakeIndex = 0;
+    int stakeIndex = 0;     // -1 = 全押（不亮档位），否则对应 10/50/100/200
     float stake = 0.0f;
+    bool allIn = false;
     int side = -1;          // -1 未选 / 0 左 A / 1 右 B
     bool insured = false;
     float premium = 0.0f;

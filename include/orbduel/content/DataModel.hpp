@@ -738,10 +738,14 @@ struct HazardSettings {
     // 每局开局时，再从「已经开着的 kind」里随机关掉几类（0 = 每局都一样）。
     // 随机源是本局的 hazard Rng，所以 --seed 能复现；实际关掉了哪几类会写日志。
     int randomOffKinds = 1;
+    // 终结方式：false = 地图缩圈（默认），true = 全图毒物（不缩圈，30s 起全场环境伤害）。
+    // 存在 events.json 里（这是目前唯一的对局用户设置存档），不影响观战回归的默认值。
+    bool poisonEndgame = false;
 
     bool operator==(const HazardSettings& other) const {
         if (maxPerMatch != other.maxPerMatch || intervalSec != other.intervalSec ||
-            randomOffKinds != other.randomOffKinds) {
+            randomOffKinds != other.randomOffKinds ||
+            poisonEndgame != other.poisonEndgame) {
             return false;
         }
         for (std::size_t i = 0; i < kHazardKindCount; ++i) {

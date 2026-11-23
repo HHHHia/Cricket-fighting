@@ -36,11 +36,11 @@ public:
 
     // 赛前主注。premium 由调用方用 Odds::insurancePremium() 算好；
     // insured = false 时忽略 premium。金额不在 [minStake, maxStake] 内、余额不足、
-    // 已经开过注 → false。
+    // 已经开过注 → false。allowAboveMax = 全押/半押：只放行 maxStake 上限，下限和余额照查。
     bool placeMain(BetSide side, float stake, float odds, bool insured, float premium,
-                   Wallet& wallet);
+                   Wallet& wallet, bool allowAboveMax = false);
 
-    // 赛中加注：只能加同一边；余额不足 / 未开注 / 已结算 → false。
+    // 赛中加注：只能加同一边；余额不足 / 未开注 / 已结算 → false。始终受 maxStake 限制。
     bool addStake(BetSide side, float stake, float odds, Wallet& wallet);
 
     // 结算：outcome = 赢的那一边；平局传 BetSide::None（按 push 退本金，保费不退）。
@@ -61,7 +61,7 @@ private:
         float odds = 0.0f;
     };
 
-    bool stakeValid(float stake) const;
+    bool stakeValid(float stake, bool allowAboveMax = false) const;
 
     std::vector<Leg> legs_;
     BetSide side_ = BetSide::None;

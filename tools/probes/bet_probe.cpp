@@ -214,7 +214,35 @@ void testLimitsIdempotenceDraw() {
     checkNear(resetWallet.cash(), 50.0f, "重置：钱包不因 reset 变化");
 }
 
-// 8. 钱包守卫。
+// 8. 全押：注金 + 保费(注金) = 现金；全押可以用 over maxStake 的金额，普通注单不行。
+void testAllIn() {
+    const float vig = 0.05f;
+    const float rate = 0.5f * 0.5f * (1.0f + vig);   // p = 0.5 时的保费费率
+    checkNear(allInStake(200.0f, 0.5f, vig, false), 200.0f, "全押：不保险 = 全部现金");
+    const float insuredStake = allInStake(200.0f, 0.5f, vig, true);
+    checkNear(insuredStake, 200.0f / (1.0f + rate), "全押：带保险解方程");
+    checkNear(insuredStake + insurancePremium(0.5f, insuredStake, vig), 200.0f,
+              "全押：注金 + 保费 = 现金");
+    checkNear(allInStake(0.0f, 0.5f, vig, true), 0.0f, "全押：现金 0 返回 0");
+    checkNear(allInStake(std::nanf(""), 0.5f, vig, true), 0.0f, "全押：NaN 现金返回 0");
+
+    Wallet wallet(1000.0f);
+    BetBook book(10.0f, 200.0f);
+    check(!book.placeMain(BetSide::A, 1000.0f, 2.0f, false, 0.0f, wallet),
+          "全押：不带 allowAboveMax 仍被上限拒");
+    check(book.placeMain(BetSide::A, 1000.0f, 2.0f, false, 0.0f, wallet, true),
+          "全押：allowAboveMax 放行 1000");
+    checkNear(wallet.cash(), 0.0f, "全押：余额扣光");
+
+    Wallet addWallet(1000.0f);
+    BetBook addBook(10.0f, 200.0f);
+    check(addBook.placeMain(BetSide::A, 100.0f, 2.0f, false, 0.0f, addWallet),
+          "全押：加注前先押 100");
+    check(!addBook.addStake(BetSide::A, 1000.0f, 2.0f, addWallet),
+          "全押：加注不受 allowAboveMax 影响，>maxStake 仍被拒");
+}
+
+// 9. 钱包守卫。
 void testWalletGuards() {
     Wallet wallet(100.0f);
     check(!wallet.debit(-5.0f), "钱包：负数扣款被拒");
@@ -243,6 +271,7 @@ int main() {
     testInsurance();
     testWinLossMath();
     testLimitsIdempotenceDraw();
+    testAllIn();
     testWalletGuards();
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);

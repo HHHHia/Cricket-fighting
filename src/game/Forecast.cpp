@@ -54,6 +54,8 @@ ForecastResult Forecast::run(const std::vector<const CharacterDef*>& lineup, con
                      [&match](const Event& event) { match.onEvent(event); });
 
     match.hazards().setSettings(hazardSettings);
+    // 终结方式也要一致：否则模拟出来的是缩圈局，和正式的毒物局冠军对不上。
+    match.setPoisonEndgame(hazardSettings.poisonEndgame);
 
     std::vector<std::array<float, kMaxFighters>> hpTrace;
     hpTrace.reserve(256);

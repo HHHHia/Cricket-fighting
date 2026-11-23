@@ -17,22 +17,22 @@ BetBook::BetBook(float minStake, float maxStake) {
     maxStake_ = maxStake;
 }
 
-bool BetBook::stakeValid(float stake) const {
+bool BetBook::stakeValid(float stake, bool allowAboveMax) const {
     if (!std::isfinite(stake)) {
         return false;
     }
-    return stake >= minStake_ && stake <= maxStake_;
+    return stake >= minStake_ && (allowAboveMax || stake <= maxStake_);
 }
 
 bool BetBook::placeMain(BetSide side, float stake, float odds, bool insured, float premium,
-                        Wallet& wallet) {
+                        Wallet& wallet, bool allowAboveMax) {
     if (settled_ || side_ != BetSide::None) {
         return false;
     }
     if (side != BetSide::A && side != BetSide::B) {
         return false;
     }
-    if (!stakeValid(stake) || !std::isfinite(odds) || odds <= 0.0f) {
+    if (!stakeValid(stake, allowAboveMax) || !std::isfinite(odds) || odds <= 0.0f) {
         return false;
     }
 

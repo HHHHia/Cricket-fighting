@@ -151,6 +151,10 @@ inline HazardSettings loadHazardSettings() {
         settings.randomOffKinds =
             std::max(0, std::min(kHazardRandomOffMax, root["randomOff"].get<int>()));
     }
+    // 终结方式：只有明确写 "poison" 才换；缺字段 / 写错都回到缩圈（回归基线靠这个默认值）。
+    if (root.contains("endgame") && root["endgame"].is_string()) {
+        settings.poisonEndgame = root["endgame"].get<std::string>() == "poison";
+    }
     return settings;
 }
 
@@ -172,6 +176,7 @@ inline bool saveHazardSettings(const HazardSettings& settings) {
     root["kinds"] = kinds;
     root["pickups"] = pickups;
     root["randomOff"] = settings.randomOffKinds;
+    root["endgame"] = settings.poisonEndgame ? "poison" : "shrink";
     const std::string body = root.dump(2) + "\n";
 
     std::string lastError;

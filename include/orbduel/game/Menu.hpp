@@ -51,7 +51,8 @@ public:
         Ffa,     // 多球混战页：左边角色网格（点一下加入/移出）+ 右边已选清单与地图条
         Teams,   // 团队作战页：顶部选队伍数，每个队一个框，点框里的角色 = 加入该队
         SoundLab, // 音效试听页：左边目录、右边文件列表，点文件名即播
-        Settings, // 设置页：顶部两个页签，复用 Events / SoundLab 两块内容
+        MatchRules, // 对局规则页：终结方式（缩圈 / 全图毒物）
+        Settings, // 设置页：顶部三个页签，复用 Events / MatchRules / SoundLab 三块内容
     };
 
     // 用当前对战角色打开菜单；id 找不到就退回 pack 里第 0 / 第 1 个角色。
@@ -218,7 +219,9 @@ private:
     bool bettingStartRequested_ = false;
     int bettingLeftIndex_ = 0;    // 只给竞猜面板用，不动 leftIndex_ / rightIndex_
     int bettingRightIndex_ = 0;
-    int betStakeIndex_ = 0;       // 下标对应 10 / 50 / 100 / 200
+    float betStakeAmount_ = 10.0f;  // 当前注额（档位见 betStakePreset_）
+    int betStakePreset_ = 0;        // 0..3 = 四档；-1 = 全押 / 半押算出来的金额
+    bool betAllIn_ = false;         // 全押：注额按当前现金和保险状态实时算
     int betSide_ = -1;            // -1 = 没选，0 = A，1 = B
     bool betInsured_ = false;
     float bettingBalance_ = 0.0f;

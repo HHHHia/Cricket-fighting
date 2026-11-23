@@ -413,6 +413,13 @@ public:
     // 当前每秒环境伤害；0 = 还没到 90s。
     float relaySuddenDps() const;
 
+    // 全图毒物（BETTING_MODE.md §11 的反作弊顺手带出来的对局模式）：不缩圈，从 30s 起
+    // 全场活着的人一起按 relay sudden death 的同一套曲线吃 Environment 伤害。
+    // 必须在 setup() 之前调用；和接力互斥（接力仍旧只走它自己那套 90s）。
+    void setPoisonEndgame(bool on);
+    // 当前每秒环境伤害（毒物或接力的 sudden death）；0 = 没有。
+    float endgameDps() const;
+
     // 建 N 个 Body、挂技能、重置 HP。defs 的顺序就是球序号。
     // teams 和 defs 一一对应：同一个队号互为队友，队友之间不互相伤害；传空 = 每个球自成一队（自由混战）。
     // rng 用于初始偏角抖动（防僵局）。
@@ -731,6 +738,10 @@ private:
     int hitCount_ = 0;
     // 菜单背景演示：不吃伤害、不缩圈（ADR-057）
     bool demoMode_ = false;
+    // 全图毒物：不缩圈，30s 起全场吃环境伤害；dps 每档变化时记一次
+    bool poisonEndgame_ = false;
+    float poisonDps_ = 0.0f;
+    void poisonUpdate(float dt);
     const MapDef* map_ = nullptr;
 };
 

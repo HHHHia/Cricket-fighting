@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "startingCash": 1000,
+  "startingCash": 200,
   "minStake": 10,
   "maxStake": 200,
   "vig": 0.05,

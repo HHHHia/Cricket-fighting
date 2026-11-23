@@ -76,6 +76,24 @@ float insurancePremium(float probability, float stake, float vig) {
     return (1.0f - p) * 0.5f * stake * (1.0f + vig);
 }
 
+float allInStake(float cash, float probability, float vig, bool insured) {
+    if (!std::isfinite(cash) || cash <= 0.0f) {
+        return 0.0f;
+    }
+    if (!insured) {
+        return cash;
+    }
+    float p = 0.5f;
+    if (std::isfinite(probability)) {
+        p = clampf(probability, 0.0f, 1.0f);
+    }
+    if (!std::isfinite(vig) || vig < 0.0f) {
+        vig = 0.0f;
+    }
+    // 和 insurancePremium() 同一个费率：保费 = 注金 * (1-p) * 0.5 * (1+vig)。
+    return cash / (1.0f + (1.0f - p) * 0.5f * (1.0f + vig));
+}
+
 float winPayout(float stake, float odds) {
     if (!std::isfinite(stake) || stake <= 0.0f || !std::isfinite(odds) || odds <= 0.0f) {
         return 0.0f;

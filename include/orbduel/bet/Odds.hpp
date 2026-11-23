@@ -33,6 +33,10 @@ float liveProbability(float hp0, float maxHp0, float hp1, float maxHp1,
 // 保险精算保费：(1 - p) * 0.5 * stake * (1 + vig)。
 float insurancePremium(float probability, float stake, float vig);
 
+// 全押能押多少：先付保费，剩下的当注金 —— 注金 + 保费(注金) = cash，解出来
+// cash / (1 + (1-p) * 0.5 * (1 + vig))；不买保险时就是 cash。调用方负责取整。
+float allInStake(float cash, float probability, float vig, bool insured);
+
 // 赢了的返还（含本金）：stake * odds。
 float winPayout(float stake, float odds);
 

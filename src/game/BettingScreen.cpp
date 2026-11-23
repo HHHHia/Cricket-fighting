@@ -100,15 +100,19 @@ SetupLayout setupLayoutFor(float width, float height) {
 
     layout.oddsRow = Rect{width * 0.5f - 220.0f, bottomY - 240.0f, 440.0f, 28.0f};
 
-    const float stakeWidth = 90.0f;
+    const float stakeWidth = 96.0f;
     const float stakeHeight = 38.0f;
-    const float stakeGap = 12.0f;
-    const float stakeTotal = stakeWidth * 4.0f + stakeGap * 3.0f;
+    const float stakeGap = 10.0f;
+    const float stakeTotal = stakeWidth * 6.0f + stakeGap * 5.0f;
     const float stakeX = width * 0.5f - stakeTotal * 0.5f;
     for (int i = 0; i < 4; ++i) {
         layout.stakeButton[i] = Rect{stakeX + static_cast<float>(i) * (stakeWidth + stakeGap),
                                      bottomY - 174.0f, stakeWidth, stakeHeight};
     }
+    layout.stakeAllIn = Rect{stakeX + 4.0f * (stakeWidth + stakeGap), bottomY - 174.0f,
+                             stakeWidth, stakeHeight};
+    layout.stakeHalf = Rect{stakeX + 5.0f * (stakeWidth + stakeGap), bottomY - 174.0f,
+                            stakeWidth, stakeHeight};
 
     layout.sideA = Rect{width * 0.5f - 220.0f, bottomY - 122.0f, 200.0f, 48.0f};
     layout.sideB = Rect{width * 0.5f + 20.0f, bottomY - 122.0f, 200.0f, 48.0f};
@@ -143,7 +147,12 @@ void drawSetup(Renderer& renderer, AssetCache& assets, const SetupLayout& layout
     widgets::textAtCenterX(renderer, balanceLine, width * 0.5f, layout.oddsRow.y + 22.0f,
                            cjk ? 14 : 8, kDim);
 
-    widgets::textAtCenterX(renderer, ui(UiKey::Stake, cjk), width * 0.5f,
+    std::string stakeTitle = ui(UiKey::Stake, cjk);
+    if (view.stakeIndex < 0) {
+        // 全押 / 半押算出来的金额不在四档里：标题后面直接写出来
+        stakeTitle += " " + moneyText(view.stake);
+    }
+    widgets::textAtCenterX(renderer, stakeTitle, width * 0.5f,
                            layout.stakeButton[0].y - 16.0f, cjk ? 14 : 8, kDim);
     const int steps[4] = {10, 50, 100, 200};
     for (int i = 0; i < 4; ++i) {
@@ -153,6 +162,16 @@ void drawSetup(Renderer& renderer, AssetCache& assets, const SetupLayout& layout
         widgets::buttonCard(renderer, layout.stakeButton[i], fill, hot, false);
         widgets::textIn(renderer, layout.stakeButton[i], std::to_string(steps[i]), 16,
                         selected ? kText : kDim);
+    }
+    const Rect extraRects[2] = {layout.stakeAllIn, layout.stakeHalf};
+    const UiKey extraKeys[2] = {UiKey::AllIn, UiKey::Half};
+    for (int i = 0; i < 2; ++i) {
+        const bool hot = inside(extraRects[i], mouse);
+        const bool active = i == 0 && view.allIn;
+        widgets::buttonCard(renderer, extraRects[i], active ? kActive : (hot ? kButtonHot : kButtonIdle),
+                            hot, false);
+        widgets::textIn(renderer, extraRects[i], ui(extraKeys[i], cjk), 16,
+                        active ? kText : kDim);
     }
 
     const Rect sideRects[2] = {layout.sideA, layout.sideB};

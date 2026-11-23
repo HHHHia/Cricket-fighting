@@ -35,14 +35,25 @@ constexpr float kPackPickRadius = 14.0f;
 // 贯穿光束出手后，折线还留在画面上多久（秒）。纯表现：逻辑结算在出手那一步就做完了。
 constexpr float kBeamFlashSeconds = 0.18f;
 
-// ---- 接力（车轮战）----
-// 每场多少秒还没死人就开始双方环境伤害（这个模式不缩圈，只当防拖死兜底）。
+// ---- 环境伤害（接力的 sudden death / 全图毒物共用同一条曲线）----
+// 每秒伤害：起点 2，每 10 秒 +2，封顶 20。两个模式只差开始时间。
+constexpr float kSuddenDpsStart = 2.0f;
+constexpr float kSuddenDpsStep = 2.0f;
+constexpr float kSuddenDpsEvery = 10.0f;
+constexpr float kSuddenDpsMax = 20.0f;
+// 接力：每场多少秒还没死人就开始双方环境伤害（这个模式不缩圈，只当防拖死兜底）。
 constexpr float kRelaySuddenDeathAt = 90.0f;
-// 环境伤害：起点 / 每档涨幅 / 升档间隔 / 上限（每秒）。
-constexpr float kRelaySuddenDpsStart = 2.0f;
-constexpr float kRelaySuddenDpsStep = 2.0f;
-constexpr float kRelaySuddenDpsEvery = 10.0f;
-constexpr float kRelaySuddenDpsMax = 20.0f;
+// 全图毒物：整局第 30 秒开始，全场一起掉血（不缩圈）。
+constexpr float kPoisonSuddenDeathAt = 30.0f;
+
+// elapsed 时刻的环境伤害（每秒）；没到 startAt 就是 0。
+float suddenDpsAt(float elapsed, float startAt) {
+    if (elapsed <= startAt) {
+        return 0.0f;
+    }
+    const float steps = std::floor((elapsed - startAt) / kSuddenDpsEvery);
+    return std::min(kSuddenDpsMax, kSuddenDpsStart + steps * kSuddenDpsStep);
+}
 // 一方死了到下一个上场之间停多久（秒）。
 constexpr float kRelayEntryDelay = 1.0f;
 // 新球入场无敌时间（秒）与击杀后回血比例。
@@ -175,6 +186,18 @@ float Match::relayDuelSeconds() const {
 
 float Match::relaySuddenDps() const {
     return relay_.enabled ? relay_.suddenDps : 0.0f;
+}
+
+void Match::setPoisonEndgame(bool on) {
+    poisonEndgame_ = on;
+    poisonDps_ = 0.0f;
+}
+
+float Match::endgameDps() const {
+    if (relay_.enabled) {
+        return relay_.suddenDps;
+    }
+    return poisonDps_;
 }
 
 bool Match::relayOnFieldAlive(int team) const {
@@ -716,6 +739,7 @@ bool Match::demoMode() const { return demoMode_; }
 
 void Match::reset() {
     world_.clear();
+    poisonDps_ = 0.0f;
     // 石柱是运行时障碍：重置时要逐条拆掉，不能 clearObstacles()（那会把地图障碍一起清了）
     for (const Pillar& pillar : pillars_) {
         arena_.removeObstacle(pillar.obstacleId);
@@ -1059,26 +1083,31 @@ void Match::update(float dt) {
     // 接力（车轮战）：不缩圈。这个模式的节奏靠「打死才算」+ 90s 后的环境伤害兜底，
     // 场地尺寸开局定死（ADR：缩圈会让每场一开始就处在压缩场地里，还会误触发 finishByHp）。
     // 菜单背景演示也不缩圈：缩到 0 就结算了，背景会突然停住。
+    // 全图毒物：同样不缩圈，改由 30s 起的环境伤害收尾（和接力同一套曲线）。
     if (!relay_.enabled && !demoMode_) {
-        zone_.update(dt, stall_.lullSeconds());
-        // 场地缩到装不下最大的两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
-        // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
-        const Rect field = arena_.bounds();
-        float biggestRadius = 0.0f;
-        float secondRadius = 0.0f;
-        for (int i = 0; i < count_; ++i) {
-            const float radius = bodies[i]->radius;
-            if (radius > biggestRadius) {
-                secondRadius = biggestRadius;
-                biggestRadius = radius;
-            } else if (radius > secondRadius) {
-                secondRadius = radius;
+        if (poisonEndgame_) {
+            poisonUpdate(dt);
+        } else {
+            zone_.update(dt, stall_.lullSeconds());
+            // 场地缩到装不下最大的两个球：直接结算，HP 高者胜。到此为止不会再跑物理，
+            // 所以不会出现「两个球被挤在同一条线上反复弹」的退化状态。
+            const Rect field = arena_.bounds();
+            float biggestRadius = 0.0f;
+            float secondRadius = 0.0f;
+            for (int i = 0; i < count_; ++i) {
+                const float radius = bodies[i]->radius;
+                if (radius > biggestRadius) {
+                    secondRadius = biggestRadius;
+                    biggestRadius = radius;
+                } else if (radius > secondRadius) {
+                    secondRadius = radius;
+                }
             }
-        }
-        const float need = biggestRadius + secondRadius;
-        if (field.w < need || field.h < need) {
-            finishByHp();
-            return;
+            const float need = biggestRadius + secondRadius;
+            if (field.w < need || field.h < need) {
+                finishByHp();
+                return;
+            }
         }
     }
 
@@ -4479,6 +4508,28 @@ void Match::relayOnDeath(int index) {
               std::to_string(relay_.remaining[static_cast<std::size_t>(team)]) + " left");
 }
 
+void Match::poisonUpdate(float dt) {
+    if (phase_ != MatchPhase::Fighting) {
+        return;
+    }
+    const float dps = suddenDpsAt(elapsed_, kPoisonSuddenDeathAt);
+    if (dps <= 0.0f) {
+        return;
+    }
+    if (dps > poisonDps_) {
+        poisonDps_ = dps;
+        log::info("poison: " + std::to_string(static_cast<int>(dps)) + " dps at " +
+                  std::to_string(static_cast<int>(elapsed_)) + "s");
+    }
+    for (int i = 0; i < count_; ++i) {
+        if (!fighters_[i].alive) {
+            continue;
+        }
+        // 环境伤害：不计连击、不吃冰冻倍率，和随机事件 / 缩圈同一个来源。
+        applyDamage(fighters_[i].bodyId, dps * dt, false, DamageSource::Environment);
+    }
+}
+
 void Match::relayUpdate(float dt) {
     if (!relay_.enabled || phase_ != MatchPhase::Fighting) {
         return;
@@ -4498,10 +4549,7 @@ void Match::relayUpdate(float dt) {
         }
         relay_.duelElapsed += dt;
         if (relay_.duelElapsed > kRelaySuddenDeathAt) {
-            const float steps =
-                std::floor((relay_.duelElapsed - kRelaySuddenDeathAt) / kRelaySuddenDpsEvery);
-            const float nextDps =
-                std::min(kRelaySuddenDpsMax, kRelaySuddenDpsStart + steps * kRelaySuddenDpsStep);
+            const float nextDps = suddenDpsAt(relay_.duelElapsed, kRelaySuddenDeathAt);
             if (relay_.suddenDps <= 0.0f) {
                 log::info("relay: sudden death on (round " + std::to_string(relay_.round) + ", " +
                           std::to_string(static_cast<int>(nextDps)) + " dps)");
