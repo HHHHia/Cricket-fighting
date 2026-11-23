@@ -2351,36 +2351,38 @@ void Match::applyDamage(int victimBodyId, float amount, bool countsForCombo, Dam
 
         const float hpBefore = fighter.hp;
         fighter.hp = std::max(0.0f, fighter.hp - remaining);
-        // 测试靶统计（ADR-043）：只记真正从 HP 里扣掉的那部分。
+        // 受击统计（ADR-062 阶段 0）：所有 Fighter 都记账，不再只限测试靶。
+        // 只记真正从 HP 里扣掉的那部分（护盾吸收的不算）。
         // 「命中」按 ≥1 点算：光环 / 冰面这类按步结算的持续伤害每步都调一次 applyDamage，
         // 全算成命中会把数字刷成 900 次，没有参考价值。
-        if (fighter.testTarget) {
-            const float dealtNow = hpBefore - fighter.hp;
-            fighter.takenDamage += dealtNow;
-            fighter.stepDamage += dealtNow;
-            if (dealtNow >= 1.0f) {
-                fighter.takenHits += 1;
-            }
+        const float dealtNow = hpBefore - fighter.hp;
+        fighter.takenDamage += dealtNow;
+        fighter.stepDamage += dealtNow;
+        fighter.damageBySource[static_cast<int>(source)] += dealtNow;
+        if (dealtNow >= 1.0f) {
+            fighter.takenHits += 1;
         }
 
-        // 唯一扣血点的出口事件：护盾吃掉的部分不算，只报真正从 HP 里减掉的值
+        // 唯一扣血点的出口事件：护盾吃掉的部分不算，只报真正从 HP 里减掉的值。
+        // b = 攻击者 bodyId（-1 = 无主）；tag = 伤害来源（DamageSource 的整数值）。
         Event damageEvent;
         damageEvent.type = EventType::Damage;
         damageEvent.a = victimBodyId;
-        damageEvent.value = hpBefore - fighter.hp;
+        damageEvent.b = sourceBodyId;
+        damageEvent.value = dealtNow;
         damageEvent.value2 = fighter.hp;
+        damageEvent.tag = static_cast<int>(source);
         events_.publish(damageEvent);
 
         // 血债：攻击方按「实际扣掉的血」回血，每个窗口有上限（cap = 0 不封顶）
-        const float dealt = hpBefore - fighter.hp;
-        if (dealt > 0.0f && sourceBodyId >= 0 && sourceBodyId != victimBodyId) {
+        if (dealtNow > 0.0f && sourceBodyId >= 0 && sourceBodyId != victimBodyId) {
             for (int k = 0; k < count_; ++k) {
                 Fighter& attacker = fighters_[k];
                 if (attacker.bodyId != sourceBodyId || !attacker.alive ||
                     attacker.lifestealPct <= 0.0f) {
                     continue;
                 }
-                float heal = dealt * attacker.lifestealPct;
+                float heal = dealtNow * attacker.lifestealPct;
                 if (attacker.lifestealCap > 0.0f) {
                     if (attacker.lifestealWindow <= 0.0f) {
                         attacker.lifestealWindow = attacker.lifestealCapWindow;

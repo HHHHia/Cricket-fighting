@@ -165,6 +165,10 @@ struct Fighter {
     bool testTarget = false;
     Vec2 homePos{};             // Still 模式钉住的位置（出生点）
     float takenDamage = 0.0f;   // 真正从 HP 里扣掉的伤害
+    // 按来源拆开的累计伤害：下标 = static_cast<int>(DamageSource)
+    // （0 = 撞击 / 1 = 技能 / 2 = 环境）。只记真正从 HP 扣掉的部分，护盾吸收的不算。
+    // 所有 Fighter 都累加（不只测试靶）；只喂日志 / 探针 / 结算明细，不参与规则判定。
+    float damageBySource[3] = {};
     float absorbed = 0.0f;      // 被护盾吃掉的伤害
     int takenHits = 0;          // 挨了几次（applyDamage 调用次数，不是连击）
     float healedTotal = 0.0f;   // 一共回了多少血

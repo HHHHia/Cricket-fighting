@@ -25,7 +25,9 @@ enum class EventType {
     SkillImpact,      // a 施法者；pos 命中/落点，value 半径（火球落地、小球撞人这类一次性命中）
     Death,            // a 死亡者 id
     RoundEnd,         // a 胜者 id（-1 平局）
-    Damage,           // a 受害者 id；value 实际掉血（护盾吸收后的），value2 结算后剩余 HP
+    // a 受害者 id；b 攻击者 bodyId（-1 = 无主）；value 实际掉血（护盾吸收后的），
+    // value2 结算后剩余 HP；tag 伤害来源编号（由 match 的 DamageSource 定义）
+    Damage,
     Count
 };
 
@@ -37,6 +39,9 @@ struct Event {
     Vec2 normal{};
     float value = 0.0f;
     float value2 = 0.0f;
+    // 事件专用整型标签，含义由 type 决定；没有定义的事件保持 0。
+    // 目前只有 Damage 用它承载伤害来源（DamageSource 的整数值）。
+    int tag = 0;
 };
 
 using EventHandler = std::function<void(const Event&)>;

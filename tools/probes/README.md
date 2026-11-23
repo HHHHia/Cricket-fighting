@@ -29,6 +29,7 @@
 | `status_probe.cpp` | 状态层（ADR-047）：叠层封顶 / 每层 DoT / 自我增殖 / 溢出毒雾（半径随层数）/ 毒雾只伤害对手 / 满层引爆减速 / 没毒层时疫爆不放 |
 | `hazard_zone_probe.cpp` | 危险物（ADR-048）：崩地生成石柱 + 碎石带 / 石柱进物理并挡球 / 撞 3 次碎 / 名额拆最老 / 缩圈清场且不发压碎事件 / 区域伤害与减速 / 区域对主人无害 / 撞边界剥落 |
 | `patch_probe.cpp` | 铺场（ADR-049）：按间隔钉在脚下 / 不设总量 / 踩到 4 伤 + 减速 + 碾掉 / 主人踩不消也不掉血 |
+| `damage_source_probe.cpp` | 伤害来源（ADR-062 阶段 0）：`Damage` 事件的 `b`（攻击者）与 `tag`（0 撞击 / 1 技能 / 2 环境）/ 三来源分账 / 普通 Fighter 也累计 / 护盾吸收不计数 |
 | `stance_probe.cpp` | 形态（ADR-050）：250 px 进出形态 / 贴住按 tick 结算 / 范围里没贴住不掉血 / 拉开立即退出 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
 | `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除、出生点候选池（第 3 个之后的点保存时保留） |

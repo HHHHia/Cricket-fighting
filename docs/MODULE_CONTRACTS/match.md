@@ -22,7 +22,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`setDemoMode(on)` / `demoMode()`（菜单背景演示，ADR-057）、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, speedCap, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd, hp, hpMax, impactScale }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
+| `match/Match.hpp` | `Match(EventBus&, World&, Arena&)`、`setup(defs, map, pack, rng, teams = {})`（`defs` 是 `std::vector<const CharacterDef*>`，顺序即球序号，2~`kMaxFighters` 个；`teams` 与之等长，同号即队友，空 = 每个球自成一队）、`start()`、`reset()`、`setDemoMode(on)` / `demoMode()`（菜单背景演示，ADR-057）、`update(dt)`、`onEvent(e)`、`applyDamage(id, amount, countsForCombo, source = Skill, sourceBodyId = -1)`、`fighter(i)`、`fighterCount()`、`opponentOf(i)`（最近的不同队活球）、`skills(i)`、`hazards()`、`trails()`、`meteors()`、`plateShots()`、`mines()`、`missileZones()`、`strikeWarning(i, pos, radius, ratio)`、`boomerangView(i, pos, radius)`、`beamView(i, BeamTrailView&)`、`auraRadius(i)`、`escapeReady(i)`、`vesselView(i, head, target)`、`packs()`、`fields()`（危险物的区域形态）、`pillars()`（石柱规则）、`groundPatches()`（地面刺）、`phase()`、`Fighter{ team, damageBySource[3], ... , pierce, gravity, coreTick, coreGuard, chill, frozenLeft, frozenScale, frozenDamageScale, burst, burstEnabled, burstNext, burstCd, escapeAccum, escapeCd, wallGain, speedCap, chaosDeg, chaosWall, chaosBall, orbit, orbitEnabled, orbitAngle, orbCap, orbSpent[], orbRespawn[], launchTimer, hook, hookEnabled, hookSkill, hookLanded, hookFlying, hookPos, hookVel, hookFlightLeft, hookTethered, hookTarget, hookTetherLeft, vessel, vesselEnabled, vesselSkill, vesselFlying, vesselPos, vesselVel, vesselFlightLeft, vesselLinked, vesselTarget, vesselLeft, vesselDamageLeft, vesselHealLeft, vesselHpStart, vesselLen, pack, packEnabled, status, statusCap, poisonBy, poisonRegrow, statusSlowLeft, statusSlowScale, patch, patchEnabled, patchTimer, stance, stanceEnabled, stanceActive, stanceTick, wallHazardSkill, stunLeft }`、`FieldZone{ owner, team, group, pos, radius, dps, slowScale, left }`、`Pillar{ owner, obstacleId, group, pos, radius, contactDamage, hitsLeft, left, hitCd, hp, hpMax, impactScale }`、`GroundPatch{ owner, team, pos, radius, damage, slowScale, slowSeconds }`、`BloodPack{ pos, heal, left, team, owner, ownerLock }`、`MissileZone{ owner, center, radius, left, once, repelled, armed, repelSpeed }`、`PlateShot{ owner, pos, vel, left, damage, radius }`、`PierceMod{ damage, minSpeed, push }`、`GravityMod{ range, accel, coreFactor, ... }`、`DamageSource{ Impact, Skill, Environment }`、`kMaxOrbitSlots` |
 | `match/Limits.hpp` | `kMaxFighters = 8`：一局最多几个球。`Fighter`/`SkillSystem`/`TrailField::sources_`/`HazardInstance::inside`/`portalGuard_` 这些定长表都按它开 |
 | `match/Match.hpp`（接力 / 车轮战） | `setRelayPlan(rosters)`（`setup()` 之前调用；`rosters[t]` = 第 t 队按入场顺序的球序号，空 = 普通对局；失败会打日志并退回普通对局）、`relayEnabled()`、`relayRemaining(team)`、`relayOnField(team)`、`relayNext(team)`、`relayEliminated(i)`、`relayRound()`、`relayEntryCountdown()` / `relayEntryCountdown(team)`、`relayDuelSeconds()`、`relaySuddenDps()` |
 | `match/MatchRule.hpp` | `IMatchRule`、`HpRule`、`MatchResult{ finished, winnerId, reason }`、`FightStatus{ id, hp, maxHp, alive, team }`；`evaluate(const std::vector<FightStatus>&, elapsed)`（按**队**判终局：只剩一个队活着就结束） |
@@ -156,7 +156,8 @@
 48. 火球、小球都是「被动/主动技能的输出」，因此伤害默认算 `DamageSource::Skill`（冻住时照样翻倍）；
     自愈不是伤害，不经过 `applyDamage()`。
 49. `applyDamage()` 是唯一的扣血点，因此它发唯一一次 `EventType::Damage`：`a` = 受害者 body id，
-    `value` = 真正从 HP 里减掉的值（护盾吃掉的不算），`value2` = 本次结算后的剩余 HP。
+    `b` = 攻击者 body id（`-1` = 无主），`value` = 真正从 HP 里减掉的值（护盾吃掉的不算），
+    `value2` = 本次结算后的剩余 HP，`tag` = 伤害来源（`DamageSource` 的整数值：0 撞击 / 1 技能 / 2 环境）。
     它在下一次 `dispatch()` 才被订阅者看到（事件总线不递归），所以订阅者读到的可能是本步更晚的 HP，
     需要「准确地」的数值时读事件本身，不要读 `fighter(i).hp`。
 50. 多球 / 团队：`setup()` 拿到 N 个 `CharacterDef*`，`count_ = clamp(N, 2, kMaxFighters)`，
@@ -222,7 +223,8 @@
     离开所有光环 `stackClear` 秒后清零。**不许**把毒层挂在施法者身上（FFA 里分不清谁叠的）。
 66. `applyDamage()` 的第 5 个参数 `sourceBodyId` 用于**吸血归属**与**定罪压制**（ADR-045）：撞击 / 缩圈 /
     随机事件传 -1 就没有归属，所以它们不给吸血供血、也不吃压制减伤；技能伤害一律要传施法者的
-    `bodyId`，否则「血债」这种常驻吸血只对一部分技能生效。吸血回血直接改 `Fighter.hp`，
+    `bodyId`，否则「血债」这种常驻吸血只对一部分技能生效。`Damage` 事件的 `b` 也只镜像这个参数
+    （没传就是 `-1`，不许事后反推攻击者）。吸血回血直接改 `Fighter.hp`，
     不经过 `applyDamage()`（不递归）。
 67. `strike` 的预警圈是纯视觉；伤害只看 `warnTime` 到点那一帧的圆（`follow` 时圆心每步跟着对手）。
     地雷 / 回旋镖 / 光束都不进物理。
@@ -346,6 +348,13 @@
 94. 中立火球（`MeteorRock::owner < 0`）**不允许**走「砸中对手 / 砸中自己」那条分支：
     它会 `fighters_[-1]` 越界。结算成 `applyDamage(..., false, Environment)`，没有队友 / 自伤豁免。
     掩体受范围伤害走 `damageBlocksAt()`（炮击爆炸与陨石落点共用），同一处 `hp <= 0` → `breakPillarAt()`。
+95. 受击统计（ADR-062 阶段 0）：`applyDamage()` 给**所有** `Fighter` 累加 `takenDamage / stepDamage /
+    takenHits / damageBySource[3]`，不再只限 `testTarget`（`testTarget` 只影响面板展示与「不吃环境伤害」）。
+    `damageBySource` 的下标是 `static_cast<int>(DamageSource)`，只记真正从 HP 扣掉的部分（护盾吸收的不算），
+    三项之和 == `takenDamage`。这些字段只喂日志 / 探针 / 结算明细，**不参与任何规则判定**。
+96. `Damage` 事件的 `b` 只镜像调用方传进 `applyDamage()` 的 `sourceBodyId`。引力场 / 黑洞核心 / 爆炸 AoE /
+    冰痕磨血这几处技能伤害目前没传归属，所以是 `tag = Skill` 但 `b = -1`。**不要**为了补齐 `b` 去加参数：
+    那会让吸血与定罪压制对这批伤害生效，属于数值改动（阶段 0 不做）。
 
 ## 禁止
 - 直接 `#include <SDL.h>`
