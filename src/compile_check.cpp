@@ -23,6 +23,10 @@
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/DataModel.hpp"
 
+#include "orbduel/bet/BetBook.hpp"
+#include "orbduel/bet/Odds.hpp"
+#include "orbduel/bet/Wallet.hpp"
+
 #include "orbduel/editor/MapEditor.hpp"
 
 #include "orbduel/match/Match.hpp"

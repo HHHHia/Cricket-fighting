@@ -63,6 +63,9 @@ add_library(orbduel_engine STATIC
     src/render/Renderer.cpp
     src/content/ContentLoader.cpp
     src/content/MapWriter.cpp
+    src/bet/BetBook.cpp
+    src/bet/Odds.cpp
+    src/bet/Wallet.cpp
     src/match/Hazard.cpp
     src/match/Match.cpp
     src/match/MatchRule.cpp
