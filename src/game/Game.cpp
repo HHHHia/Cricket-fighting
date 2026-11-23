@@ -1120,7 +1120,17 @@ int Game::run(const Options& options) {
         }
     }
     Rng rng(seed);
-    log::info("seed = " + std::to_string(seed));
+    // 反作弊（BETTING_MODE.md §11）：竞猜局不许把 seed 写进日志。
+    // 启动就停在菜单的运行可能进竞猜，这时候还判不出来，所以推迟到 setupMatchCore 里按
+    // bettingMatch 判；直接开局的运行（--no-menu / --headless / --relay）不经过菜单启动，
+    // 照旧第一行打，观战回归的行序不变。
+    // 残留：--no-menu 里按 ESC 仍能回到菜单再进竞猜，那条路径 seed 已经打出去了（§13 未决 6）。
+    const bool menuLaunch = options.startInMenu && !options.headless &&
+                            options.screenshotPath.empty();
+    bool seedLogged = !menuLaunch;
+    if (seedLogged) {
+        log::info("seed = " + std::to_string(seed));
+    }
 
     Renderer renderer;
     // 菜单固定按 1280×720 设计（所有页面布局都按这个尺寸写死）；
@@ -1535,7 +1545,20 @@ int Game::run(const Options& options) {
         }
     };
 
-    auto setupMatch = [&]() {
+    // 本局是不是竞猜开的：setupMatchCore 靠它决定打不打 seed、跑不跑 Forecast，
+    // 所以必须早于它声明。钱包 / 注单要等内容包和菜单准备好，仍在下面初始化。
+    bool bettingMatch = false;
+
+    auto setupMatchCore = [&](bool fromStartup) {
+        // 反作弊（§11）：菜单启动的运行到这一步已经能判模式了 —— 竞猜局不打 seed；
+        // 启动那一次装配（fromStartup）在菜单出来之前跑，同样判不出模式，也跳过。
+        // 那次装配在菜单启动的运行里只是一次空转（玩家开局会重建），旁路模拟跑了也没人看，
+        // 所以一并省掉：竞猜运行的日志里才不会混进 forecast 行。
+        const bool idleAssembly = fromStartup && menuLaunch;
+        if (!fromStartup && !seedLogged && !bettingMatch) {
+            log::info("seed = " + std::to_string(seed));
+            seedLogged = true;
+        }
         // 随机事件设置必须在 setup() 之前给：setup() 会 configure + reset，
         // 名额（每局几个）就是在 reset 时按设置排出来的。
         buildLineup();
@@ -1543,8 +1566,9 @@ int Game::run(const Options& options) {
         // 旁路模拟必须在正式 setup() **之前**读 rng.state()：两边从同一个状态出发，
         // 模拟出来的冠军才等于这一局的结局。它自己造一套 Arena / World / Match，跑完就丢。
         // 团队战不跑：Forecast 内部每个球自成一队，冠军对不上，跑也是白跑。
+        // 竞猜局也不跑（§11 反作弊）：旁路模拟能把整局重跑一遍，等于看答案。
         const bool teamMatch = !lineupTeams.empty();
-        if (teamMatch) {
+        if (teamMatch || bettingMatch || idleAssembly) {
             forecastResult = ForecastResult{};
         } else {
             forecastResult = forecast.run(lineup, *map, pack, rng.state(), hazardSettings,
@@ -1558,7 +1582,9 @@ int Game::run(const Options& options) {
             return "P" + std::to_string(index) + "(" +
                    characterLabel(*lineup[static_cast<std::size_t>(index)], chinese) + ")";
         };
-        if (teamMatch) {
+        if (bettingMatch || idleAssembly) {
+            // 竞猜局 / 菜单前的空转装配：一行 forecast 都不写，连「团队战不预测」也不写（§11）。
+        } else if (teamMatch) {
             log::info("forecast: 团队战不预测");
         } else if (forecastResult.valid) {
             char secondsText[16];
@@ -1628,6 +1654,9 @@ int Game::run(const Options& options) {
             emitIntroFlash();
         }
     };
+    // 玩家开的每一局都走这里；启动那一次装配单独走 setupMatchCore(true)（不打 seed）。
+    auto setupMatch = [&]() { setupMatchCore(false); };
+
     // --relay "a,b|c,d"：把角色 id 解析成内容包下标，启动直接开接力（跳过菜单）。
     // 写错 id 直接退出（和 --char 同一口径）：静默退回普通对局会让回归跑成另一场球。
     if (!options.relaySpec.empty()) {
@@ -1673,7 +1702,8 @@ int Game::run(const Options& options) {
         }
     }
 
-    setupMatch();
+    // 启动装配：只建好第一局（--no-menu 直接用它），不打 seed —— 那时还判不出会不会进竞猜。
+    setupMatchCore(true);
 
     Menu menu;
     menu.open(pack, left->id, right->id, cjkFontAvailable);
@@ -1693,7 +1723,8 @@ int Game::run(const Options& options) {
     const BettingEconomy& bettingEconomy = pack.betting;
     Wallet bettingWallet(bettingEconomy.startingCash);
     BetBook bettingBook(bettingEconomy.minStake, bettingEconomy.maxStake);
-    bool bettingMatch = false;    // 当前这一局是竞猜开的：禁 R、ESC 走确认框、结算不自动返回
+    // 当前这一局是不是竞猜开的（声明在 setupMatchCore 之前）：禁 R、ESC 走确认框、
+    // 结算不自动返回、隐藏 seed、禁用 Forecast 都靠它。
     bool bettingSettled = false;  // 本局注单已经结算（只结一次）
     bool bettingConfirm = false;  // 弃局确认框开着
     BetSettlement bettingResult{};
@@ -1880,10 +1911,11 @@ int Game::run(const Options& options) {
             map = betMap;
         }
         renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+        // 竞猜标志要在 setupMatch 之前置上：setupMatch 靠它决定不打 seed、不跑 Forecast。
+        bettingMatch = true;
         log::info("betting match: " + left->id + " vs " + right->id + " on " + map->id);
         setupMatch();
         finishedSeconds = 0.0f;
-        bettingMatch = true;
         bettingSettled = false;
         bettingConfirm = false;
         bettingWindowUsed = -1;
@@ -3459,7 +3491,7 @@ int Game::run(const Options& options) {
                 if (!bettingRound) {
                 // 自检：旁路模拟号称是确定性的，跑出来的冠军必须和这一局一致。
                 // 不一致说明模拟漏配了东西（或少订阅了一条事件），比预测不准严重得多。
-                if (!forecastChecked && forecastResult.valid) {
+                if (!bettingMatch && !forecastChecked && forecastResult.valid) {
                     forecastChecked = true;
                     const int winnerId = match.result().winnerId;
                     int actualWinner = -1;
