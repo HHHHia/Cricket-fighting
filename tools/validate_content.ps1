@@ -820,6 +820,49 @@ if (Test-Path $MapDir) {
     Fail 'maps/' '目录不存在'
 }
 
+# ---- betting/economy -----------------------------------------------------
+# 竞猜数值（ADR-062）：loader 缺文件会退回内置默认值，但仓库里必须有这份文件，
+# 否则「改数值不用改代码」就是空话，所以这里按 error 处理。
+$EconomyFile = Join-Path $Root 'betting\economy.json'
+if (-not (Test-Path $EconomyFile)) {
+    Fail 'betting/economy' '缺少 economy.json：竞猜模式没有可调数值'
+} else {
+    $e = Read-Json $EconomyFile 'betting/economy'
+    if ($null -ne $e) {
+        if ((Prop $e 'format') -ne 1) { Fail 'betting/economy' 'format 必须为 1' }
+        foreach ($field in @('startingCash', 'minStake', 'maxStake', 'vig',
+                             'reopenPrice', 'window1At', 'windowSeconds')) {
+            if (-not (Need $e $field 'betting/economy')) { }
+        }
+        InRange $e 'startingCash' 1 10000000 'betting/economy'
+        InRange $e 'minStake' 1 1000000 'betting/economy'
+        InRange $e 'maxStake' 1 1000000 'betting/economy'
+        InRange $e 'vig' 0.0 0.5 'betting/economy'
+        InRange $e 'reopenPrice' 0 100000 'betting/economy'
+        InRange $e 'window1At' 0 600 'betting/economy'
+        InRange $e 'windowSeconds' 0.1 60 'betting/economy'
+
+        $minStake = Prop $e 'minStake'
+        $maxStake = Prop $e 'maxStake'
+        if ($null -ne $minStake -and $null -ne $maxStake -and
+            [double]$maxStake -lt [double]$minStake) {
+            Fail 'betting/economy' 'maxStake 不能小于 minStake'
+        }
+
+        # insurancePremium 故意不写：它是 §6 按赔率算出来的派生值，不是常数。
+        if (-not (Need $e 'intelPrice' 'betting/economy')) { }
+        $intel = Prop $e 'intelPrice'
+        if ($null -ne $intel) {
+            foreach ($tier in @('open', 'hidden', 'preview')) {
+                if (-not (Need $intel $tier 'betting/economy.intelPrice')) { }
+            }
+            InRange $intel 'open' 0 100000 'betting/economy.intelPrice'
+            InRange $intel 'hidden' 0 100000 'betting/economy.intelPrice'
+            InRange $intel 'preview' 0 100000 'betting/economy.intelPrice'
+        }
+    }
+}
+
 # 全局默认事件表：地图的 map.json 没写 hazards 时整套继承它。
 # 这个文件缺失 = 新地图彻底没有随机事件，所以按 error 处理。
 $DefaultHazards = Join-Path $Root 'hazards\default.json'

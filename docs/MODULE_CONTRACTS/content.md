@@ -21,7 +21,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `MissileDef` `MissileCenter` `ChaosDef` `OrbitDef` `StatusDef` `HazardSpec` `PatchDef` `StanceDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
+| `content/DataModel.hpp` | `SkinDef` `HitboxDef` `StatsDef` `TriggerDef` `ModifierDef` `VfxDef` `SkillDef` `CharacterDef` `ObstacleDef` `ChargeDef` `GravityDef` `OmnipullDef` `TrailDef` `BurstDef` `MeteorDef` `MissileDef` `MissileCenter` `ChaosDef` `OrbitDef` `StatusDef` `HazardSpec` `PatchDef` `StanceDef` `ShrinkDef` `HazardKind` `HazardDef` `HazardSettings` `MapDef` `BettingEconomy` `ContentPack`；`isActiveSkill()` 判定主动/被动；随机出生规则常量 `kSpawnDirJitterDeg` / `kSpawnPickRetries` / `kSpawnMinDistanceRatio` / `kSpawnWallMargin` / `kSpawnObstacleClearance` |
 | `content/ContentLoader.hpp` | `ContentLoader(root)`、`loadAll()`、`poll()`、`pack()`、`issues()`、`hasFatal()`、`root()` |
 | `content/MapWriter.hpp` | `MapDraft`（编辑器草稿）、`draftFromMap()`、`validateDraft()` → `DraftIssue`、`buildMap()`、`saveDraft()`、`deleteCustomMap()`、`isCustomMapId()`；预设表：`mapSizeForTier` / `sizeTierOf` / `paletteAt` / `shrinkFor` / `circleRadiusForTier` / `barSizeForTier` |
 
@@ -74,6 +74,9 @@
 20. 随机出生点的可行性检查：加载期按**全体角色的最大半径** `+ kSpawnWallMargin` 算出可落点区域，
     要求它的**对角线** ≥ `场地短边 × MapDef.spawnMinDistanceRatio`；不满足记 **error**，整张图不进包。
     具体怎么撒点（拒绝采样 / 网格回退 / 对角兜底）是 `match` 的活，`content` 只管「场地够不够大」。
+21. `content/betting/economy.json` 是竞猜数值（`BettingEconomy`）的唯一来源。缺文件时加载器记 **warning**
+    并退回内置默认值（第三方内容目录照样能跑）；`validate_content.ps1` 则按 **error** 拒绝。
+    范围 / 交叉检查只在脚本里做，loader 只负责把数读对（和 `hazards/default.json` 同一条策略）。
 
 ## 禁止
 
@@ -83,7 +86,7 @@
 
 ## 验收
 
-- `validate_content.ps1` 与运行期加载的主要规则一致（都是 error）；细节差异见 `CONTENT_FORMAT.md` §4（两套规则，schema 不参与）
+- `validate_content.ps1` 与运行期加载的主要规则一致（都是 error）；细节差异见 `CONTENT_FORMAT.md` §5（两套规则，schema 不参与）
 - 故意写坏一个 JSON：加载报明确 error，游戏以退出码 3 拒绝启动（不崩、不带着半坏内容跑）
 - 给一个角色配 2 个 `cooldown` 技能：`validate_content.ps1` 和游戏加载都报同一条规则错误
 - 重命名一个角色目录：重启后列表自动更新

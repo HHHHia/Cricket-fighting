@@ -399,7 +399,7 @@ Lancer 150/150）—— `duel-basic` 的 `damageScale = 0`，碰撞本来就不�
 - 本机 `content/` 目录的完整性标签原本是 Medium（工作区其它目录是 Low），2026-11-14 已用提权 `icacls content /setintegritylevel (OI)(CI)L /T` 对齐；**改之前从低完整性上下文（例如 DSH 终端里 `build.ps1` 结尾自动启动）运行游戏时，保存必然 Access denied**。换机器 / 重装后如果又出现同样的保存失败，先查这一条。
 - 编辑器只跑过写盘探针 + 截图，**鼠标放 / 拖 / 删的手感没有人工试过**。
 - **技能数据大量「只解析、不生效」**：`vfx` / `stack` / `priority` 没有消费者；9 个 `modifier.op` 只有 `add_speed` 生效（`pierce` 由 `Match` 单独实现）；7 种 `trigger.kind` 只有 `cooldown` / `passive` 会触发，`SkillSystem::onEvent()` 还是空函数。`docs/CONTENT_FORMAT.md` 已在各表上标注。
-- `content/schema/*.json` 只是编辑器提示：没有任何脚本读它。`validate_content.ps1` 是一套手写规则，和 loader 是两套门禁（已对齐主要规则，细节见 `CONTENT_FORMAT.md` §4）。
+- `content/schema/*.json` 只是编辑器提示：没有任何脚本读它。`validate_content.ps1` 是一套手写规则，和 loader 是两套门禁（已对齐主要规则，细节见 `CONTENT_FORMAT.md` §5）。
 - 数组元素类型错（如 `"pos": ["a","b"]`）只记 warning 并退回默认值，不拦加载。
 - `--headless` 仍会建隐藏窗口和渲染器：没有图形/渲染驱动的环境（CI、远程会话、部分虚拟机）会 `SDL 初始化失败`（退出码 2），不是真无头。
 - 菜单布局的固定尺寸（预览 272、网格 208、图鉴文字列 `panel.x + 280`、编辑器工具栏 y 到 466）按 1280×720 设计；ADR-018 之后菜单**永远**是 1280×720 逻辑分辨率，所以小地图不会再压按钮。反过来：**1920×1080 的地图在对局里 HUD 文字会偏小**（1920 逻辑缩进 1280 窗口），想看清得放大窗口。

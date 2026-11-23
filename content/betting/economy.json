@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "startingCash": 1000,
+  "minStake": 10,
+  "maxStake": 200,
+  "vig": 0.05,
+  "reopenPrice": 5,
+  "intelPrice": {
+    "open": 0,
+    "hidden": 30,
+    "preview": 80
+  },
+  "window1At": 15.0,
+  "windowSeconds": 5.0
+}

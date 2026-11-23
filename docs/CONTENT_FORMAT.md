@@ -17,6 +17,7 @@ content/
 │   ├── map.json
 │   └── bg.png            (可选)
 ├── hazards/default.json  全局默认随机事件表（地图没写 hazards 时继承）
+├── betting/economy.json  竞猜模式数值（ADR-062；改数值不用改代码）
 ├── schema/               JSON Schema（编辑器提示用）
 └── ASSETS.md             素材来源与许可证登记
 ```
@@ -913,7 +914,47 @@ content/
 
 ---
 
-## 4. 校验：两套规则 + 一份 schema
+## 4. betting/economy.json
+
+竞猜模式的数值（ADR-062，设计稿 §4）：改数值不用改代码。加载器缺这个文件会退回内置默认值，
+但 `validate_content.ps1` 把「缺失 / 越界」当 error。
+
+```json
+{
+  "format": 1,
+  "startingCash": 1000,
+  "minStake": 10,
+  "maxStake": 200,
+  "vig": 0.05,
+  "reopenPrice": 5,
+  "intelPrice": { "open": 0, "hidden": 30, "preview": 80 },
+  "window1At": 15.0,
+  "windowSeconds": 5.0
+}
+```
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|---|---|---|---|---|
+| `format` | int | ✔ | 必须为 1 | 格式版本 |
+| `startingCash` | float | ✔ | 1–10000000 | 初始资金 |
+| `minStake` | float | ✔ | 1–1000000 | 单注下限 |
+| `maxStake` | float | ✔ | 1–1000000，且 ≥ `minStake` | 单注上限 |
+| `vig` | float | ✔ | 0–0.5 | 抽水；赔率 `1 / (p × (1 + vig))` |
+| `reopenPrice` | float | ✔ | 0–100000 | 赛中「开眼」一次的价格 |
+| `intelPrice.open` | float | ✔ | 0–100000 | 情报第一档（公开，免费） |
+| `intelPrice.hidden` | float | ✔ | 0–100000 | 第二档：隐藏修正 |
+| `intelPrice.preview` | float | ✔ | 0–100000 | 第三档：赛中预告 |
+| `window1At` | float | ✔ | 0–600 | 第一个加注窗口开始（秒） |
+| `windowSeconds` | float | ✔ | 0.1–60 | 窗口时长 |
+
+**故意不写的字段**：
+
+- `insurancePremium`：它是按赔率算出来的派生值（设计稿 §6），不是常数；
+- `kHp` / `kTime` / `expectedSeconds`：阶段 1 还在 `OddsParams` 的默认值里，等需要调参时再进这份文件。
+
+---
+
+## 5. 校验：两套规则 + 一份 schema
 
 **`content/schema/*.json` 只是编辑器提示，没有任何脚本读取它**——schema 过了不等于内容没问题。
 
@@ -950,7 +991,7 @@ content/
 
 ---
 
-## 5. 命名约定
+## 6. 命名约定
 
 - 文件名全小写，连字符分隔：`slow-field.json`，不要 `SlowField.json`。
 - 技能 id 与文件名一致；角色 id 与文件夹名一致。

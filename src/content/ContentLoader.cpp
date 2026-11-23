@@ -1281,6 +1281,37 @@ std::vector<HazardDef> loadDefaultHazards(const fs::path& file, std::vector<Load
     return parseHazardList(root["hazards"], "hazards/default", issues);
 }
 
+// 竞猜经济（ADR-062，设计稿 §4）：缺文件不算 fatal —— 第三方内容目录照样能跑，
+// 竞猜数值退回内置默认值。范围与类型由 tools/validate_content.ps1 守，loader 只负责读对数值。
+void loadBettingEconomy(const fs::path& file, ContentPack& pack, std::vector<LoadIssue>& issues) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        addIssue(issues, IssueSeverity::Warning, "betting/economy",
+                 "缺少 content/betting/economy.json，竞猜数值使用内置默认值");
+        return;
+    }
+    json root;
+    if (!readJsonFile(file, "betting/economy", issues, root)) {
+        return;
+    }
+
+    BettingEconomy& economy = pack.betting;
+    economy.startingCash = readFloat(root, "startingCash", economy.startingCash);
+    economy.minStake = readFloat(root, "minStake", economy.minStake);
+    economy.maxStake = readFloat(root, "maxStake", economy.maxStake);
+    economy.vig = readFloat(root, "vig", economy.vig);
+    economy.reopenPrice = readFloat(root, "reopenPrice", economy.reopenPrice);
+    economy.window1At = readFloat(root, "window1At", economy.window1At);
+    economy.windowSeconds = readFloat(root, "windowSeconds", economy.windowSeconds);
+
+    auto intel = root.find("intelPrice");
+    if (intel != root.end() && intel->is_object()) {
+        economy.intelOpenPrice = readFloat(*intel, "open", economy.intelOpenPrice);
+        economy.intelHiddenPrice = readFloat(*intel, "hidden", economy.intelHiddenPrice);
+        economy.intelPreviewPrice = readFloat(*intel, "preview", economy.intelPreviewPrice);
+    }
+}
+
 void loadMaps(const fs::path& dir, ContentPack& pack, std::vector<LoadIssue>& issues,
               const std::vector<HazardDef>& defaultHazards) {
     std::error_code ec;
@@ -1452,6 +1483,7 @@ bool ContentLoader::loadAll() {
         // 默认事件表一次读进来，供所有没写 hazards 的地图共用（含用户目录里的地图）。
         const std::vector<HazardDef> defaultHazards =
             loadDefaultHazards(root / "hazards" / "default.json", issues_);
+        loadBettingEconomy(root / "betting" / "economy.json", pack_, issues_);
         loadSkills(root / "skills", pack_, issues_);
         loadCharacters(root / "characters", pack_, issues_, includeHidden_);
         loadMaps(root / "maps", pack_, issues_, defaultHazards);

@@ -788,10 +788,26 @@ struct MapDef {
     std::string sourceDir;       // 例如 "maps/duel-basic"
 };
 
+// 竞猜经济（ADR-062，设计稿 §4）：数值只在 content/betting/economy.json。
+// 保险保费是派生值（见设计稿 §6），不存字段；赔率参数的 kHp / kTime 等也不在这里。
+struct BettingEconomy {
+    float startingCash = 1000.0f;
+    float minStake = 10.0f;
+    float maxStake = 200.0f;
+    float vig = 0.05f;
+    float reopenPrice = 5.0f;         // 赛中「开眼」一次
+    float intelOpenPrice = 0.0f;      // 情报第一档（公开，免费）
+    float intelHiddenPrice = 30.0f;   // 第二档：隐藏修正
+    float intelPreviewPrice = 80.0f;  // 第三档：赛中预告
+    float window1At = 15.0f;          // 第一个加注窗口开始（秒）
+    float windowSeconds = 5.0f;       // 窗口时长
+};
+
 struct ContentPack {
     std::vector<CharacterDef> characters;
     std::vector<SkillDef> skills;
     std::vector<MapDef> maps;
+    BettingEconomy betting{};
 
     const CharacterDef* findCharacter(const std::string& id) const;
     const SkillDef* findSkill(const std::string& id) const;
