@@ -14,10 +14,14 @@
 #include <vector>
 
 #include "BodyShape.hpp"
+#include "BettingScreen.hpp"
 #include "Forecast.hpp"
 #include "Names.hpp"
 #include "Predictor.hpp"
 #include "audio/Audio.hpp"
+#include "orbduel/bet/BetBook.hpp"
+#include "orbduel/bet/Odds.hpp"
+#include "orbduel/bet/Wallet.hpp"
 #include "orbduel/content/ContentLoader.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/core/Event.hpp"
@@ -1683,13 +1687,28 @@ int Game::run(const Options& options) {
     menu.setAudioAvailable(audio.enabled());
     menu.setSoundBindings(soundBindings);
     log::info("hazard settings: " + hazardSettingsText(hazardSettings));
+
+    // ---- 竞猜模式（ADR-062 阶段 2）----
+    // 钱包 / 注单只在本次运行内保留：阶段 2 不落盘，重启回 economy.json 的 startingCash。
+    const BettingEconomy& bettingEconomy = pack.betting;
+    Wallet bettingWallet(bettingEconomy.startingCash);
+    BetBook bettingBook(bettingEconomy.minStake, bettingEconomy.maxStake);
+    bool bettingMatch = false;    // 当前这一局是竞猜开的：禁 R、ESC 走确认框、结算不自动返回
+    bool bettingSettled = false;  // 本局注单已经结算（只结一次）
+    bool bettingConfirm = false;  // 弃局确认框开着
+    BetSettlement bettingResult{};
+    // 本局已经用过哪个加注窗口（0/1；-1 = 还没用）。设计稿 §2：每段窗口只能加一次。
+    int bettingWindowUsed = -1;
+    // 确认框点 YES 的那一下已经被「弃局」吃掉；同一帧切回主菜单时不能再让菜单吃到它。
+    bool swallowMenuClick = false;
+
     MapEditor editor;
     // 菜单背景球：两球纯物理对撞，只给非对局 / 非编辑器的页面当背景（ADR-020）。
     // 迟初始化：--headless / --no-menu 直接开局，压根不会生成背景球。
     BackgroundBalls background;
     // 六态：主菜单 / 选角页 / 图鉴页 / 地图页 / 地图编辑器 / 对局。headless 没有任何输入来源，
     // 停在菜单等于什么都不做，所以直接开局。
-    enum class Screen { MainMenu, Select, Roster, Maps, Events, Ffa, Teams, Settings, Editor, Match };
+    enum class Screen { MainMenu, Betting, Select, Roster, Maps, Events, Ffa, Teams, Settings, Editor, Match };
     Screen screen = Screen::Match;
     if (options.startInMenu && !options.headless) {
         screen = Screen::MainMenu;
@@ -1815,6 +1834,75 @@ int Game::run(const Options& options) {
     // 上一帧结束时的屏幕：下一帧开头比较它，用来放「页面切换」音（不占对局时间）
     Screen lastFrameScreen = screen;
 
+    // 竞猜：从内容包里随机挑两个不同角色（hidden 已经不在包里），配成这一局的双方。
+    auto pickBettingPair = [&](const CharacterDef*& outLeft, const CharacterDef*& outRight) -> bool {
+        const int count = static_cast<int>(pack.characters.size());
+        if (count < 2) {
+            return false;
+        }
+        const int first = rng.rangeInt(0, count);
+        int second = rng.rangeInt(0, count - 1);
+        if (second >= first) {
+            second += 1;
+        }
+        outLeft = &pack.characters[static_cast<std::size_t>(first)];
+        outRight = &pack.characters[static_cast<std::size_t>(second)];
+        return true;
+    };
+
+    auto openBettingSetup = [&]() -> bool {
+        const CharacterDef* betLeft = nullptr;
+        const CharacterDef* betRight = nullptr;
+        if (!pickBettingPair(betLeft, betRight)) {
+            return false;
+        }
+        bettingBook.reset();
+        bettingSettled = false;
+        bettingConfirm = false;
+        bettingResult = BetSettlement{};
+        bettingWindowUsed = -1;
+        log::info("betting setup: " + betLeft->id + " vs " + betRight->id + " balance=" +
+                  std::to_string(static_cast<int>(bettingWallet.cash())));
+        menu.openBetting(betLeft->id, betRight->id, bettingWallet.cash());
+        return true;
+    };
+
+    auto startBettingMatch = [&]() -> bool {
+        const CharacterDef* betLeft = pack.findCharacter(menu.bettingLeftId());
+        const CharacterDef* betRight = pack.findCharacter(menu.bettingRightId());
+        const MapDef* betMap = pack.findMap(menu.selectedMapId());
+        if (betLeft == nullptr || betRight == nullptr || betMap == nullptr) {
+            return false;
+        }
+        left = betLeft;
+        right = betRight;
+        if (betMap != map) {
+            map = betMap;
+        }
+        renderer.setLogicalSize(static_cast<int>(map->size.x), static_cast<int>(map->size.y));
+        log::info("betting match: " + left->id + " vs " + right->id + " on " + map->id);
+        setupMatch();
+        finishedSeconds = 0.0f;
+        bettingMatch = true;
+        bettingSettled = false;
+        bettingConfirm = false;
+        bettingWindowUsed = -1;
+        return true;
+    };
+
+    auto leaveBettingToMenu = [&]() {
+        // 注单作废、钱不退：钱包里已经扣掉的注金 / 保费留在庄家那边。
+        bettingBook.reset();
+        bettingMatch = false;
+        bettingSettled = false;
+        bettingConfirm = false;
+        bettingResult = BetSettlement{};
+        renderer.setLogicalSize(1280, 720);
+        screen = Screen::MainMenu;
+        log::info("betting: leave to menu balance=" +
+                  std::to_string(static_cast<int>(bettingWallet.cash())));
+    };
+
     while (!renderer.shouldClose()) {
         const std::uint32_t now = SDL_GetTicks();
         float frameSeconds = static_cast<float>(now - lastTicks) / 1000.0f;
@@ -1886,10 +1974,24 @@ int Game::run(const Options& options) {
         // 页面切换只在 Game 做一次，避免同一帧里 Menu 把这次 ESC 又当成一次 BACK。
         if (renderer.wasKeyPressed(SDL_SCANCODE_ESCAPE)) {
             if (screen == Screen::Match) {
-                renderer.setLogicalSize(1280, 720);   // 菜单按 1280×720 布局
-                menu.open(pack, left->id, right->id, cjkFontAvailable);
-                menu.selectMap(map->id);
-                screen = matchReturn;
+                if (bettingMatch) {
+                    // 竞猜：ESC 先确认；确认后注单作废、钱不退（设计稿 §11）。
+                    if (bettingConfirm) {
+                        bettingConfirm = false;
+                    } else if (match.phase() == MatchPhase::Fighting) {
+                        bettingConfirm = true;
+                    } else if (match.phase() == MatchPhase::Finished) {
+                        leaveBettingToMenu();
+                    }
+                } else {
+                    renderer.setLogicalSize(1280, 720);   // 菜单按 1280×720 布局
+                    menu.open(pack, left->id, right->id, cjkFontAvailable);
+                    menu.selectMap(map->id);
+                    screen = matchReturn;
+                }
+            } else if (screen == Screen::Betting) {
+                renderer.setLogicalSize(1280, 720);
+                screen = Screen::MainMenu;
             } else if (screen == Screen::Editor) {
                 // 编辑器自己决定：确认框开着就只关确认框，否则取消本次编辑回地图页
                 editor.requestBack();
@@ -1898,6 +2000,19 @@ int Game::run(const Options& options) {
                        screen == Screen::Ffa || screen == Screen::Teams ||
                        screen == Screen::Settings) {
                 screen = Screen::MainMenu;
+            }
+        }
+
+        // 竞猜弃局确认框：YES 作废注单回主菜单，NO / 点框外关掉。
+        if (screen == Screen::Match && bettingMatch && bettingConfirm &&
+            renderer.wasMouseClicked()) {
+            const Vec2 click = renderer.mousePosition();
+            if (widgets::inside(betui::confirmYesButton(), click)) {
+                leaveBettingToMenu();
+                swallowMenuClick = true;
+            } else if (widgets::inside(betui::confirmNoButton(), click) ||
+                       !widgets::inside(betui::confirmDialogRect(), click)) {
+                bettingConfirm = false;
             }
         }
 
@@ -1970,7 +2085,9 @@ int Game::run(const Options& options) {
 
             // 本帧用哪一页，以进来时为准；请求改了 screen 从下一帧生效
             Menu::Page page = Menu::Page::Main;
-            if (screen == Screen::Select) {
+            if (screen == Screen::Betting) {
+                page = Menu::Page::Betting;
+            } else if (screen == Screen::Select) {
                 page = Menu::Page::Select;
             } else if (screen == Screen::Roster) {
                 page = Menu::Page::Roster;
@@ -1985,14 +2102,20 @@ int Game::run(const Options& options) {
             } else if (screen == Screen::Settings) {
                 page = Menu::Page::Settings;
             }
-            menu.update(renderer, page);
+            if (swallowMenuClick) {
+                // 这一下是确认框的 YES，不是菜单点击：本帧不跑 menu.update，下一帧恢复。
+                swallowMenuClick = false;
+            } else {
+                menu.update(renderer, page);
+            }
             // 这一帧点中了菜单里的某个控件？具体是哪个交给下面的请求分支处理，
             // 这里只负责「点击声」：所有按钮 / 格子 / 文件 / 翻页都算一次点击。
             const bool menuActed =
-                menu.wantsStart() || menu.wantsFfa() || menu.wantsTeams() ||
-                menu.wantsRoster() || menu.wantsMaps() ||
+                menu.wantsStart() || menu.wantsBetting() || menu.wantsFfa() ||
+                menu.wantsTeams() || menu.wantsRoster() || menu.wantsMaps() ||
                 menu.wantsSettings() || menu.wantsNewMap() || menu.wantsEditMap() ||
-                menu.wantsBack() || menu.wantsBegin() || menu.wantsQuit() ||
+                menu.wantsBack() || menu.wantsBegin() || menu.wantsBettingStart() ||
+                menu.wantsQuit() ||
                 menu.wantsLanguageToggle() || menu.wantsSoundChange() || menu.wantsPreview() ||
                 menu.wantsBind() || menu.bgmRequest() >= 0;
             // 随机事件页改过东西：立刻落盘（改一次写一次，文件很小）。
@@ -2011,6 +2134,13 @@ int Game::run(const Options& options) {
             if (menu.wantsStart()) {
                 menu.clearRequests();
                 screen = Screen::Select;
+            }
+            if (menu.wantsBetting()) {
+                menu.clearRequests();
+                if (openBettingSetup()) {
+                    renderer.setLogicalSize(1280, 720);
+                    screen = Screen::Betting;
+                }
             }
             if (menu.wantsRoster()) {
                 menu.clearRequests();
@@ -2068,6 +2198,29 @@ int Game::run(const Options& options) {
                     screen = Screen::Match;
                     // 第一声「开打」：BGM 由每帧的 setBgm 同步推上去，这里只管提示音
                     audio.playSfx(Sfx::RoundStart, 1.0f);
+                }
+            }
+            if (menu.wantsBettingStart()) {
+                menu.clearRequests();
+                const int side = menu.bettingSide();
+                const float stake = menu.bettingStake();
+                const bool insured = menu.bettingInsured();
+                const float premium =
+                    insured ? insurancePremium(0.5f, stake, bettingEconomy.vig) : 0.0f;
+                const float odds = oddsFromProbability(0.5f, bettingEconomy.vig);
+                bool placed = false;
+                if (side >= 0 && bettingWallet.canAfford(stake + premium)) {
+                    const BetSide betSide = side == 0 ? BetSide::A : BetSide::B;
+                    placed = bettingBook.placeMain(betSide, stake, odds, insured, premium,
+                                                   bettingWallet);
+                }
+                if (placed && startBettingMatch()) {
+                    screen = Screen::Match;
+                    audio.playSfx(Sfx::RoundStart, 1.0f);
+                } else if (placed) {
+                    // 开局失败（内容包被换掉等）：把刚扣的钱退回，注单也作废。
+                    bettingWallet.credit(stake + premium);
+                    bettingBook.reset();
                 }
             }
             if (menu.wantsLanguageToggle()) {
@@ -2157,7 +2310,8 @@ int Game::run(const Options& options) {
             captureIfDue();
             renderer.endFrame();
         } else {
-            if (renderer.wasKeyPressed(SDL_SCANCODE_R)) {
+            // 竞猜模式禁 R 重开（设计稿 §11）：一局打完必须换新对局。
+            if (!bettingMatch && renderer.wasKeyPressed(SDL_SCANCODE_R)) {
                 setupMatch();
                 finishedSeconds = 0.0f;
                 audio.playSfx(Sfx::RoundStart, 1.0f);
@@ -3175,6 +3329,48 @@ int Game::run(const Options& options) {
                                   labelSize, kHudText);
             }
 
+            // 竞猜 HUD：当前赔率 / 加注窗口 / 余额 / 加注按钮。只在竞猜对局里出现。
+            if (bettingMatch && match.phase() != MatchPhase::Finished) {
+                betui::HudView hud;
+                const Fighter& f0 = match.fighter(0);
+                const Fighter& f1 = match.fighter(1);
+                const float liveP0 =
+                    liveProbability(f0.hp, f0.maxHp, f1.hp, f1.maxHp, match.elapsed(), OddsParams{});
+                hud.oddsA = oddsFromProbability(liveP0, bettingEconomy.vig);
+                hud.oddsB = oddsFromProbability(1.0f - liveP0, bettingEconomy.vig);
+                const betui::WindowStatus window =
+                    betui::windowStatus(bettingEconomy, match.elapsed());
+                hud.windowOpen = window.phase == betui::WindowPhase::Open;
+                hud.windowLeft = window.left;
+                hud.beforeFirst = window.phase == betui::WindowPhase::Before;
+                hud.closed = window.phase == betui::WindowPhase::Closed;
+                if (bettingBook.side() == BetSide::A) {
+                    hud.side = 0;
+                } else if (bettingBook.side() == BetSide::B) {
+                    hud.side = 1;
+                }
+                hud.stake = menu.bettingStake();
+                hud.balance = bettingWallet.cash();
+                const int windowIndex =
+                    match.elapsed() >= bettingEconomy.window1At + 15.0f ? 1 : 0;
+                hud.canAdd = hud.windowOpen && bettingBook.open() &&
+                             bettingWindowUsed != windowIndex &&
+                             bettingWallet.canAfford(hud.stake);
+                if (hud.canAdd && renderer.wasMouseClicked() &&
+                    widgets::inside(betui::hudAddButton(), renderer.mousePosition())) {
+                    const float addOdds = hud.side == 0 ? hud.oddsA : hud.oddsB;
+                    if (bettingBook.addStake(bettingBook.side(), hud.stake, addOdds,
+                                             bettingWallet)) {
+                        bettingWindowUsed = windowIndex;
+                        audio.playSfx(Sfx::UiClick, 1.0f);
+                    }
+                }
+                betui::drawHud(renderer, hud, chinese);
+                if (bettingConfirm) {
+                    betui::drawConfirm(renderer, chinese, renderer.mousePosition());
+                }
+            }
+
             if (match.zone().warningActive()) {
                 const std::string zoneLabel = ui(UiKey::ZoneClosing, chinese);
                 const int zoneSize = chinese ? 14 : 8;
@@ -3188,6 +3384,79 @@ int Game::run(const Options& options) {
             if (match.phase() == MatchPhase::Finished) {
                 finishedSeconds += frameSeconds;   // 结算画面按真实秒，不跟倍速
                 predictors.settle(match);          // 幂等：算一次命中率，顺便打日志
+
+                // 竞猜：结算一次，然后停在这一页等按钮（不走 5 秒自动返回）。
+                const bool bettingRound = bettingMatch;
+                if (bettingRound) {
+                    bettingConfirm = false;   // 对局已经结束，残留的弃局确认框作废
+                    if (!bettingSettled) {
+                        BetSide outcome = BetSide::None;
+                        const int winnerId = match.result().winnerId;
+                        if (winnerId >= 0) {
+                            for (int i = 0; i < match.fighterCount(); ++i) {
+                                if (match.fighter(i).bodyId == winnerId) {
+                                    if (i == 0) {
+                                        outcome = BetSide::A;
+                                    } else {
+                                        outcome = BetSide::B;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        bettingResult = bettingBook.settle(outcome, bettingWallet);
+                        bettingSettled = true;
+                        char summary[192];
+                        std::snprintf(summary, sizeof(summary),
+                                      "betting settled: won=%d returned=%.1f profit=%.1f balance=%.1f",
+                                      bettingResult.won ? 1 : 0,
+                                      static_cast<double>(bettingResult.returned),
+                                      static_cast<double>(bettingResult.profit),
+                                      static_cast<double>(bettingWallet.cash()));
+                        log::info(summary);
+                    }
+
+                    betui::SettleView view;
+                    view.left = match.fighterCount() > 0 ? match.fighter(0).def : nullptr;
+                    view.right = match.fighterCount() > 1 ? match.fighter(1).def : nullptr;
+                    if (bettingResult.side == BetSide::A) {
+                        view.side = 0;
+                    } else if (bettingResult.side == BetSide::B) {
+                        view.side = 1;
+                    }
+                    if (bettingResult.outcome == BetSide::A) {
+                        view.outcome = 0;
+                    } else if (bettingResult.outcome == BetSide::B) {
+                        view.outcome = 1;
+                    }
+                    view.won = bettingResult.won;
+                    view.insured = bettingResult.insured;
+                    view.staked = bettingResult.staked;
+                    view.premium = bettingResult.premium;
+                    view.returned = bettingResult.returned;
+                    view.profit = bettingResult.profit;
+                    view.balance = bettingWallet.cash();
+                    betui::drawSettle(renderer, view, chinese);
+
+                    if (renderer.wasMouseClicked()) {
+                        const Vec2 click = renderer.mousePosition();
+                        if (widgets::inside(betui::settleNextButton(), click)) {
+                            bettingMatch = false;
+                            bettingSettled = false;
+                            bettingConfirm = false;
+                            bettingResult = BetSettlement{};
+                            renderer.setLogicalSize(1280, 720);
+                            if (openBettingSetup()) {
+                                screen = Screen::Betting;
+                            } else {
+                                screen = Screen::MainMenu;
+                            }
+                        } else if (widgets::inside(betui::settleMenuButton(), click)) {
+                            leaveBettingToMenu();
+                        }
+                    }
+                }
+                if (!bettingRound) {
                 // 自检：旁路模拟号称是确定性的，跑出来的冠军必须和这一局一致。
                 // 不一致说明模拟漏配了东西（或少订阅了一条事件），比预测不准严重得多。
                 if (!forecastChecked && forecastResult.valid) {
@@ -3310,6 +3579,7 @@ int Game::run(const Options& options) {
                                            hintY},
                                       hintSize, kHudDim);
                 }
+                }   // if (!bettingRound)
             } else {
                 finishedSeconds = 0.0f;
             }

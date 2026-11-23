@@ -1,6 +1,7 @@
 #pragma once
 
-// 非对局页面：主菜单（开始 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出 / 语言 / 音量 / BGM）、
+// 非对局页面：主菜单（开始 / 竞猜 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出 / 语言 / 音量 / BGM）、
+// 竞猜赛前面板（左右球卡 + 赔率 + 注额 + 押注方向 + 保险）、
 // 选角页（左右各选一个球 + 开战）、图鉴页（左边网格列表，右边当前角色的球体 / 属性 / 技能说明）、
 // 地图页（左边网格列表，右边按 map.json 实时画的地图缩略图 + 缩圈参数）、多球混战页（左边角色网格
 // 点一下加入/移出，右边已选名单 + 地图条 + FIGHT）、团队作战页（顶部选 2~4 队，每队一个框，框里
@@ -42,6 +43,7 @@ class Menu {
 public:
     enum class Page {
         Main,    // 主菜单：标题 + START GAME + CHARACTERS + MAPS + EVENTS + QUIT GAME + 右上角语言按钮
+        Betting, // 竞猜赛前面板：两张球卡 + 赔率 + 注额步进 + 押 A/B + 保险 + START
         Select,  // 选角页：上方左右当前所选 + 下方左右网格 + BACK / FIGHT
         Roster,  // 图鉴页：左边网格列表 + 右边当前角色的球体 / 属性 / 技能说明
         Maps,    // 地图页：左边网格列表 + 右边缩略图 / 尺寸 / 缩圈节奏
@@ -68,6 +70,7 @@ public:
     Rgba background() const;
 
     bool wantsStart() const;   // 主菜单点了 START GAME：Game 切到选角页
+    bool wantsBetting() const; // 主菜单点了 BETTING：Game 切到竞猜赛前面板
     bool wantsRoster() const;  // 主菜单点了 CHARACTERS：Game 切到图鉴页
     bool wantsMaps() const;    // 主菜单点了 MAPS：Game 切到地图页
     bool wantsFfa() const;     // 主菜单点了 FREE FOR ALL：Game 切到多球混战页
@@ -75,6 +78,17 @@ public:
     bool wantsBegin() const;   // 选角页 / 多球混战页点了 FIGHT：Game 按当前选择开局
     bool wantsBack() const;    // 选角页 / 图鉴页 / 地图页点了 BACK（或按 ESC）：Game 切回主菜单
     bool wantsQuit() const;
+
+    // ---- 竞猜赛前面板（ADR-062 阶段 2）----
+    // Game 选好这一局的双方并灌入余额；注额 / 方向 / 保险由 Menu 自己留状态。
+    void openBetting(const std::string& leftId, const std::string& rightId, float balance);
+    bool wantsBettingStart() const;   // 点了 START：Game 扣注金并开局
+    int bettingSide() const;          // 0 = 左/A，1 = 右/B，-1 = 还没选
+    float bettingStake() const;
+    bool bettingInsured() const;
+    float bettingPremium() const;     // 按 50/50 赔率算好的精算保费
+    const std::string& bettingLeftId() const;
+    const std::string& bettingRightId() const;
     // 地图页右下角「新建地图」/ 选中自建图时旁边的「编辑」：Game 打开编辑器
     bool wantsNewMap() const;
     bool wantsEditMap() const;
@@ -172,6 +186,8 @@ private:
     int teamTotalCount() const;
     // 团队作战页能不能开打：每个启用中的队都至少 1 人，且总数 ≤ kMaxFighters。
     bool teamsReady() const;
+    // 竞猜面板能不能 START：选了方向、余额够注金 + 保费。
+    bool bettingCanStart() const;
 
     const ContentPack* pack_ = nullptr;
     int leftIndex_ = 0;
@@ -196,6 +212,17 @@ private:
     bool relay_ = false;                             // 接力（车轮战）开关
     bool hazardChanged_ = false;
     HazardSettings hazardSettings_{};
+
+    // ---- 竞猜赛前面板 ----
+    bool bettingRequested_ = false;
+    bool bettingStartRequested_ = false;
+    int bettingLeftIndex_ = 0;    // 只给竞猜面板用，不动 leftIndex_ / rightIndex_
+    int bettingRightIndex_ = 0;
+    int betStakeIndex_ = 0;       // 下标对应 10 / 50 / 100 / 200
+    int betSide_ = -1;            // -1 = 没选，0 = A，1 = B
+    bool betInsured_ = false;
+    float bettingBalance_ = 0.0f;
+
     bool cjkFontAvailable_ = true;
     int soundVolume_ = 66;        // 和 usersettings 的默认值一致
     bool soundChanged_ = false;

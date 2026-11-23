@@ -7,7 +7,7 @@
 - 解析命令行（`--seed` / `--char` / `--enemy` / `--map` / `--ffa` / `--no-menu` / `--headless` / `--seconds` / `--screenshot` / `--shot-at` / `--lang` / `--speed` / `--fullscreen` / `--no-audio` / `--audio-log` / `--selftest`）
 - 装配：`ContentLoader` → `World` → `Match` → `Renderer` → `Fx` → `Audio`
 - 主循环：帧计时 → `Clock` → 固定步推进 → 渲染
-- 场景切换：主菜单 / 选角页 / 图鉴页 / 地图页 / 多球混战页 / 团队作战页 / 设置页（随机事件 / 音效两个页签）（`Menu` 的九个 `Page`）/ 地图编辑器 / 对局 / 结算；结算 5 秒后自动回选角页（多球混战 / 团队作战开的局回原页）
+- 场景切换：主菜单 / 竞猜赛前面板 / 选角页 / 图鉴页 / 地图页 / 多球混战页 / 团队作战页 / 设置页（随机事件 / 音效两个页签）（`Menu` 的十个 `Page`）/ 地图编辑器 / 对局 / 结算；观战结算 5 秒后自动回选角页（多球混战 / 团队作战开的局回原页）；竞猜结算停住等按钮
 - 随机事件设置的持有与落盘（`io/UserSettings.hpp`：`%LOCALAPPDATA%\OrbDuel\events.json`，写不进去退到 `<cwd>\user\events.json`）
 - 音量设置的持有与落盘（同一套目录，`sound.json`）+ 音频层的生命周期、BGM 跟随屏幕、`M` 键静音
 - 读 `hit_stop` 状态决定本帧是否跳过物理推进
@@ -25,7 +25,8 @@
 | 文件 | 内容 |
 |---|---|
 | `game/Game.hpp` | `Game::run(const Options&)`、`Options`（含 `startInMenu` / `headless` / `language` / `screenshotPath` + `shotAtSeconds` / `speed` / `fullscreen` / `fighters` / `relaySpec` / `noAudio` / `audioLog`） |
-| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Ffa` / `Teams` / `Select` / `Roster` / `Maps` / `Events` / `SoundLab` / `Settings`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsTeams` / `wantsStart` / `wantsRoster` / `wantsMaps` / `wantsSettings` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态，`teamCount()` / `teamOrder(k)` / `relayEnabled()` 给团队作战页：队数 2~4、每队一份**按入场顺序**排好的角色下标名单，同一角色可同时在多队；`relayEnabled()` 打开时锁 2 队、每队同时只上 1 个）；`setSettingsTab` / `settingsTab` / `clearSettingsRequest` 是设置页的页签（0 = 随机事件，1 = 音效）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口；`setSoundVolume` / `soundVolume` / `wantsSoundChange` / `clearSoundChange` 是右上角 SOUND 按钮的请求（真音量与落盘归 Game）；`setSoundFiles` / `setAudioAvailable` / `wantsPreview` / `previewPath` / `clearPreview` / `bgmRequest` / `clearBgmRequest` 是音效页签（清单由 Game 扫盘后灌入，Menu 不碰文件系统；试听与换曲由 Game 调 `Audio` 完成）；`setSoundBindings` / `wantsBind` / `bindSlot` / `bindClear` / `clearBind` / `selectedSoundPath` 是音效绑定（绑定表归 Game，落盘 `sound_map.json`） |
+| `game/Menu.hpp` | `Menu::open/update/draw/...`，`Page` 决定画哪一页（`Main` / `Betting` / `Ffa` / `Teams` / `Select` / `Roster` / `Maps` / `Events` / `SoundLab` / `Settings`）；`draw(..., bool chineseLabels)` 决定界面语言；`wantsLanguageToggle()` 是右上角语言按钮的请求，`wantsFfa` / `wantsTeams` / `wantsStart` / `wantsBetting` / `wantsRoster` / `wantsMaps` / `wantsSettings` / `wantsBegin` / `wantsBack` 是页面切换请求（`ffaSelected()` 给多球混战页的勾选状态，`teamCount()` / `teamOrder(k)` / `relayEnabled()` 给团队作战页：队数 2~4、每队一份**按入场顺序**排好的角色下标名单，同一角色可同时在多队；`relayEnabled()` 打开时锁 2 队、每队同时只上 1 个）；`setSettingsTab` / `settingsTab` / `clearSettingsRequest` 是设置页的页签（0 = 随机事件，1 = 音效）；`setHazardSettings` / `hazardSettings` / `wantsHazardChange` / `clearHazardChange` 是随机事件页的设置读写（Menu 只拿副本，落盘归 Game）；`wantsNewMap` / `wantsEditMap` / `selectedMapId` / `selectMap` 是地图编辑器入口；`setSoundVolume` / `soundVolume` / `wantsSoundChange` / `clearSoundChange` 是右上角 SOUND 按钮的请求（真音量与落盘归 Game）；`setSoundFiles` / `setAudioAvailable` / `wantsPreview` / `previewPath` / `clearPreview` / `bgmRequest` / `clearBgmRequest` 是音效页签（清单由 Game 扫盘后灌入，Menu 不碰文件系统；试听与换曲由 Game 调 `Audio` 完成）；`setSoundBindings` / `wantsBind` / `bindSlot` / `bindClear` / `clearBind` / `selectedSoundPath` 是音效绑定（绑定表归 Game，落盘 `sound_map.json`） |
+| `game/Menu.hpp`（竞猜面板） | `Page::Betting`；`openBetting(leftId, rightId, balance)` 由 Game 灌双方与余额；`wantsBettingStart()`；`bettingSide()`（0 = A / 1 = B / -1 未选）、`bettingStake()`（10/50/100/200 四档）、`bettingInsured()`、`bettingPremium()`（50/50 精算价）、`bettingLeftId()` / `bettingRightId()`；Game 用这些值调 `BetBook::placeMain()`，Menu 不碰钱包 |
 | `game/BackgroundBalls.hpp` | `reset(seed, pack)` / `ready()` / `update(seconds)` / `draw(renderer, assets, contentRoot)` / `seed()`；两个随机角色在 1280×720 空场里真打（`Match` demo 模式：不吃伤害 / 不缩圈 / 不结算），自带 `EventBus` / `Arena` / `World` / `Match` / `Rng`，只给菜单当背景（ADR-057，取代 ADR-020 的纯物理球） |
 | `game/Input.hpp` | `Input::sample()`；现阶段返回全零 —— 对局内零输入（ADR-016），接口只是预留；竞猜模式的下注是局外输入，不走这里（ADR-062） |
 | `src/game/Forecast.hpp`（私有头，不进 `include/`） | `Forecast::run(lineup, map, pack, rngState, hazardSettings, alphas)` → `ForecastResult{ valid, truth, seconds, guesses }`；开局旁路重跑一整局拿真实冠军，并按每个 alpha 给一个「那一刻的领先者」（见不变量 28） |
@@ -40,15 +41,15 @@
 3. `--autotest` 不创建窗口，输出机器可读的一行汇总（碰撞数、最长静默、总伤害、用时）——**未实现**，现在用 `--headless --seconds N` + 日志回归。
 4. `Options::seed == 0` 时：`--headless` / `--screenshot` 用地图 `seed`（没有才用固定值 `20261124`，**不是时间戳**）；正常开窗口用时钟，所以每局出生与事件位置都不同。实际 seed 永远打一行 `seed = N` 日志，抄下来用 `--seed N` 能重放同一局。
 5. 退出码：`0` 正常，`2` 初始化失败，`3` 内容致命错误。
-6. 菜单帧**不推进**对局的 `Clock` 与物理：九个非对局页（主菜单 / 多球混战 / 团队作战 / 选角 / 图鉴 / 地图 / 设置 / 编辑器；设置页内部再分随机事件 / 音效两个页签）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 21 条），停留时间不计入对局。
-7. `ESC` 不退出进程：对局内回开局的页面（选角页 / 多球混战页 / 团队作战页），编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页 / 团队作战页 / 设置页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
+6. 菜单帧**不推进**对局的 `Clock` 与物理：十个非对局页（主菜单 / 竞猜赛前面板 / 多球混战 / 团队作战 / 选角 / 图鉴 / 地图 / 设置 / 编辑器；设置页内部再分随机事件 / 音效两个页签）只跑 `Menu::update/draw` 或 `MapEditor::update/draw`（外加背景球自己的物理，见第 21 条），停留时间不计入对局。
+7. `ESC` 不退出进程：对局内回开局的页面（选角页 / 多球混战页 / 团队作战页）；**竞猜对局**先弹确认框，确认后注单作废、钱不退，回主菜单；竞猜赛前面板回主菜单；编辑器中取消本次编辑（确认框开着就只关确认框），选角页 / 图鉴页 / 地图页 / 团队作战页 / 设置页回主菜单，主菜单里只关闭「退出确认框」。退出只有两条路——菜单里 `QUIT GAME` → `YES`，或关闭窗口。
 8. `--headless` 一律不进菜单（没有输入来源，停在菜单等于空转）；`--no-menu` 直接开局；`--char/--enemy` 只作为菜单的预选项。
 9. 左右两侧各自选角，允许同一个角色互打；同角色时右侧整体偏蓝以便区分。多球（`--ffa N`）时：
    前两个球用选中的左右角色，其余按 `ContentPack::characters` 的顺序补（不写死角色名）；
    同一个角色出现多次时，后出现的那个整体偏蓝。菜单仍然只能选两个，N > 2 只能从命令行进。
 10. `Options::language` 默认 `"en"`：角色名/技能名画英文；`"zh"`（`--lang zh`）且系统有中文字体时才画中文。字体始终加载，缺字体只降级文字，不报错。
 11. `--screenshot` 在游戏时间达到 `shotAtSeconds`（默认 2 s，`--shot-at` 可改）时存一张 PNG 后退出；这个开关只影响截图，不改任何游戏逻辑。菜单里的游戏时间就是真实秒，所以默认行为仍是「2 秒后截菜单」。
-12. 倍速只缩放「每帧喂给 `Clock` 的模拟时间」：固定步长仍是 1/120，每帧步数上限 16（8x × 60fps 的余量）。同一 seed 在任意倍速下推过的物理步序列一致，结算数值不变。入口有 `--speed` 和对局底部按钮（1x→2x→4x→8x 循环）；结算画面仍按真实秒（5 s），对局中按 `R` 重开或回菜单再开局都保留当前倍速，不写盘。
+12. 倍速只缩放「每帧喂给 `Clock` 的模拟时间」：固定步长仍是 1/120，每帧步数上限 16（8x × 60fps 的余量）。同一 seed 在任意倍速下推过的物理步序列一致，结算数值不变。入口有 `--speed` 和对局底部按钮（1x→2x→4x→8x 循环）；观战结算画面按真实秒（5 s），对局中按 `R` 重开或回菜单再开局都保留当前倍速，不写盘。**竞猜对局禁用 `R`**（设计稿 §11），结算页也不走 5 秒自动返回。
 13. 窗口可自由缩放，`F11` 切换无边框全屏；`--fullscreen` 启动即全屏（`--headless` 时忽略）。**菜单固定 1280×720 逻辑分辨率**（所有页面布局按它写死）；**对局**用地图自己的逻辑分辨率，进出对局时调 `Renderer::setLogicalSize()` 切换。所有绘制与 HUD 坐标不随窗口变化。
 14. 语言状态（`chinese`）由 `Game` 持有，菜单只通过 `wantsLanguageToggle()` 发请求；切换在当帧生效，不写盘。语言覆盖菜单、HUD、结算的所有固定文案（`render/ui/UiText.hpp`）和 content 里的角色/技能名；系统没有中文字体时不允许切到中文。
 15. hit-stop：`Fx::consumeHitStop()` 返回剩余秒数，`Game` 用**真实秒**计时；期间不喂 `Clock`、不跑物理，也不丢时间。不要用负的 `Clock::tick`（会被丢弃）。
@@ -120,6 +121,11 @@
     `wantsCharSelect()` = 选中的角色变了（选角页左右两侧、图鉴页）；两者都只在本帧真的变了时置位，
     由 `Game` 放 `Sfx::UiSelect` / `Sfx::CharSelect` 后 `clearSelectionSounds()`。
     试听页的清单**排除** `kenney/voiceover-pack/`（念单词的人声，挑拟音时容易混淆），文件本身仍留在 content 里。
+35. 竞猜模式（ADR-062 阶段 2）：主菜单 `BETTING` 进 `Screen::Betting` / `Page::Betting`，`Game` 从内容包随机挑两个不同角色，钱包与注单只在本次运行内保留（**不落盘**）。
+    赛前赔率固定 50/50（`vig` 来自 `content/betting/economy.json`，两边 `1/(0.5×(1+vig))`）；押 A/B 由 `BetBook::placeMain()` 扣注金与保费，保险只保主注。
+    对局中 `Match::elapsed()` 落在两段窗口（`window1At` 起 `windowSeconds`、再 +15 s 起同样长）时 HUD 出现 ADD，**每段窗口只能加一次**、只能加同一边；当前赔率按 `liveProbability()` + `oddsFromProbability()` 实时算。
+    竞猜对局**禁用 `R`**；ESC 先弹确认框，确认后 `BetBook::reset()`（钱不退）回主菜单。对局结束时按 `winnerId` 调一次 `BetBook::settle()`；结算页停住等 `NEXT ROUND` / `MAIN MENU`，不走观战的 5 秒自动返回。
+    阶段 2 不做：情报 / 商店、`winrates.json`、钱包落盘、`Forecast` 禁用、隐藏 seed。
 
 ## 禁止
 
@@ -130,7 +136,8 @@
 ## 验收
 
 - 干净 clone + `build.ps1` + 双击 exe 能跑
-- 主菜单可点：开始游戏 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出（确认框）；右上角 SOUND 按钮点一下换一档并试听、`BGM` 开关关背景音乐、对局里 `M` 静音；设置页两个页签可来回切（随机事件改完立刻落盘、音效页签点文件名即播）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；结算 5 秒自动回选角页
+- 主菜单可点：开始游戏 / 竞猜 / 多球混战 / 团队作战 / 查看角色 / 查看地图 / 设置 / 退出（确认框）；右上角 SOUND 按钮点一下换一档并试听、`BGM` 开关关背景音乐、对局里 `M` 静音；设置页两个页签可来回切（随机事件改完立刻落盘、音效页签点文件名即播）；选角页左右各切角色、`FIGHT` 开局；图鉴页/地图页点左侧网格换当前项；观战结算 5 秒自动回选角页
+- 竞猜：主菜单 `BETTING` → 赛前面板（两张球卡 / 1.90 / 四档注额 / 押 A/B / 保险保费）→ START 扣钱开局；15–20 s、30–35 s 出现 `ADD` 且只能同边；ESC 确认后回主菜单、余额不退；结算页显示押注 / 输赢 / 返还 / 盈亏 / 余额，`NEXT ROUND` 回赛前面板且余额保留
 - 团队作战页：2/3/4 切队伍数（只画启用的框）、点框里的角色加入/移出该队（同一角色可跨队）、每队都有人时 `FIGHT` 可点；开局后场上每球带一圈队伍色，队友互撞不掉血，结算显示队名且两个队友都活着时会正常结束
 - 设置页 → 音效页签：点文件名立刻出声、`PREV` / `NEXT` 翻页；选槽位 → 选文件 → `BIND` 后 `sound_map.json` 出现该槽位；重开游戏绑定还在；把绑定的文件删掉再启动 → 日志一行「绑定文件读不到，回退内置默认」，`sound_map.json` 里那条被清掉，槽位回到默认音
 - 地图页右下角「新建地图」→ 编辑器：放圆 / 横条 / 竖条（中心吸到格线交点）、拖动、右键删、拖出生点与箭头、切尺寸/配色/缩圈 → 保存后回地图页，列表里多一张带 `CUSTOM` 角标的新图并自动选中

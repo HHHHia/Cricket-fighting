@@ -163,6 +163,32 @@ enum class UiKey {
     Next,                // NEXT / 下一个
     SuddenDeath,         // SUDDEN DEATH / 决胜时刻
     Remaining,           // LEFT / 剩余
+
+    // ---- 竞猜模式（ADR-062 阶段 2）----
+    Betting,             // BETTING / 竞猜（主菜单入口）
+    BettingTitle,        // PLACE YOUR BET / 赛前押注
+    Odds,                // ODDS / 赔率
+    Stake,               // STAKE / 注额
+    Insurance,           // INSURANCE / 保险
+    Premium,             // PREMIUM / 保费
+    BetA,                // BET A / 押 A
+    BetB,                // BET B / 押 B
+    Balance,             // BALANCE / 余额
+    Start,               // START / 开始
+    WindowOpen,          // WINDOW OPEN / 可加注
+    NextWindow,          // NEXT WINDOW / 下个窗口
+    WindowClosed,        // BETTING CLOSED / 已封盘
+    AddStake,            // ADD / 加注
+    SettleTitle,         // SETTLEMENT / 结算
+    YourBet,             // YOUR BET / 押注
+    Result,              // RESULT / 结果
+    Returned,            // RETURNED / 返还
+    Profit,              // PROFIT / 盈亏
+    NextRound,           // NEXT ROUND / 下一局
+    MainMenu,            // MAIN MENU / 主菜单
+    BetWin,              // WIN / 赢
+    BetLose,             // LOSE / 输
+    BetVoidConfirm,      // VOID BET? STAKE LOST / 作废注单？本金不退
 };
 
 namespace detail {
@@ -306,6 +332,30 @@ constexpr UiEntry kUiEntries[] = {
     {"NEXT", "下一个"},
     {"SUDDEN DEATH", "决胜时刻"},
     {"LEFT", "剩余"},
+    {"BETTING", "竞猜"},
+    {"PLACE YOUR BET", "赛前押注"},
+    {"ODDS", "赔率"},
+    {"STAKE", "注额"},
+    {"INSURANCE", "保险"},
+    {"PREMIUM", "保费"},
+    {"BET A", "押 A"},
+    {"BET B", "押 B"},
+    {"BALANCE", "余额"},
+    {"START", "开始"},
+    {"WINDOW OPEN", "可加注"},
+    {"NEXT WINDOW", "下个窗口"},
+    {"BETTING CLOSED", "已封盘"},
+    {"ADD", "加注"},
+    {"SETTLEMENT", "结算"},
+    {"YOUR BET", "押注"},
+    {"RESULT", "结果"},
+    {"RETURNED", "返还"},
+    {"PROFIT", "盈亏"},
+    {"NEXT ROUND", "下一局"},
+    {"MAIN MENU", "主菜单"},
+    {"WIN", "赢"},
+    {"LOSE", "输"},
+    {"VOID BET? STAKE LOST", "作废注单？本金不退"},
 };
 
 } // namespace detail

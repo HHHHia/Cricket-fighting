@@ -76,6 +76,8 @@ add_library(orbduel_engine STATIC
     src/match/Zone.cpp
     src/editor/MapEditor.cpp
     src/game/Menu.cpp
+    src/game/BettingScreen.cpp
+    src/game/FighterPreview.cpp
     src/game/BackgroundBalls.cpp
     src/game/Forecast.cpp
     src/game/Predictor.cpp

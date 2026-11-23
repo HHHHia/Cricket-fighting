@@ -13,7 +13,10 @@
 #include <vector>
 
 #include "BodyShape.hpp"
+#include "BettingScreen.hpp"
+#include "FighterPreview.hpp"
 #include "Names.hpp"
+#include "orbduel/bet/Odds.hpp"
 #include "orbduel/content/MapWriter.hpp"
 #include "orbduel/match/Limits.hpp"
 #include "render/ui/GlassCard.hpp"
@@ -26,8 +29,12 @@ using widgets::inside;
 
 namespace {
 
+// 竞猜面板的四档注额（设计稿 §2 的赛前面板）。改档位改这里。
+constexpr float kBetStakeSteps[4] = {10.0f, 50.0f, 100.0f, 200.0f};
+
 struct MainLayout {
     Rect startButton;
+    Rect bettingButton;
     Rect ffaButton;
     Rect teamsButton;
     Rect rosterButton;
@@ -69,10 +76,10 @@ struct SelectLayout {
 MainLayout mainLayoutFor(float width, float height) {
     MainLayout l;
     const float buttonWidth = 320.0f;
-    // 7 个按钮（多了团队作战）：高度 56→52、间距 18→14，才不顶到上面的副标题
-    const float buttonHeight = 52.0f;
-    const float buttonGap = 14.0f;
-    constexpr int kButtonCount = 7;
+    // 8 个按钮（加了竞猜）：高度 52→48、间距 14→12，才不顶到上面的副标题
+    const float buttonHeight = 48.0f;
+    const float buttonGap = 12.0f;
+    constexpr int kButtonCount = 8;
     const float stackHeight =
         buttonHeight * static_cast<float>(kButtonCount) +
         buttonGap * static_cast<float>(kButtonCount - 1);
@@ -83,12 +90,13 @@ MainLayout mainLayoutFor(float width, float height) {
                     buttonWidth, buttonHeight};
     };
     l.startButton = slot(0);
-    l.ffaButton = slot(1);
-    l.teamsButton = slot(2);
-    l.rosterButton = slot(3);
-    l.mapsButton = slot(4);
-    l.settingsButton = slot(5);
-    l.quitButton = slot(6);
+    l.bettingButton = slot(1);
+    l.ffaButton = slot(2);
+    l.teamsButton = slot(3);
+    l.rosterButton = slot(4);
+    l.mapsButton = slot(5);
+    l.settingsButton = slot(6);
+    l.quitButton = slot(7);
 
     // 右上角语言按钮：单个循环，点一下在中/英之间切
     const float languageWidth = 118.0f;
@@ -750,12 +758,6 @@ int intervalStepDown(int current) {
     return std::max(kHazardIntervalMin, next);
 }
 
-std::string numberText(float value, int decimals) {
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, static_cast<double>(value));
-    return std::string(buffer);
-}
-
 // 列表页左侧那一大块面板（选角网格 / 地图列表共用）
 glass::Style listPanelStyle() {
     glass::Style style;
@@ -891,50 +893,7 @@ std::string skillLine(const ContentPack& pack, const CharacterDef& def, bool cjk
     return line;
 }
 
-// 角色卡属性行：英文标签补齐到 7 个字符让数值对齐，中文标签后面留一个空格
-std::string statLine(UiKey key, const std::string& value, bool cjk) {
-    std::string label = ui(key, cjk);
-    if (cjk) {
-        label += " ";
-    } else {
-        while (label.size() < 6) {
-            label += ' ';
-        }
-        label += ' ';
-    }
-    return label + value;
-}
-
-// 球体本身：程序化皮肤（三角形等）优先，否则读贴图，都失败就画个纯色圆
-void drawFighterBody(Renderer& renderer, AssetCache& assets, const CharacterDef& def, Vec2 center,
-                     float radius, const std::string& contentRoot, Rgba fallback) {
-    if (drawShapeSkin(renderer, def.skin, center, radius, 0.0f, def.skin.tint)) {
-        return;
-    }
-    const std::string path = contentRoot + "/" + def.sourceDir + "/" + def.skin.texture;
-    SDL_Texture* texture = assets.get(path);
-    if (texture == nullptr) {
-        renderer.drawCircle(center, radius, fallback);
-        return;
-    }
-    int textureWidth = 1;
-    int textureHeight = 1;
-    SDL_QueryTexture(texture, nullptr, nullptr, &textureWidth, &textureHeight);
-    const float scale = (radius * 2.0f) / static_cast<float>(std::max(1, textureWidth));
-    renderer.drawSprite(texture, center, 0.0f, scale, def.skin.tint);
-}
-
-// 属性三行。选角页给的行距是 20/21，图鉴页固定 22，所以 step 由调用方给。
-void drawCoreStats(Renderer& renderer, float x, float y, float step, const CharacterDef& def,
-                   bool cjk) {
-    const int size = cjk ? 14 : 8;
-    renderer.drawText(statLine(UiKey::StatHp, numberText(def.stats.maxHp, 0), cjk), Vec2{x, y},
-                      size, kDim);
-    renderer.drawText(statLine(UiKey::StatMass, numberText(def.stats.mass, 2), cjk),
-                      Vec2{x, y + step}, size, kDim);
-    renderer.drawText(statLine(UiKey::StatSpeed, numberText(def.stats.startSpeed, 0), cjk),
-                      Vec2{x, y + step * 2.0f}, size, kDim);
-}
+// 角色卡属性行 / 球体 / 属性三行都挪到了 FighterPreview（图鉴页、选角页、竞猜面板共用）。
 
 // 选角页上方那块：当前所选的大头像 + 名字 + 属性 + 技能
 void drawPreviewPanel(Renderer& renderer, AssetCache& assets, const ContentPack& pack,
@@ -1319,6 +1278,8 @@ void Menu::open(const ContentPack& pack, const std::string& leftId, const std::s
     editMapRequested_ = false;
     ffaRequested_ = false;
     teamsRequested_ = false;
+    bettingRequested_ = false;
+    bettingStartRequested_ = false;
     soundChanged_ = false;
     settingsRequested_ = false;
     previewRequested_ = false;
@@ -1387,6 +1348,51 @@ void Menu::update(Renderer& renderer, Page page) {
             }
         }
         content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+    }
+
+    if (content == Page::Betting) {
+        if (!clicked) {
+            return;
+        }
+        const betui::SetupLayout layout = betui::setupLayoutFor(width, height);
+        for (int i = 0; i < 4; ++i) {
+            if (inside(layout.stakeButton[i], mouse)) {
+                if (betStakeIndex_ != i) {
+                    betStakeIndex_ = i;
+                    selectChanged_ = true;
+                }
+                return;
+            }
+        }
+        if (inside(layout.sideA, mouse)) {
+            if (betSide_ != 0) {
+                betSide_ = 0;
+                charChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.sideB, mouse)) {
+            if (betSide_ != 1) {
+                betSide_ = 1;
+                charChanged_ = true;
+            }
+            return;
+        }
+        if (inside(layout.insurance, mouse)) {
+            betInsured_ = !betInsured_;
+            selectChanged_ = true;
+            return;
+        }
+        if (inside(layout.start, mouse)) {
+            if (bettingCanStart()) {
+                bettingStartRequested_ = true;
+            }
+            return;
+        }
+        if (inside(layout.back, mouse)) {
+            backRequested_ = true;
+        }
+        return;
     }
 
     if (content == Page::Select) {
@@ -1846,6 +1852,10 @@ void Menu::update(Renderer& renderer, Page page) {
         startRequested_ = true;
         return;
     }
+    if (inside(layout.bettingButton, mouse)) {
+        bettingRequested_ = true;
+        return;
+    }
     if (inside(layout.ffaButton, mouse)) {
         ffaRequested_ = true;
         return;
@@ -1901,6 +1911,29 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
     if (page == Page::Settings) {
         drawSettingsTabs(renderer, width, settingsTab_, mouse, cjk);
         content = settingsTab_ == 1 ? Page::SoundLab : Page::Events;
+    }
+
+    if (content == Page::Betting) {
+        const betui::SetupLayout layout = betui::setupLayoutFor(width, height);
+        const int count = static_cast<int>(pack_->characters.size());
+        betui::SetupView view;
+        if (bettingLeftIndex_ >= 0 && bettingLeftIndex_ < count) {
+            view.left = &pack_->characters[static_cast<std::size_t>(bettingLeftIndex_)];
+        }
+        if (bettingRightIndex_ >= 0 && bettingRightIndex_ < count) {
+            view.right = &pack_->characters[static_cast<std::size_t>(bettingRightIndex_)];
+        }
+        view.contentRoot = contentRoot;
+        view.stakeIndex = betStakeIndex_;
+        view.stake = bettingStake();
+        view.side = betSide_;
+        view.insured = betInsured_;
+        view.premium = bettingPremium();
+        view.odds = oddsFromProbability(0.5f, pack_->betting.vig);
+        view.balance = bettingBalance_;
+        view.canStart = bettingCanStart();
+        betui::drawSetup(renderer, assets, layout, view, cjk);
+        return;
     }
 
     if (content == Page::Select) {
@@ -2391,6 +2424,8 @@ void Menu::draw(Renderer& renderer, AssetCache& assets, const std::string& conte
 
     widgets::button(renderer, layout.startButton, ui(UiKey::StartGame, cjk),
                     inside(layout.startButton, mouse));
+    widgets::button(renderer, layout.bettingButton, ui(UiKey::Betting, cjk),
+                    inside(layout.bettingButton, mouse));
     widgets::button(renderer, layout.ffaButton, ui(UiKey::FreeForAll, cjk),
                     inside(layout.ffaButton, mouse));
     widgets::button(renderer, layout.teamsButton, ui(UiKey::TeamBattle, cjk),
@@ -2423,6 +2458,87 @@ bool Menu::wantsRoster() const { return rosterRequested_; }
 bool Menu::wantsMaps() const { return mapsRequested_; }
 bool Menu::wantsFfa() const { return ffaRequested_; }
 bool Menu::wantsTeams() const { return teamsRequested_; }
+bool Menu::wantsBetting() const { return bettingRequested_; }
+bool Menu::wantsBettingStart() const { return bettingStartRequested_; }
+
+void Menu::openBetting(const std::string& leftId, const std::string& rightId, float balance) {
+    bettingBalance_ = balance < 0.0f ? 0.0f : balance;
+    betStakeIndex_ = 0;
+    betSide_ = -1;
+    betInsured_ = false;
+    bettingRequested_ = false;
+    bettingStartRequested_ = false;
+    bettingLeftIndex_ = 0;
+    bettingRightIndex_ = 0;
+    if (pack_ == nullptr) {
+        return;
+    }
+    const int count = static_cast<int>(pack_->characters.size());
+    if (count == 0) {
+        return;
+    }
+    bettingRightIndex_ = count > 1 ? 1 : 0;
+    for (int i = 0; i < count; ++i) {
+        if (pack_->characters[static_cast<std::size_t>(i)].id == leftId) {
+            bettingLeftIndex_ = i;
+        }
+        if (pack_->characters[static_cast<std::size_t>(i)].id == rightId) {
+            bettingRightIndex_ = i;
+        }
+    }
+}
+
+float Menu::bettingStake() const {
+    int index = betStakeIndex_;
+    if (index < 0) {
+        index = 0;
+    }
+    if (index > 3) {
+        index = 3;
+    }
+    return kBetStakeSteps[index];
+}
+
+bool Menu::bettingInsured() const { return betInsured_; }
+
+int Menu::bettingSide() const { return betSide_; }
+
+float Menu::bettingPremium() const {
+    if (pack_ == nullptr) {
+        return 0.0f;
+    }
+    return insurancePremium(0.5f, bettingStake(), pack_->betting.vig);
+}
+
+bool Menu::bettingCanStart() const {
+    if (pack_ == nullptr || betSide_ < 0) {
+        return false;
+    }
+    const float stake = bettingStake();
+    if (stake < pack_->betting.minStake || stake > pack_->betting.maxStake) {
+        return false;
+    }
+    const float total = stake + (betInsured_ ? bettingPremium() : 0.0f);
+    return bettingBalance_ + 0.001f >= total;
+}
+
+const std::string& Menu::bettingLeftId() const {
+    static const std::string empty;
+    if (pack_ == nullptr || bettingLeftIndex_ < 0 ||
+        bettingLeftIndex_ >= static_cast<int>(pack_->characters.size())) {
+        return empty;
+    }
+    return pack_->characters[static_cast<std::size_t>(bettingLeftIndex_)].id;
+}
+
+const std::string& Menu::bettingRightId() const {
+    static const std::string empty;
+    if (pack_ == nullptr || bettingRightIndex_ < 0 ||
+        bettingRightIndex_ >= static_cast<int>(pack_->characters.size())) {
+        return empty;
+    }
+    return pack_->characters[static_cast<std::size_t>(bettingRightIndex_)].id;
+}
 int Menu::teamCount() const { return teamCount_; }
 const std::vector<int>& Menu::teamOrder(int team) const {
     return teamOrder_[team < 0 ? 0 : (team >= kTeamCount ? kTeamCount - 1 : team)];
@@ -2554,6 +2670,8 @@ void Menu::clearRequests() {
     mapsRequested_ = false;
     ffaRequested_ = false;
     teamsRequested_ = false;
+    bettingRequested_ = false;
+    bettingStartRequested_ = false;
     beginRequested_ = false;
     backRequested_ = false;
     quitRequested_ = false;
