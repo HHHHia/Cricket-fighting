@@ -1,8 +1,10 @@
-# OrbDuel
+# Cricket-fighting
 
 Two orbs, one arena, zero gravity. Character / skill / map are **data folders** you can drop in without recompiling.
 
 两个球、一块场地、没有重力。角色 / 技能 / 地图都是**外部文件夹**，改完不用重编译。
+
+> 内部代号 `OrbDuel`：可执行文件叫 `orbduel.exe`，文档与 ADR 里沿用这个名字。
 
 ---
 
