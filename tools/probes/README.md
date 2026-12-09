@@ -1,21 +1,23 @@
 # tools/probes — 一次性探针
 
-`build.ps1` / CMake **不编译**这里。这些是回归和排查用的手工探针：改物理、改事件、调平衡、
-查 SDL 现象时临时跑一次，跑完把结论抄进 `docs/STATUS.md` 的验证表。
+`build.ps1` / CMake **不编译**这里。这些是回归和排查用的手工探针：改物理、改事件、调平衡时
+临时跑一次，跑完把结论抄进 `docs/STATUS.md` 的验证表。
+
+> **2026-12-10 清理**：项目冻结后删掉了 25 个只用于排查 `render/` / SDL 窗口现象的探针
+> （letterbox / offset / clip / line / ring / resize / stress / background / 截图与点击类）。
+> 那些层由 Godot 重写承接，探针随之作废。源码仍在 git 历史里，需要时按 commit 取回。
 
 ## 约定
 
 - **工作目录必须是仓库根**：探针里的 `content/`、`build/bin/orbduel.exe`、`-Iinclude`、`src/...`
   全是相对仓库根的路径。
-- **源码进仓库，产物不进**：`*.exe` / `*.png` / 日志都在 `.gitignore` 里。要留证据就挑一张图进
-  `docs/`，不要把整批截图塞进仓库。
+- **源码进仓库，产物不进**：`*.exe` / `*.png` / 日志都在 `.gitignore` 里。
 - C++ 探针尽量**不链 SDL**：只编用到的 `src/*.cpp` + `-Iinclude`。部分探针的完整命令写在文件头上；
-  要链 `src/editor/MapEditor.cpp` 的那两个编辑器探针还要加 `-Isrc`（原因见下面「编译模板」末尾）。
+  链 `src/editor/MapEditor.cpp` 的两个编辑器探针还要加 `-Isrc`。
 - 只在 Windows + g++（w64devkit）上实测过，MSVC 没试。
-- 一次性探针（`background_probe` / `editor_snap_probe` / `ring_probe*` …）是当时查一个具体现象用的，
-  留着当「怎么复现」的参考，不保证一直能编过。
+- 一次性探针不保证一直能编过。
 
-## C++ 探针
+## C++ 探针（规则层，迁移 Godot 时仍可作对照）
 
 | 文件 | 覆盖什么 |
 |---|---|
@@ -33,16 +35,9 @@
 | `bet_probe.cpp` | 竞猜纯逻辑（ADR-062 阶段 1）：抽水赔率倒数和 > 1 / 赛中概率与钳制 / 余额拒单 / 加注只能同一边 / 保险退一半且不改方向 / 赢输对账 / 结算幂等 / 平局 push |
 | `stance_probe.cpp` | 形态（ADR-050）：250 px 进出形态 / 贴住按 tick 结算 / 范围里没贴住不掉血 / 拉开立即退出 |
 | `default_probe.cpp` | 所有地图默认继承 `content/hazards/default.json` |
-| `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除、出生点候选池（第 3 个之后的点保存时保留） |
+| `editor_probe.cpp` | 编辑器写盘：`custom-N` 分配、JSON 读回、校验拒绝、删除、出生点候选池 |
 | `editor_snap_probe.cpp` | 编辑器网格均分 + 格线交点吸附 + resize 后居中 |
-| `letterbox_probe.cpp` | 三种 letterbox 实现在 SDL 2.32 下的实际落点 |
-| `offset_probe.cpp` | `setScale + 手动偏移` 的 letterbox 方案 |
-| `render_probe.cpp` / `resize_probe.cpp` | `setLogicalSize` + viewport/scale 的落点、resize 后像素 bbox |
-| `clip_probe.cpp` / `line_probe.cpp` | 长线在哪被裁剪、哪种画法不被裁 |
-| `ring_probe.cpp` / `ring_probe2.cpp` / `ring_probe3.cpp` | 圆环缺口：单环 / 多半径 / 1920 逻辑尺寸 A/B |
 | `save_probe.cpp` | 模拟点 SAVE，走完整的 `trySave → saveDraft` |
-| `stress_probe.cpp` | resize / 全屏 / 绘制混合压力，找卡死 |
-| `background_probe.cpp` | 背景球与菜单各页的实际观感截图 |
 
 编译模板（以 `hazard_probe` 为例，完整命令见文件头）：
 
@@ -62,7 +57,7 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 编辑器探针里 `editor_snap_probe` / `save_probe` 额外要 `-Isrc`：它们链 `src/editor/MapEditor.cpp`，
 而那份代码 include 的是私有头 `render/ui/*`（不在 `include/` 里，见 ADR-035）。
 `hazard_probe`（56 项）、`trail_probe`（39 项）、`orbit_probe`（27 项）、`hook_probe`（22 项）、
-`plate_probe`（17 项）、`default_probe`（9 项）在 2026-11-16 的 HEAD 上重新编过并跑通，其余一次性探针没复核。
+`plate_probe`（17 项）、`default_probe`（9 项）在 2026-11-16 的 HEAD 上重新编过并跑通，其余没复核。
 
 ## Python 探针
 
@@ -71,13 +66,9 @@ g++ -std=c++17 -Wall -Wextra -Iinclude tools/probes/hazard_probe.cpp `
 | 文件 | 用途 |
 |---|---|
 | `balance.py` | 串行跑对局做平衡测量（**必须串行**，并行会丢物理步） |
-| `sweep.py` / `ablate.py` | 小网格搜数值 / 关掉某个伤害源看占比 |
-| `ui_shot.py` / `events_shot.py` / `events_interact.py` | 抓菜单页截图、点事件页开关 |
-| `focus_shot.py` / `d3d_shot.py` / `burst_shot.py` | 对局截图（带焦点、D3D 窗口、连拍） |
-| `result_shot.py` | 跑一局直到**结算页**再抓窗（`--screenshot` 会因窗口失焦全黑）；参数透传给 `orbduel`，例：`python tools/probes/result_shot.py 3.0 --seed 4 --speed 8` |
-| `click_probe.py` / `mouse_probe.py` / `drag_probe.py` / `ops_probe.py` | 模拟点击 / 拖窗口 / F11 / R，检查无响应 |
-| `focus_probe.py` / `minimize_probe.py` / `watch_probe.py` | Alt+Tab、最小化、整局轮询卡顿 |
-| `diff_menu.py` | 两张截图的差异像素数与差异图 |
+| `winrate_matrix.py` | 跑 1v1 / FFA 胜率矩阵，`tools/winrate.ps1` 的底层 |
+| `events_shot.py` / `events_interact.py` | 抓菜单页截图、点事件页开关 |
+| `d3d_shot.py` | 对局截图（D3D 窗口） |
 
 ```powershell
 python tools\probes\balance.py magma lancer,singularity,cryo 6    # 从仓库根跑
@@ -85,6 +76,6 @@ python tools\probes\balance.py magma lancer,singularity,cryo 6    # 从仓库根
 
 ## 已知缺口
 
-- `gravity_probe`：源码没留下来，编译产物（原 `build-verify/gravity_probe.exe`）也在 2026-11-16 整理目录时随 `build-verify/` 一起删了；
+- `gravity_probe`：源码没留下来，编译产物也在 2026-11-16 整理目录时删了；
   `docs/STATUS.md` 里那 24 项只能当历史结论看。
 - `make_skins.py` 不在本目录：贴图生成脚本在 `tools/make_skins.py`。
