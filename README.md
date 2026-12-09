@@ -109,7 +109,7 @@ content/characters/lancer/
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)     | 分层、数据流、防僵局与缩圈设计   |
 | [`docs/CONTENT_FORMAT.md`](docs/CONTENT_FORMAT.md) | 角色 / 技能 / 地图 JSON 规范     |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md)           | 关键技术决策与理由（ADR）        |
-| [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)       | 1 分钟演示分镜                   |
+| [`FROZEN.md`](FROZEN.md)                           | **项目冻结说明**：基准数据、复现命令 |
 | [`docs/STATUS.md`](docs/STATUS.md)                 | 实现状态 + 路线图（AI 靠它找落点） |
 | [`AGENTS.md`](AGENTS.md)                           | 给 AI 的工程规则                 |
 
