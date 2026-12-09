@@ -149,5 +149,6 @@ content/characters/lancer/
 
 ## 许可证 / License
 
-代码 MIT。第三方：SDL2 / SDL2_image / SDL2_ttf（zlib），见 `third_party/sdl2/*/LICENSE-*.txt`。
+代码 MIT，见 [`LICENSE`](LICENSE)。第三方：SDL2 / SDL2_image / SDL2_ttf / SDL2_mixer（zlib）、
+nlohmann/json（MIT）、Press Start 2P 字体（SIL OFL 1.1）。
 游戏素材逐个登记在 `content/ASSETS.md`，**只收 CC0 或自制**。

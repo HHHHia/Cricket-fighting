@@ -20,11 +20,16 @@ Thumbs.db
 # 游戏写出来的运行时设置（EVENTS 页）：%LOCALAPPDATA% 写不进去时的退路
 user/
 
-# 临时留档：原 mindreader，之后会删
+# 临时留档：原 mindreader，已迁出为独立仓库（2026-12-10）
 legacy-mindreader/
+
+# Python 字节码
+__pycache__/
+*.pyc
 
 # 探针产物（tools/probes/ 下源码进仓库，exe / 截图 / 输出不进）
 tools/probes/*.png
+tools/probes/*.exe
 tools/probes/out/
 
 # 画风对照截图（改像素化时 `--screenshot` 的临时留档）
